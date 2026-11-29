@@ -86,6 +86,8 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
     }
 
 
+    public void PrepareVideo(ScreenViewSource source) => _ = D3D11DesktopFrameConverter.PrepareShadersAsync(source.Rotation);
+
     public Task<ScreenViewEncodedFrame?> CaptureVideoAsync(
         string sourceId,
         ScreenViewCaptureProfile profile,

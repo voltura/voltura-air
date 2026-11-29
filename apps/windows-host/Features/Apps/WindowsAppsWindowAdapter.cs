@@ -163,7 +163,14 @@ internal sealed class WindowsAppsWindowAdapter(
             return new(false, null, 0, 0);
         }
 
-        return AppsWindowPreviewCapture.Capture(window.Handle, bounds, cancellationToken);
+        Size clientSize = AppsWindowNativeMethods.GetClientRect(window.Handle, out var clientBounds)
+            ? new(clientBounds.Right, clientBounds.Bottom)
+            : Size.Empty;
+        var capture = AppsWindowPreviewCapture.Capture(window.Handle, bounds.Size, clientSize, cancellationToken);
+        return capture.Succeeded &&
+            (!TryGetCurrent(window, includeVolturaAir, out var current) || current.Minimized)
+            ? new(false, null, 0, 0)
+            : capture;
     }
 
     internal static bool ShouldIncludeCandidate(

@@ -135,6 +135,7 @@ public sealed class AppsProtocolTests
         {
             _ = AppsWindowNativeMethods.PostMessage(nint.Zero, 0, nint.Zero, nint.Zero);
             _ = AppsWindowNativeMethods.PrintWindow(nint.Zero, nint.Zero, 0);
+            _ = AppsWindowNativeMethods.GetClientRect(nint.Zero, out _);
         });
 
         Assert.Null(exception);

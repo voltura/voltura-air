@@ -12,6 +12,7 @@ internal interface IScreenViewWebRtcPeer : IDisposable
     bool TransportStopped => false;
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
     void ApplyAnswer(string answerSdp);
+    bool TryAddRemoteCandidate(string candidate, string mid) => false;
     bool TrySendH264(byte[] accessUnit, int framesPerSecond);
     bool TrySendOpus(byte[] packet, uint rtpTimestamp);
     bool TrySendEvent(byte[] eventBytes);
@@ -304,6 +305,14 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
             if (result < 0) return false;
             _videoRtpTime = next;
             return true;
+        }
+    }
+
+    public bool TryAddRemoteCandidate(string candidate, string mid)
+    {
+        lock (_gate)
+        {
+            return !_disposed && !TransportStopped && LibDataChannelNative.rtcAddRemoteCandidate(_peer, candidate, mid) >= 0;
         }
     }
 

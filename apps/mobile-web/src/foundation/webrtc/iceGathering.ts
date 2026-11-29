@@ -6,6 +6,7 @@ export function waitForIceGathering(
   peer: RTCPeerConnection,
   allowRelayCandidatesAtDeadline = false,
   signal?: AbortSignal,
+  earlyAnswerReady?: () => boolean,
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(webRtcSetupAbortError(signal));
@@ -13,13 +14,16 @@ export function waitForIceGathering(
   if (peer.connectionState === "closed" || peer.connectionState === "failed") {
     return Promise.reject(new Error("WebRTC connection ended while gathering candidates."));
   }
-  if (peer.iceGatheringState === "complete") {
+  if (peer.iceGatheringState === "complete" || earlyAnswerReady?.()) {
     return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       window.clearTimeout(gatheringTimeout);
       peer.removeEventListener("icegatheringstatechange", onState);
+      if (earlyAnswerReady) {
+        peer.removeEventListener("icecandidate", onState);
+      }
       peer.removeEventListener("connectionstatechange", onConnectionState);
       signal?.removeEventListener("abort", onAbort);
     };
@@ -28,7 +32,7 @@ export function waitForIceGathering(
       reject(webRtcSetupAbortError(signal));
     };
     const onState = () => {
-      if (peer.iceGatheringState === "complete") {
+      if (peer.iceGatheringState === "complete" || earlyAnswerReady?.()) {
         cleanup();
         resolve();
       }
@@ -40,13 +44,15 @@ export function waitForIceGathering(
       }
     };
     peer.addEventListener("icegatheringstatechange", onState);
+    if (earlyAnswerReady) {
+      peer.addEventListener("icecandidate", onState);
+    }
     peer.addEventListener("connectionstatechange", onConnectionState);
     signal?.addEventListener("abort", onAbort, { once: true });
     const gatheringTimeout = window.setTimeout(() => {
       cleanup();
-      // The signed answer is a one-shot snapshot: a quiet candidate interval
-      // cannot stand in for completion, because later TURN routes are not sent.
-      // Preserve the bounded fallback for browsers that never report complete.
+      // Non-trickle peers need a complete snapshot. Preserve the bounded Relay
+      // fallback for browsers that never report completion.
       if (
         allowRelayCandidatesAtDeadline &&
         hasOnlyRelayCandidates(peer.localDescription?.sdp ?? "")

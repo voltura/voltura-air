@@ -231,14 +231,16 @@ internal sealed class ScreenViewCommandHandler(
         string operationId,
         string answerSdp,
         string clientSignature,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool relayTrickle = false)
     {
         ScreenViewOperationResult result = coordinator.CompleteAnswer(
             clientId,
             operationId,
             answerSdp,
             clientSignature,
-            owner: socket);
+            owner: socket,
+            relayTrickle: relayTrickle);
         return transport.SendAsync(socket, new
         {
             type = "screen.view.answer.result",
@@ -248,6 +250,15 @@ internal sealed class ScreenViewCommandHandler(
             message = result.Message
         }, cancellationToken);
     }
+
+    public void ApplyRemoteCandidate(
+        WebSocket socket,
+        string clientId,
+        string operationId,
+        string candidate,
+        string sdpMid,
+        string clientSignature) =>
+        coordinator.ApplyRemoteCandidate(clientId, operationId, candidate, sdpMid, clientSignature, owner: socket);
 
     public Task StopAsync(WebSocket socket, string clientId, string operationId, CancellationToken cancellationToken)
     {

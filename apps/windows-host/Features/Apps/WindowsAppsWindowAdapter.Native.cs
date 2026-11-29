@@ -33,6 +33,10 @@ internal static partial class AppsWindowNativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool PrintWindow(nint windowHandle, nint targetDc, uint flags);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetClientRect(nint windowHandle, out WindowsWindowActivator.Win32Rect bounds);
+
     [LibraryImport("dwmapi.dll")]
     internal static partial int DwmGetWindowAttribute(
         nint windowHandle,

@@ -76,6 +76,11 @@ import {
   type ScreenViewQualitySample,
 } from "./screenViewQuality";
 import { hasExpectedScreenMedia } from "./screenViewSdp";
+import {
+  canTrickleScreenViewRelayAnswer,
+  hasScreenViewRelayIceBundle,
+  sendScreenViewRelayCandidates,
+} from "./screenViewRelayIce";
 import { ScreenViewRecordingPanel } from "./ScreenViewRecordingPanel";
 import { useScreenViewRecording } from "./useScreenViewRecording";
 import { screenViewRecordingMaximumDurationMs } from "./screenViewRecording";
@@ -1079,6 +1084,8 @@ export default function ScreenViewWorkspace({
     }
 
     const relayMode = activePc.transportMode === "relay";
+    const supportsRelayTrickle =
+      relayMode && capability.relayTrickle === true && hasScreenViewRelayIceBundle(offerSdp);
     if (relayMode && (!message.iceServers || message.iceServers.length === 0)) {
       failStart(
         "TURN credentials were unavailable. Canceling the PC capture; commands remain connected.",
@@ -1180,6 +1187,9 @@ export default function ScreenViewWorkspace({
       }
       if (isRelayCandidate(event.candidate)) {
         relayCandidateCount += 1;
+      }
+      if (event.candidate === null) {
+        traceScreenView("ice_end_of_candidates");
       }
     });
     peer.addEventListener("icecandidateerror", (event) => {
@@ -1347,11 +1357,32 @@ export default function ScreenViewWorkspace({
       if (!isCurrentNegotiation()) {
         return;
       }
-      await waitForIceGathering(peer, relayMode, setup.signal);
+      traceScreenView("ice_gathering_wait");
+      let firstRelayAnswerSdp: string | undefined;
+      await waitForIceGathering(
+        peer,
+        relayMode,
+        setup.signal,
+        supportsRelayTrickle
+          ? () => {
+              const sdp = peer.localDescription?.sdp ?? "";
+              if (!hasOnlyRelayCandidates(sdp) || !canTrickleScreenViewRelayAnswer(sdp)) {
+                return false;
+              }
+              firstRelayAnswerSdp = sdp;
+              return true;
+            }
+          : undefined,
+      );
       if (!isCurrentNegotiation()) {
         return;
       }
-      const answerSdp = peer.localDescription?.sdp;
+      traceScreenView(
+        "ice_gathering_ready",
+        `${peer.iceGatheringState}, relay candidates: ${relayCandidateCount}`,
+      );
+      const earlyAnswerSdp = peer.iceGatheringState !== "complete" ? firstRelayAnswerSdp : undefined;
+      const answerSdp = earlyAnswerSdp ?? peer.localDescription?.sdp;
       if (
         !answerSdp ||
         answerSdp.length > 32 * 1024 ||
@@ -1362,8 +1393,9 @@ export default function ScreenViewWorkspace({
       if (relayMode && !hasOnlyRelayCandidates(answerSdp)) {
         throw new Error("The WebRTC answer did not contain relay-only candidates.");
       }
+      const relayTrickle = earlyAnswerSdp !== undefined;
       const answerHash = hashScreenSdp(answerSdp);
-      const answerTranscript = `VolturaAir screen-view:answer:v2:${clientId}:${message.operationId}:${pending.displayId}:${offerHash}:${answerHash}`;
+      const answerTranscript = `VolturaAir screen-view:answer:v2:${clientId}:${message.operationId}:${pending.displayId}:${offerHash}:${answerHash}${relayTrickle ? ":trickle" : ""}`;
       const clientSignature = signClientPayload(clientId, activePc.id, answerTranscript);
       if (!clientSignature) {
         throw new Error("The reconnect key is unavailable.");
@@ -1374,10 +1406,31 @@ export default function ScreenViewWorkspace({
         operationId: message.operationId,
         answerSdp,
         clientSignature,
+        ...(relayTrickle ? { relayTrickle: true } : {}),
       });
       if (sent === false) {
         failStart("The screen answer could not be sent. Canceling the PC capture...");
         return;
+      }
+      if (relayTrickle) {
+        sendScreenViewRelayCandidates(peer, answerSdp, setup.signal, (sdpMid, candidate) => {
+          if (!isCurrentNegotiation()) {
+            return false;
+          }
+          const candidateHash = hashScreenSdp(`${sdpMid}\n${candidate}`);
+          const transcript = `VolturaAir screen-view:ice-candidate:v1:${clientId}:${message.operationId}:${offerHash}:${answerHash}:${candidateHash}`;
+          const clientSignature = signClientPayload(clientId, activePc.id, transcript);
+          return (
+            clientSignature !== null &&
+            send({
+              type: "screen.view.ice.candidate",
+              operationId: message.operationId,
+              candidate,
+              sdpMid,
+              clientSignature,
+            }) !== false
+          );
+        });
       }
       if (!renewing) {
         scheduleCredentialRenewal(message, pending.requestedAt);

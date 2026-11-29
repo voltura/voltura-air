@@ -7,91 +7,110 @@ namespace VolturaAir.Host.Features.Apps;
 
 internal static class AppsWindowPreviewCapture
 {
+    private const uint PrintWindowClientOnly = 0x00000001;
     private const uint PrintWindowRenderFullContent = 0x00000002;
 
     internal static AppsPreviewCaptureResult Capture(
         nint windowHandle,
-        Rectangle bounds,
-        CancellationToken cancellationToken)
+        Size windowSize,
+        Size clientSize,
+        CancellationToken cancellationToken,
+        Func<nint, nint, uint, bool>? printWindow = null)
     {
+        printWindow ??= AppsWindowNativeMethods.PrintWindow;
         try
         {
-            using var source = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-            using (var graphics = Graphics.FromImage(source))
+            using (var source = new Bitmap(windowSize.Width, windowSize.Height, PixelFormat.Format32bppRgb))
             {
-                bool captured = TryPrintWindow(
-                    windowHandle,
-                    graphics,
-                    PrintWindowRenderFullContent);
-                cancellationToken.ThrowIfCancellationRequested();
-                bool needsFallback = !captured || LooksBlank(source);
-                if (needsFallback)
+                if (TryPrintWindow(windowHandle, source, PrintWindowRenderFullContent, printWindow, cancellationToken) ||
+                    TryPrintWindow(windowHandle, source, flags: 0, printWindow, cancellationToken))
                 {
-                    captured = TryPrintWindow(windowHandle, graphics, flags: 0);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!captured || LooksBlank(source))
-                    {
-                        return new(false, null, 0, 0);
-                    }
+                    return EncodePreview(source);
                 }
             }
 
-            Size scaledSize = ScaleInside(
-                source.Width,
-                source.Height,
-                AppsProtocol.MaximumPreviewWidth,
-                AppsProtocol.MaximumPreviewHeight);
-            using var scaled = new Bitmap(scaledSize.Width, scaledSize.Height, PixelFormat.Format24bppRgb);
-            using (var graphics = Graphics.FromImage(scaled))
+            if (clientSize.Width > 0 && clientSize.Height > 0 &&
+                (long)clientSize.Width * clientSize.Height <= AppsProtocol.MaximumPreviewPixels)
             {
-                graphics.Clear(Color.Black);
-                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                graphics.DrawImage(source, 0, 0, scaled.Width, scaled.Height);
-            }
-
-            byte[] encoded = EncodeJpeg(scaled, quality: 78L);
-            if (encoded.Length > AppsProtocol.MaximumPreviewBytes)
-            {
-                using var smaller = new Bitmap(
-                    Math.Max(1, scaled.Width * 3 / 4),
-                    Math.Max(1, scaled.Height * 3 / 4),
-                    PixelFormat.Format24bppRgb);
-                using (var graphics = Graphics.FromImage(smaller))
+                // Match Chromium's DirectComposition snapshot path when the full-window capture yields no image.
+                using var client = new Bitmap(clientSize.Width, clientSize.Height, PixelFormat.Format32bppRgb);
+                if (TryPrintWindow(
+                        windowHandle, client, PrintWindowClientOnly | PrintWindowRenderFullContent, printWindow, cancellationToken))
                 {
-                    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    graphics.DrawImage(scaled, 0, 0, smaller.Width, smaller.Height);
+                    return EncodePreview(client);
                 }
-
-                encoded = EncodeJpeg(smaller, quality: 65L);
-                if (encoded.Length > AppsProtocol.MaximumPreviewBytes)
-                {
-                    return new(false, null, 0, 0);
-                }
-
-                return new(true, encoded, smaller.Width, smaller.Height);
             }
-
-            return new(true, encoded, scaled.Width, scaled.Height);
         }
         catch (Exception exception) when (
             exception is ArgumentException or ExternalException or Win32Exception or OverflowException)
         {
-            return new(false, null, 0, 0);
         }
+
+        return new(false, null, 0, 0);
     }
 
-    private static bool TryPrintWindow(nint windowHandle, Graphics graphics, uint flags)
+    private static AppsPreviewCaptureResult EncodePreview(Bitmap source)
     {
-        graphics.Clear(Color.Transparent);
-        nint hdc = graphics.GetHdc();
-        try
+        Size scaledSize = ScaleInside(
+            source.Width,
+            source.Height,
+            AppsProtocol.MaximumPreviewWidth,
+            AppsProtocol.MaximumPreviewHeight);
+        using var scaled = new Bitmap(scaledSize.Width, scaledSize.Height, PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(scaled))
         {
-            return AppsWindowNativeMethods.PrintWindow(windowHandle, hdc, flags);
+            graphics.Clear(Color.Black);
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(source, 0, 0, scaled.Width, scaled.Height);
         }
-        finally
+
+        byte[] encoded = EncodeJpeg(scaled, quality: 78L);
+        if (encoded.Length <= AppsProtocol.MaximumPreviewBytes)
         {
-            graphics.ReleaseHdc(hdc);
+            return new(true, encoded, scaled.Width, scaled.Height);
         }
+
+        using var smaller = new Bitmap(
+            Math.Max(1, scaled.Width * 3 / 4),
+            Math.Max(1, scaled.Height * 3 / 4),
+            PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(smaller))
+        {
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(scaled, 0, 0, smaller.Width, smaller.Height);
+        }
+
+        encoded = EncodeJpeg(smaller, quality: 65L);
+        return encoded.Length <= AppsProtocol.MaximumPreviewBytes
+            ? new(true, encoded, smaller.Width, smaller.Height)
+            : new(false, null, 0, 0);
+    }
+
+    private static bool TryPrintWindow(
+        nint windowHandle,
+        Bitmap bitmap,
+        uint flags,
+        Func<nint, nint, uint, bool> printWindow,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        bool captured;
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.Black);
+            nint hdc = graphics.GetHdc();
+            try
+            {
+                captured = printWindow(windowHandle, hdc, flags);
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return captured && !LooksBlank(bitmap);
     }
 
     private static bool LooksBlank(Bitmap bitmap)

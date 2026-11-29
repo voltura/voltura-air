@@ -120,39 +120,44 @@ describe("connection protocol policy", () => {
     ).toBeNull();
   });
 
-  it("accepts receiver-quality feedback only as the optional true capability", () => {
-    const capability = {
-      enabled: true,
-      permissionGranted: true,
-      canView: true,
-      requiresRepair: false,
-      encrypted: true,
-      maxWidth: 1920,
-      maxHeight: 1080,
-      maxFramesPerSecond: 30,
-      systemAudio: { codec: "opus", sampleRate: 48_000, channels: 2 },
-    };
-    for (const receiverQualityFeedback of [undefined, true]) {
-      expect(
-        parseServerMessage(
-          JSON.stringify({
-            type: "status",
-            connected: true,
-            capabilities: { screenView: { ...capability, receiverQualityFeedback } },
-          }),
-        ),
-      ).not.toBeNull();
-    }
-    expect(
-      parseServerMessage(
-        JSON.stringify({
-          type: "status",
-          connected: true,
-          capabilities: { screenView: { ...capability, receiverQualityFeedback: false } },
-        }),
-      ),
-    ).toBeNull();
-  });
+  it.each(["receiverQualityFeedback", "relayTrickle"])(
+    "accepts %s only as an optional true capability",
+    (field) => {
+      const capability = {
+        enabled: true,
+        permissionGranted: true,
+        canView: true,
+        requiresRepair: false,
+        encrypted: true,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        maxFramesPerSecond: 30,
+        systemAudio: { codec: "opus", sampleRate: 48_000, channels: 2 },
+      };
+      for (const value of [undefined, true]) {
+        expect(
+          parseServerMessage(
+            JSON.stringify({
+              type: "status",
+              connected: true,
+              capabilities: { screenView: { ...capability, [field]: value } },
+            }),
+          ),
+        ).not.toBeNull();
+      }
+      for (const value of [false, "true", null]) {
+        expect(
+          parseServerMessage(
+            JSON.stringify({
+              type: "status",
+              connected: true,
+              capabilities: { screenView: { ...capability, [field]: value } },
+            }),
+          ),
+        ).toBeNull();
+      }
+    },
+  );
 
   it("accepts only the exact optional screenshot capability", () => {
     const capability = {

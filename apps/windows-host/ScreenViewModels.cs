@@ -118,6 +118,8 @@ public sealed record ScreenViewScreenshot(Stream Content, long Length, int Width
 public interface IScreenViewCaptureSource
 {
     IReadOnlyList<ScreenViewSource> GetSources();
+    // Pre-connection preparation is limited to device-independent data.
+    void PrepareVideo(ScreenViewSource source) { }
     Task<ScreenViewEncodedFrame?> CaptureVideoAsync(
         string sourceId,
         ScreenViewCaptureProfile profile,

@@ -800,6 +800,7 @@ export interface ScreenViewCapability {
   maxFramesPerSecond: number;
   receiverQualityFeedback?: true;
   relayRenewal?: true;
+  relayTrickle?: true;
   systemAudio: {
     codec: "opus";
     sampleRate: 48000;
@@ -926,6 +927,14 @@ export interface ScreenViewAnswerMessage {
   type: "screen.view.answer";
   operationId: string;
   answerSdp: string;
+  clientSignature: string;
+  relayTrickle?: true;
+}
+export interface ScreenViewIceCandidateMessage {
+  type: "screen.view.ice.candidate";
+  operationId: string;
+  candidate: string;
+  sdpMid: string;
   clientSignature: string;
 }
 export interface ScreenViewQualityMessage {
@@ -1693,6 +1702,7 @@ export type ClientMessage =
   | ScreenViewSourcesGetMessage
   | ScreenViewStartMessage
   | ScreenViewAnswerMessage
+  | ScreenViewIceCandidateMessage
   | ScreenViewQualityMessage
   | ScreenViewSourceSetMessage
   | ScreenViewStopMessage

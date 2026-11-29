@@ -8,6 +8,153 @@ namespace VolturaAir.Host.Tests;
 [Collection(AppPermissionSettingsCollection.Name)]
 public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
 {
+    private const string FirstRelayCandidate = "candidate:1 1 udp 1677734911 192.0.2.1 50000 typ relay ufrag test";
+    private const string RelayAnswerSdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=relay-trickle\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\n" +
+        "m=video 9 UDP/TLS/RTP/SAVPF 102\r\na=mid:0\r\na=ice-ufrag:test\r\n" +
+        "a=recvonly\r\na=rtpmap:102 H264/90000\r\na=" + FirstRelayCandidate + "\r\n" +
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\na=ice-ufrag:test\r\na=recvonly\r\na=rtpmap:111 opus/48000/2\r\n" +
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\na=ice-ufrag:test\r\na=sctp-port:5000\r\n";
+
+    [Fact]
+    public async Task TrickleAdmitsOnlySignedNewRelayCandidatesForTheAnsweringSocket()
+    {
+        await using var fixture = new Fixture(false);
+        using var owner = CreateSocket();
+        using var foreignSocket = CreateSocket();
+        const string operation = "view";
+        const string later = "candidate:2 1 udp 1677734911 192.0.2.1 50001 typ relay ufrag test";
+        Assert.True((await fixture.OfferAsync(operation, owner: owner)).Succeeded);
+        Peer peer = Assert.Single(fixture.Peers.Peers);
+        string proof = fixture.CandidateProof(operation, later);
+
+        Assert.False(fixture.Coordinator.ApplyRemoteCandidate("viewer", operation, later, "0", proof, owner));
+        Assert.True(fixture.Answer(operation, owner: owner, relayTrickle: true).Succeeded);
+        Assert.Equal(RelayAnswerSdp, peer.AnswerSdp);
+        Assert.False(peer.Connection.Task.IsCompleted);
+
+        Assert.False(fixture.Coordinator.ApplyRemoteCandidate("viewer", operation, later, "0", proof, foreignSocket));
+        Assert.False(fixture.Coordinator.ApplyRemoteCandidate("viewer", "stale", later, "0", proof, owner));
+        Assert.False(fixture.Coordinator.ApplyRemoteCandidate("viewer", operation, later, "1", proof, owner));
+        Assert.False(fixture.Coordinator.ApplyRemoteCandidate("viewer", operation, later.Replace("50001", "50002", StringComparison.Ordinal), "0", proof, owner));
+        Assert.False(fixture.SendCandidate(operation, later.Replace("ufrag test", "ufrag stale", StringComparison.Ordinal), owner));
+        Assert.False(fixture.SendCandidate(operation, later.Replace("typ relay", "typ host", StringComparison.Ordinal), owner));
+        Assert.False(fixture.SendCandidate(operation, later.Replace("192.0.2.1", "[2001:db8::1]:443", StringComparison.Ordinal), owner));
+        Assert.False(fixture.SendCandidate(operation, later.Replace("192.0.2.1", "192.000.002.001", StringComparison.Ordinal), owner));
+        Assert.False(fixture.SendCandidate(operation, FirstRelayCandidate, owner));
+        Assert.True(fixture.SendCandidate(operation, later, owner));
+        Assert.False(fixture.SendCandidate(operation, later, owner));
+
+        await WaitUntilAsync(() => !peer.RemoteCandidates.IsEmpty);
+        Assert.Equal((later, "0"), Assert.Single(peer.RemoteCandidates));
+        Assert.Empty(peer.Frames);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrickleContinuesInOrderAfterNativeCandidateRejection(bool throws)
+    {
+        await using var fixture = new Fixture(false);
+        using var owner = CreateSocket();
+        const string operation = "view";
+        const string rejected = "candidate:2 1 udp 1677734911 192.0.2.1 50001 typ relay";
+        const string accepted = "candidate:3 1 udp 1677734911 192.0.2.1 50002 typ relay";
+        var attempts = new ConcurrentQueue<string>();
+
+        Assert.True((await fixture.OfferAsync(operation, owner: owner)).Succeeded);
+        Peer peer = Assert.Single(fixture.Peers.Peers);
+        peer.AdmitRemoteCandidate = candidate =>
+        {
+            attempts.Enqueue(candidate);
+            if (candidate != rejected) return true;
+            if (throws) throw new ScreenViewWebRtcException("Injected candidate append failure.");
+            return false;
+        };
+        Assert.True(fixture.Answer(operation, owner: owner, relayTrickle: true).Succeeded);
+        Assert.True(fixture.SendCandidate(operation, rejected, owner));
+        Assert.True(fixture.SendCandidate(operation, accepted, owner));
+
+        await WaitUntilAsync(() => !peer.RemoteCandidates.IsEmpty);
+        Assert.Equal([rejected, accepted], attempts.ToArray());
+        Assert.Equal((accepted, "0"), Assert.Single(peer.RemoteCandidates));
+        Assert.False(peer.Disposed);
+    }
+
+    [Fact]
+    public async Task TrickleRequiresRelayAndAFlagBoundToTheAnswerSignature()
+    {
+        await using var fixture = new Fixture(false);
+        const string direct = "direct";
+        Assert.True((await fixture.OfferAsync(direct, useRelay: false)).Succeeded);
+        Assert.Equal("invalid-answer", fixture.Answer(direct, relayTrickle: true).Code);
+        Assert.True(Assert.Single(fixture.Peers.Peers).Disposed);
+
+        using var owner = CreateSocket();
+        const string relay = "relay";
+        Assert.True((await fixture.OfferAsync(relay, owner: owner)).Succeeded);
+        string legacyProof = fixture.Key.SignPayload(
+            $"VolturaAir screen-view:answer:v2:viewer:{relay}:display-1:{Hash(Peer.Sdp)}:{Hash(RelayAnswerSdp)}");
+        Assert.Equal("invalid-proof", fixture.Answer(relay, legacyProof, owner, relayTrickle: true).Code);
+
+        const string legacy = "legacy";
+        Assert.True((await fixture.OfferAsync(legacy, owner: owner)).Succeeded);
+        Assert.True(fixture.Answer(legacy, owner: owner).Succeeded);
+        Assert.False(fixture.SendCandidate(legacy, FirstRelayCandidate, owner));
+    }
+
+    [Fact]
+    public async Task TrickleCountsInitialCandidatesAndClosesAtItsDeadline()
+    {
+        await using var fixture = new Fixture(false);
+        using var owner = CreateSocket();
+        const string operation = "view";
+        Assert.True((await fixture.OfferAsync(operation, owner: owner)).Succeeded);
+        DateTimeOffset acceptedAt = DateTimeOffset.UtcNow;
+        Assert.True(fixture.Answer(operation, owner: owner, relayTrickle: true, now: acceptedAt).Succeeded);
+        Assert.False(fixture.SendCandidate(operation, FirstRelayCandidate, owner, acceptedAt.AddSeconds(9)));
+        Assert.False(fixture.SendCandidate(operation, "candidate:2 1 udp 1677734911 192.0.2.1 50001 typ relay", owner,
+            acceptedAt.AddSeconds(10)));
+
+        for (int index = 1; index < 24; index++)
+            Assert.True(fixture.SendCandidate(operation, $"candidate:2 1 udp 1677734911 192.0.2.1 {50000 + index} typ relay",
+                owner, acceptedAt.AddSeconds(9)));
+        Assert.False(fixture.SendCandidate(operation, "candidate:2 1 udp 1677734911 192.0.2.1 50024 typ relay", owner,
+            acceptedAt.AddSeconds(9)));
+
+        Peer peer = Assert.Single(fixture.Peers.Peers);
+        await WaitUntilAsync(() => peer.RemoteCandidates.Count == 23);
+    }
+
+    [Fact]
+    public async Task TrickleFollowsItsRenewalPeerAcrossHandover()
+    {
+        await using var fixture = new Fixture(false);
+        using var originalOwner = CreateSocket();
+        using var replacementOwner = CreateSocket();
+        const string original = "view";
+        const string renewal = "renew";
+        const string before = "candidate:2 1 udp 1677734911 192.0.2.1 50001 typ relay";
+        const string after = "candidate:3 1 udp 1677734911 2001:db8::1 50002 typ relay";
+        await fixture.StartAsync(original, owner: originalOwner);
+        Peer originalPeer = Assert.Single(fixture.Peers.Peers);
+        await WaitUntilAsync(() => !originalPeer.Frames.IsEmpty);
+
+        Assert.True((await fixture.OfferAsync(renewal, original, owner: replacementOwner)).Succeeded);
+        Assert.True(fixture.Answer(renewal, owner: replacementOwner, relayTrickle: true).Succeeded);
+        Assert.False(fixture.SendCandidate(renewal, before, originalOwner));
+        Assert.False(fixture.SendCandidate(original, before, replacementOwner));
+        Assert.True(fixture.SendCandidate(renewal, before, replacementOwner));
+        Peer replacementPeer = fixture.Peers.Peers[1];
+        await WaitUntilAsync(() => replacementPeer.RemoteCandidates.Count == 1);
+
+        replacementPeer.Connection.TrySetResult();
+        await WaitUntilAsync(() => originalPeer.Disposed && !replacementPeer.Frames.IsEmpty);
+        Assert.True(fixture.SendCandidate(renewal, after, replacementOwner));
+        await WaitUntilAsync(() => replacementPeer.RemoteCandidates.Count == 2);
+        Assert.Empty(originalPeer.RemoteCandidates);
+        Assert.Equal([(before, "0"), (after, "0")], replacementPeer.RemoteCandidates.ToArray());
+    }
+
     [Fact]
     public async Task ReplacementSocketOwnsRenewalBeforeOldSocketDisconnects()
     {
@@ -83,6 +230,9 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
 
     private static RelayVirtualWebSocket CreateSocket() =>
         new(Guid.NewGuid(), new string('r', 22), (_, _) => Task.CompletedTask);
+
+    private static string Hash(string value) =>
+        ScreenViewHostIdentity.Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     [Fact]
     public async Task PermissionRevokedDuringPeerCreationPreventsOfferAdmission()
@@ -538,12 +688,13 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             string operation,
             string? renewalOf = null,
             RelayScreenQuality? quality = null,
-            WebSocket? owner = null)
+            WebSocket? owner = null,
+            bool useRelay = true)
         {
             string transcript = $"VolturaAir screen-view:start:v2:viewer:{operation}:display-1";
             if (renewalOf is not null) transcript += $":renew:{renewalOf}";
             return Coordinator.StartAsync("viewer", operation, "display-1", Key.SignPayload(transcript),
-                CancellationToken.None, quality.HasValue ? Relay with { EffectiveQuality = quality.Value } : Relay,
+                CancellationToken.None, useRelay ? Relay with { EffectiveQuality = quality ?? Relay.EffectiveQuality } : null,
                 renewalOf: renewalOf, owner: owner);
         }
         public async Task StartAsync(string operation, string? renewalOf = null, WebSocket? owner = null)
@@ -554,13 +705,25 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             Assert.True(Answer(operation, owner: owner).Succeeded);
             if (renewalOf is null) await WaitUntilAsync(() => Volatile.Read(ref Audio.Created) > previousAudioRuns);
         }
-        public ScreenViewOperationResult Answer(string operation, string? proof = null, WebSocket? owner = null)
+        public ScreenViewOperationResult Answer(
+            string operation,
+            string? proof = null,
+            WebSocket? owner = null,
+            bool relayTrickle = false,
+            DateTimeOffset? now = null)
         {
-            string hash = ScreenViewHostIdentity.Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(Peer.Sdp)));
-            return Coordinator.CompleteAnswer("viewer", operation, Peer.Sdp,
-                proof ?? Key.SignPayload($"VolturaAir screen-view:answer:v2:viewer:{operation}:display-1:{hash}:{hash}"),
-                owner: owner);
+            string answerSdp = relayTrickle ? RelayAnswerSdp : Peer.Sdp;
+            string transcript = $"VolturaAir screen-view:answer:v2:viewer:{operation}:display-1:{Hash(Peer.Sdp)}:{Hash(answerSdp)}";
+            if (relayTrickle) transcript += ":trickle";
+            return Coordinator.CompleteAnswer("viewer", operation, answerSdp, proof ?? Key.SignPayload(transcript),
+                now, owner, relayTrickle);
         }
+        public string CandidateProof(string operation, string candidate) => Key.SignPayload(
+            $"VolturaAir screen-view:ice-candidate:v1:viewer:{operation}:{Hash(Peer.Sdp)}:{Hash(RelayAnswerSdp)}:{Hash($"0\n{candidate}")}");
+
+        public bool SendCandidate(string operation, string candidate, WebSocket owner, DateTimeOffset? now = null) =>
+            Coordinator.ApplyRemoteCandidate("viewer", operation, candidate, "0", CandidateProof(operation, candidate), owner, now);
+
         public async ValueTask DisposeAsync()
         {
             await Coordinator.DisposeAsync();
@@ -614,7 +777,10 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public TaskCompletionSource Connection { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Connected => Connection.Task;
         public ConcurrentQueue<byte[]> Frames { get; } = new();
+        public ConcurrentQueue<(string Candidate, string Mid)> RemoteCandidates { get; } = new();
+        public string? AnswerSdp { get; private set; }
         public Func<bool>? AdmitVideo { get; set; }
+        public Func<string, bool>? AdmitRemoteCandidate { get; set; }
         public Func<CancellationToken, Task<string>>? OnCreateOffer { get; set; }
         public Action? OnApplyAnswer { get; set; }
         public Action? OnDispose { get; set; }
@@ -629,7 +795,17 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public Action CaptureAudioStopCallback() { EventHandler? callback = AudioStopped; return () => callback?.Invoke(this, EventArgs.Empty); }
         public Task<string> CreateOfferAsync(CancellationToken cancellationToken) =>
             OnCreateOffer?.Invoke(cancellationToken) ?? Task.FromResult(Sdp);
-        public void ApplyAnswer(string answerSdp) => OnApplyAnswer?.Invoke();
+        public void ApplyAnswer(string answerSdp)
+        {
+            AnswerSdp = answerSdp;
+            OnApplyAnswer?.Invoke();
+        }
+        public bool TryAddRemoteCandidate(string candidate, string mid)
+        {
+            if (Disposed || AdmitRemoteCandidate?.Invoke(candidate) == false) return false;
+            RemoteCandidates.Enqueue((candidate, mid));
+            return true;
+        }
         public void StopTransport()
         {
             TransportStopped = true;

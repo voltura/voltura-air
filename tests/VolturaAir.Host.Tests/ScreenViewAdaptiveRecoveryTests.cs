@@ -687,6 +687,28 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public async Task PrepareVideoBeforeThePeerConnectsAndKeepCaptureBehindTheConnection()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowScreenViewing = true });
+        var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capture = new AdaptiveCaptureSource();
+        using var peer = new AdaptivePeer { Connected = connection.Task };
+        await using var fixture = await WebHostFixture.StartAsync(
+            screenViewCapture: capture, screenViewPeerFactory: new AdaptivePeerFactory(peer));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+        await StartAndAnswerAsync(control, key, "screen-prepare-video");
+
+        Assert.True(capture.Prepared.Task.IsCompletedSuccessfully);
+        Assert.Equal("display-1", (await capture.Prepared.Task).Id);
+        Assert.False(capture.Captured.Task.IsCompleted);
+
+        connection.SetResult();
+        await capture.Captured.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
     public async Task ScreenshotWaitsForTheActivePeerToConnect()
     {
         HostPermissionSet originalPermissions = AppPermissionSettings.Load();
@@ -965,12 +987,14 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         private bool _recovering;
         public TaskCompletionSource Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Recovered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ScreenViewSource> Prepared { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Captured { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public System.Collections.Concurrent.ConcurrentQueue<bool> ForceKeyFrameRequests { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<ScreenViewCaptureProfile> Profiles { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<int> Bitrates { get; } = new();
         public IReadOnlyList<ScreenViewSource> GetSources() => Sources;
+        public void PrepareVideo(ScreenViewSource source) => Prepared.TrySetResult(source);
         public Task<ScreenViewEncodedFrame?> CaptureVideoAsync(
             string sourceId,
             ScreenViewCaptureProfile profile,

@@ -673,7 +673,17 @@ internal sealed class WebSocketSessionHandler(
                     ProtocolMessageFields.GetString(root, "operationId"),
                     ProtocolMessageFields.GetString(root, "answerSdp"),
                     ProtocolMessageFields.GetString(root, "clientSignature"),
-                    cancellationToken);
+                    cancellationToken,
+                    relayTrickle: root.TryGetProperty("relayTrickle", out var relayTrickle) && relayTrickle.GetBoolean());
+                return true;
+            case "screen.view.ice.candidate":
+                screenViewCommands.ApplyRemoteCandidate(
+                    socket,
+                    clientId,
+                    ProtocolMessageFields.GetString(root, "operationId"),
+                    ProtocolMessageFields.GetString(root, "candidate"),
+                    ProtocolMessageFields.GetString(root, "sdpMid"),
+                    ProtocolMessageFields.GetString(root, "clientSignature"));
                 return true;
             case "screen.view.quality":
                 screenViewCommands.ReportQuality(

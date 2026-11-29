@@ -1014,6 +1014,7 @@ function isScreenViewCapability(value: unknown): boolean {
     value.systemAudio.channels === 2 &&
     isOptional(value, "receiverQualityFeedback", (candidate) => candidate === true) &&
     isOptional(value, "relayRenewal", (candidate) => candidate === true) &&
+    isOptional(value, "relayTrickle", (candidate) => candidate === true) &&
     isOptional(
       value,
       "screenshot",

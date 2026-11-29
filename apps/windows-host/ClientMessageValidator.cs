@@ -59,7 +59,8 @@ internal static class ClientMessageValidator
                 "enabled"),
             ["screen.view.sources.get"] = Fields("type", "operationId"),
             ["screen.view.start"] = Fields("type", "operationId", "displayId", "clientSignature", "renewalOf"),
-            ["screen.view.answer"] = Fields("type", "operationId", "answerSdp", "clientSignature"),
+            ["screen.view.answer"] = Fields("type", "operationId", "answerSdp", "clientSignature", "relayTrickle"),
+            ["screen.view.ice.candidate"] = Fields("type", "operationId", "candidate", "sdpMid", "clientSignature"),
             ["screen.view.quality"] = Fields("type", "operationId", "width", "height", "framesPerSecond", "framesDecoded", "framesDropped", "freezeCount", "packetsLost"),
             ["screen.view.source.set"] = Fields("type", "operationId", "displayId"),
             ["screen.view.stop"] = Fields("type", "operationId"),
@@ -155,6 +156,8 @@ internal static class ClientMessageValidator
     private const int MaxModifierCount = 8;
     private const int MaxRemoteActionLength = 80;
     private const int MaxOperationIdLength = 64;
+    private const int MaxScreenIceCandidateLength = 1024;
+    private const int MaxScreenIceMidLength = 16;
     private const double MaxPointerDelta = 5000;
 
     public static bool TryReadType(JsonElement root, out string? type)
@@ -298,6 +301,16 @@ internal static class ClientMessageValidator
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenAnswerOperationId) &&
                 IsValidOperationId(screenAnswerOperationId) &&
                 TryGetRequiredString(root, "answerSdp", ScreenViewProtocol.MaxSdpLength, allowEmpty: false, out _) &&
+                (!root.TryGetProperty("relayTrickle", out var relayTrickle) || relayTrickle.ValueKind == JsonValueKind.True) &&
+                TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
+            "screen.view.ice.candidate" =>
+                TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenIceOperationId) &&
+                IsValidOperationId(screenIceOperationId) &&
+                TryGetRequiredString(root, "candidate", MaxScreenIceCandidateLength, allowEmpty: false, out var screenIceCandidate) &&
+                screenIceCandidate.StartsWith("candidate:", StringComparison.Ordinal) &&
+                screenIceCandidate.All(character => character is >= ' ' and <= '~') &&
+                TryGetRequiredString(root, "sdpMid", MaxScreenIceMidLength, allowEmpty: false, out var screenIceMid) &&
+                screenIceMid.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
                 TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
             "screen.view.quality" =>
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenQualityOperationId) &&

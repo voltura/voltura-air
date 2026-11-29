@@ -279,7 +279,9 @@ public sealed class WebHostConnectionTests : WebHostServiceTestBase
         JsonElement initialHost = paired.GetProperty("host");
         Assert.Equal("standard", initialHost.GetProperty("screenSoundQuality").GetString());
         Assert.False(initialHost.GetProperty("screenSoundQualityOverridden").GetBoolean());
-        JsonElement systemAudio = paired.GetProperty("capabilities").GetProperty("screenView").GetProperty("systemAudio");
+        JsonElement screenView = paired.GetProperty("capabilities").GetProperty("screenView");
+        Assert.True(screenView.GetProperty("relayTrickle").GetBoolean());
+        JsonElement systemAudio = screenView.GetProperty("systemAudio");
         Assert.Equal(["channels", "codec", "sampleRate"], systemAudio.EnumerateObject().Select(property => property.Name).Order());
 
         await SendAsync(socket, new

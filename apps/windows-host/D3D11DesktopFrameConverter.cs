@@ -71,6 +71,18 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         }
         """;
 
+    private static readonly Lazy<ReadOnlyMemory<byte>> VertexBytecode = new(() => Compiler.Compile(
+        ShaderSource, "VertexMain", "VolturaAirScreenView.hlsl", "vs_5_0", ShaderFlags.OptimizationLevel3),
+        LazyThreadSafetyMode.PublicationOnly);
+    private static readonly Lazy<PixelShaderBytecode>[] PixelBytecode =
+    [
+        CreatePixelShaderCompilation(0),
+        CreatePixelShaderCompilation(1),
+        CreatePixelShaderCompilation(2),
+        CreatePixelShaderCompilation(3)
+    ];
+    private static int _preparingShaders;
+
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
     private readonly ID3D11VertexShader _vertexShader;
@@ -112,17 +124,10 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
                 ModeRotation.Rotate270 => 3,
                 _ => 0
             };
-            ReadOnlyMemory<byte> vertexBytecode = Compiler.Compile(
-                ShaderSource,
-                "VertexMain",
-                "VolturaAirScreenView.hlsl",
-                "vs_5_0",
-                ShaderFlags.OptimizationLevel3);
-            ReadOnlyMemory<byte> sdrBytecode = CompilePixelShader(rotationValue, false);
-            ReadOnlyMemory<byte> hdrBytecode = CompilePixelShader(rotationValue, true);
-            _vertexShader = _device.CreateVertexShader(vertexBytecode.Span);
-            _sdrPixelShader = _device.CreatePixelShader(sdrBytecode.Span);
-            _hdrPixelShader = _device.CreatePixelShader(hdrBytecode.Span);
+            _vertexShader = _device.CreateVertexShader(VertexBytecode.Value.Span);
+            PixelShaderBytecode pixels = PixelBytecode[rotationValue].Value;
+            _sdrPixelShader = _device.CreatePixelShader(pixels.Sdr.Span);
+            _hdrPixelShader = _device.CreatePixelShader(pixels.Hdr.Span);
             _sampler = _device.CreateSamplerState(new SamplerDescription(
                 Filter.MinMagMipLinear,
                 TextureAddressMode.Clamp,
@@ -134,6 +139,23 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
             _colorParameters = _device.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer, ResourceUsage.Default));
         }
         catch { Dispose(); throw; }
+    }
+
+    // Only immutable compiler output is shared. The converter still creates its own GPU resources.
+    internal static async Task PrepareShadersAsync(ScreenViewRotation rotation)
+    {
+        Lazy<PixelShaderBytecode> pixels = PixelBytecode[(int)rotation];
+        if (pixels.IsValueCreated || Interlocked.Exchange(ref _preparingShaders, 1) != 0) return;
+        try
+        {
+            // A failed prewarm leaves capture free to retry via its usual error path.
+            await Task.Run(() =>
+            {
+                _ = VertexBytecode.Value;
+                _ = pixels.Value;
+            }).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally { Volatile.Write(ref _preparingShaders, 0); }
     }
 
     public ID3D11Texture2D RenderNv12(ID3D11Texture2D source, int outputWidth, int outputHeight, float whiteScale = 1f, bool toneMapHdr = true)
@@ -186,6 +208,12 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         HasPendingFrame = false;
         return _nv12Target!;
     }
+
+    private static Lazy<PixelShaderBytecode> CreatePixelShaderCompilation(int rotation) =>
+        new(() => new PixelShaderBytecode(CompilePixelShader(rotation, false), CompilePixelShader(rotation, true)),
+            LazyThreadSafetyMode.PublicationOnly);
+
+    private readonly record struct PixelShaderBytecode(ReadOnlyMemory<byte> Sdr, ReadOnlyMemory<byte> Hdr);
 
     private static ReadOnlyMemory<byte> CompilePixelShader(int rotation, bool hdrInput)
     {

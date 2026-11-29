@@ -208,7 +208,9 @@ owns bounded connection-scoped window maps; `WindowsAppsWindowAdapter`
 enumerates and revalidates only current-session, current-virtual-desktop
 application windows. `AppsPreviewSessionCoordinator` owns exactly one optional
 preview peer, while `AppsWindowPreviewCapture` owns bounded static capture and
-encoding after adapter revalidation. JSON carries bounded display
+encoding. If Windows returns no image for the full window, capture retries the
+same window's client area. The adapter revalidates the window before capture and
+before returning a successful preview. JSON carries bounded display
 metadata and opaque IDs only. A verified unchanged native identity may retain its
 opaque ID across list revisions. A higher-integrity window that UIPI prevents the
 host from lifetime-tagging remains listable, but preview and close fail closed.
@@ -314,9 +316,12 @@ hardware Media Foundation H.264 transform. The capture session owns format-aware
 duplication, cached Windows SDR reference-white metadata and its display-setting
 subscriptions, one converter-owned GPU copy of the latest desktop, and encoder
 continuity state. The conversion shader rotates the acquired surface into the
-monitor's Windows desktop bounds. Cursor positions and shapes arrive in those
-bounds and scale to the latest encoded dimensions, including while the pointer
-is stationary during a quality change.
+monitor's Windows desktop bounds. After a signed start is admitted, the host
+compiles and caches the shader bytecode for that rotation during WebRTC setup.
+GPU resource creation and pixel acquisition still wait for the connected peer.
+Cursor positions and shapes arrive in the monitor's desktop bounds and scale to
+the latest encoded dimensions, including while the pointer is stationary during
+a quality change.
 Floating-point scRGB is normalized and tone mapped to SDR; BGRA bypasses that
 stage. Explicit BT.709 limited-range conversion is paired with sRGB transfer
 signaling. The encoder normalizes only SPS color-description fields because
@@ -341,11 +346,13 @@ TLS/TCP, translates only RFC 8656 datagram/stream framing, accepts one loopback
 owner, and ends with the peer. Each direction owns one 64 KiB scratch buffer;
 its socket write completes before that buffer is reused. Direct sessions create
 no bridge or TURN service.
-The shared web-client ICE helper waits for gathering completion before signing
-the one-shot answer. If a browser leaves gathering in progress at the 10-second
-deadline, Relay can use the nonempty relay-only SDP available then; a pause
-between candidate events is not completion. Direct requires completion. The
-capture loop disposes the previous encoder and duplication session after each
+For Screen View Relay sessions with support on both ends, the browser signs
+its answer when the local SDP contains a relay candidate and signs subsequent
+candidate updates separately. The coordinator binds a bounded update window to
+the exact peer and its authenticated command socket. libdatachannel adds each
+accepted update to the existing libjuice ICE transport. Direct and legacy
+Relay sessions use the shared one-shot gathering helper. The capture loop
+disposes the previous encoder and duplication session after each
 source switch or capture stop. The new source begins with a keyframe. Frame-rate
 changes reset encoder pacing and retain GPU conversion resources when the
 output dimensions are unchanged.

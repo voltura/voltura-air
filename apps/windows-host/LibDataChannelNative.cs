@@ -188,6 +188,9 @@ internal static partial class LibDataChannelNative
     [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int rtcSetRemoteDescription(int peer, string sdp, string type);
 
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int rtcAddRemoteCandidate(int peer, string candidate, string mid);
+
     [LibraryImport(LibraryName)]
     internal static partial int rtcGetLocalDescription(int peer, nint buffer, int size);
 

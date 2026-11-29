@@ -36,6 +36,19 @@ const offer = legacyOffer.replace(
   "a=rtpmap:111 opus/48000/2\r\na=fmtp:111 sprop-stereo=1\r\n",
 );
 const browserAnswerSdp = legacyOffer.replaceAll("a=sendonly", "a=recvonly");
+const bundledOffer = offer
+  .replace("v=0\r\n", "v=0\r\na=group:BUNDLE 0 1 2\r\na=ice-ufrag:test\r\n")
+  .replace("a=rtpmap:102", "a=mid:0\r\na=rtpmap:102");
+const bundledAnswer = bundledOffer
+  .replaceAll("a=sendonly", "a=recvonly")
+  .replace(/^a=candidate:.*\r?\n/m, "");
+const firstRelayRoute = "candidate:1 1 udp 100 192.0.2.1 50000 typ relay";
+const secondRelayRoute = "candidate:2 1 UDP 99 2001:db8::2 50001 typ relay ufrag test";
+
+function bundledAnswerWithRoutes(...routes: string[]): string {
+  const candidates = routes.map((route) => `a=${route}\r\n`).join("");
+  return bundledAnswer.replace("a=mid:0\r\n", `a=mid:0\r\n${candidates}`);
+}
 
 class Track extends EventTarget {
   muted = true;
@@ -72,8 +85,10 @@ class Stream {
 }
 class Peer extends EventTarget {
   static instances: Peer[] = [];
+  static useBundledIce = false;
+  static preinstalledRelayRoute: string | undefined;
   connectionState = "new";
-  iceGatheringState = "complete";
+  iceGatheringState = Peer.useBundledIce ? "gathering" : "complete";
   localDescription: RTCSessionDescriptionInit | null = null;
   video = new Track("video");
   audio = new Track("audio");
@@ -91,15 +106,25 @@ class Peer extends EventTarget {
     return Promise.resolve();
   }
   createAnswer() {
-    return Promise.resolve({ type: "answer", sdp: browserAnswerSdp });
+    return Promise.resolve({ type: "answer", sdp: Peer.useBundledIce ? bundledAnswer : browserAnswerSdp });
   }
   setLocalDescription(value: RTCSessionDescriptionInit) {
-    this.localDescription = value;
+    this.localDescription = Peer.preinstalledRelayRoute
+      ? { ...value, sdp: bundledAnswerWithRoutes(Peer.preinstalledRelayRoute) }
+      : value;
     return Promise.resolve();
   }
   connect() {
     this.connectionState = "connected";
     this.dispatchEvent(new Event("connectionstatechange"));
+  }
+  gather(...routes: string[]) {
+    this.localDescription = { type: "answer", sdp: bundledAnswerWithRoutes(...routes) };
+    this.dispatchEvent(new Event("icecandidate"));
+  }
+  completeGathering() {
+    this.iceGatheringState = "complete";
+    this.dispatchEvent(new Event("icegatheringstatechange"));
   }
 }
 
@@ -107,6 +132,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-05T00:00:00Z"));
   Peer.instances = [];
+  Peer.useBundledIce = false;
+  Peer.preinstalledRelayRoute = undefined;
   vi.stubGlobal("RTCPeerConnection", Peer);
   vi.stubGlobal("MediaStream", Stream);
   const storage = new Map<string, string>();
@@ -130,6 +157,7 @@ async function openView(
   connectOriginal = true,
   multiDisplay = false,
   relayClockOffsetMs?: number,
+  relayTrickle = false,
 ) {
   const host = createPairingKeyMaterial()!;
   const client = createPairingKeyMaterial()!;
@@ -163,6 +191,7 @@ async function openView(
           maxBytes: 67_108_864,
         },
         ...(renewalSupported ? { relayRenewal: true } : {}),
+        ...(relayTrickle ? { relayTrickle: true } : {}),
       }}
       clientId="viewer"
       connectionEpoch={connectionEpoch}
@@ -203,7 +232,8 @@ async function openView(
       .filter((message): message is ScreenViewStartMessage => message.type === "screen.view.start");
   const stops = () => send.mock.calls.filter(([message]) => message.type === "screen.view.stop");
   async function accept(request = starts().at(-1)!, validSignature = true, answerSucceeded = true) {
-    const transcript = `VolturaAir screen-view:offer:v2:viewer:${request.operationId}:${request.displayId}:${hashScreenSdp(offer)}${request.renewalOf && validSignature ? `:renew:${request.renewalOf}` : ""}`;
+    const offerSdp = Peer.useBundledIce ? bundledOffer : offer;
+    const transcript = `VolturaAir screen-view:offer:v2:viewer:${request.operationId}:${request.displayId}:${hashScreenSdp(offerSdp)}${request.renewalOf && validSignature ? `:renew:${request.renewalOf}` : ""}`;
     const issuedAt = Date.now() + (relayClockOffsetMs ?? 0);
     await act(async () => {
       publishScreenViewResult({
@@ -213,7 +243,7 @@ async function openView(
         succeeded: true,
         code: "accepted",
         message: "Ready",
-        offerSdp: offer,
+        offerSdp,
         hostSignature: signPrivateKeyPayload(host.privateKey, new TextEncoder().encode(transcript)),
         iceServers: [{ urls: ["turn:example.test:3478"], username: "test", credential: "test" }],
         turnExpiresAt: new Date(issuedAt + 15 * 60_000).toISOString(),
@@ -252,11 +282,18 @@ async function openView(
   }
   const setConnection = (state: "connecting" | "paired", connectionEpoch: number) =>
     view.rerender(workspace(state, connectionEpoch));
-  return { ...view, send, starts, stops, accept, original, video, setConnection };
+  return { ...view, send, starts, stops, accept, original, video, setConnection, client };
 }
 async function advance(milliseconds: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(milliseconds);
+  });
+}
+
+async function gatherRelayIce(peer: Peer, ...routes: string[]) {
+  await act(async () => {
+    peer.gather(...routes);
+    await Promise.resolve();
   });
 }
 
@@ -285,6 +322,92 @@ function openScreenEvents(peer: Peer) {
 }
 
 describe("Relay screen renewal", () => {
+  it("signs the first usable route in the answer and sends only later routes on the same negotiation", async () => {
+    Peer.useBundledIce = true;
+    const view = await openView(true, false, false, undefined, true);
+    const sent = () => view.send.mock.calls.map(([message]) => message);
+    const initial = view.starts()[0]!;
+    const offerHash = hashScreenSdp(bundledOffer);
+    expect(sent().some((message) => message.type === "screen.view.answer")).toBe(false);
+    await gatherRelayIce(view.original, firstRelayRoute);
+    const answer = sent().find((message) => message.type === "screen.view.answer")!;
+    expect(answer.relayTrickle).toBe(true);
+    expect(view.original.iceGatheringState).toBe("gathering");
+    const answerHash = hashScreenSdp(answer.answerSdp);
+    expect(answer.clientSignature).toBe(signPrivateKeyPayload(view.client.privateKey, new TextEncoder().encode(
+      `VolturaAir screen-view:answer:v2:viewer:${initial.operationId}:display-1:${offerHash}:${answerHash}:trickle`,
+    )));
+    act(() => view.original.gather(firstRelayRoute, secondRelayRoute, secondRelayRoute));
+    const candidates = () => sent().filter((message) => message.type === "screen.view.ice.candidate");
+    const candidateHash = hashScreenSdp(`0\n${secondRelayRoute}`);
+    expect(candidates()).toEqual([{
+      type: "screen.view.ice.candidate",
+      operationId: initial.operationId,
+      candidate: secondRelayRoute,
+      sdpMid: "0",
+      clientSignature: signPrivateKeyPayload(view.client.privateKey, new TextEncoder().encode(
+        `VolturaAir screen-view:ice-candidate:v1:viewer:${initial.operationId}:${offerHash}:${answerHash}:${candidateHash}`,
+      )),
+    }]);
+    view.unmount();
+    act(() => view.original.gather(firstRelayRoute, "candidate:3 1 udp 98 192.0.2.3 50002 typ relay"));
+    expect(candidates()).toHaveLength(1);
+  });
+
+  it("keeps waiting for complete gathering on hosts without the capability", async () => {
+    Peer.useBundledIce = true;
+    const view = await openView(true, false);
+    const sent = () => view.send.mock.calls.map(([message]) => message);
+    act(() => view.original.gather(firstRelayRoute, secondRelayRoute));
+    expect(sent().some((message) => message.type === "screen.view.answer")).toBe(false);
+    await act(async () => {
+      view.original.completeGathering();
+      await Promise.resolve();
+    });
+    const answer = sent().find((message) => message.type === "screen.view.answer")!;
+    expect(answer.relayTrickle).toBeUndefined();
+    expect(answer.answerSdp).toContain(secondRelayRoute);
+  });
+
+  it("answers an already-installed Relay route without waiting for another ICE event", async () => {
+    Peer.useBundledIce = true;
+    Peer.preinstalledRelayRoute = firstRelayRoute;
+    const view = await openView(true, false, false, undefined, true);
+    const answer = view.send.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "screen.view.answer");
+    expect(view.original.iceGatheringState).toBe("gathering");
+    expect(answer?.relayTrickle).toBe(true);
+    expect(answer?.answerSdp).toContain(firstRelayRoute);
+  });
+
+  it("keeps sending late routes with the replacement operation after Relay handoff", async () => {
+    Peer.useBundledIce = true;
+    const view = await openView(true, false, false, undefined, true);
+    await gatherRelayIce(view.original, firstRelayRoute);
+    act(() => {
+      view.original.connect();
+      view.original.video.unmute();
+    });
+    await advance(14 * 60_000);
+    const renewal = view.starts().at(-1)!;
+    expect(renewal.renewalOf).toBe(view.starts()[0]?.operationId);
+    await view.accept(renewal);
+    const replacement = Peer.instances[1]!;
+    await gatherRelayIce(replacement, firstRelayRoute);
+    act(() => {
+      replacement.connect();
+      replacement.video.unmute();
+      replacement.gather(firstRelayRoute, secondRelayRoute);
+    });
+    expect(view.original.close).toHaveBeenCalledOnce();
+    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({
+      type: "screen.view.ice.candidate",
+      operationId: renewal.operationId,
+      candidate: secondRelayRoute,
+    }));
+  });
+
   it("answers stereo-hinted offers with the browser SDP for both start and renewal", async () => {
     const view = await openView();
     await advance(14 * 60_000);

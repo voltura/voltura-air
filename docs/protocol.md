@@ -379,6 +379,7 @@ Success:
       "maxWidth": 1920,
       "maxHeight": 1080,
       "maxFramesPerSecond": 30,
+      "relayTrickle": true,
       "systemAudio": { "codec": "opus", "sampleRate": 48000, "channels": 2 },
       "directPointer": { "permissionGranted": true }
     },
@@ -473,10 +474,12 @@ Authenticated metadata is not authentication state:
   for already-published clients; they are not adaptive stream ceilings. The
   selected adaptive profile bounds the actual stream. Supporting hosts also set
   `receiverQualityFeedback: true` so current controllers can report aggregate
-  WebRTC decoder health. `systemAudio` is exactly `{ codec: "opus", sampleRate:
-  48000, channels: 2 }` and uses the same **View PC screen** authorization. Sound
-  quality support is advertised by the two optional host-status fields above; the
-  exact `systemAudio` capability is unchanged.
+  WebRTC decoder health. `relayTrickle: true` advertises signed updates for
+  candidates gathered after a Relay answer. `systemAudio` is exactly
+  `{ codec: "opus", sampleRate: 48000, channels: 2 }` and uses the same
+  **View PC screen** authorization. Sound quality support is advertised by the
+  two optional host-status fields above; the exact `systemAudio` capability is
+  unchanged.
 
 Adapter metadata may reveal local hardware and appears only in explicit redacted
 diagnostics.
@@ -626,6 +629,7 @@ use the authenticated `/ws` session:
 { "type": "screen.view.sources.get", "operationId": "screen-sources-1" }
 { "type": "screen.view.start", "operationId": "screen-start-1", "displayId": "display-1-1", "clientSignature": "base64url-p1363-signature" }
 { "type": "screen.view.answer", "operationId": "screen-start-1", "answerSdp": "bounded WebRTC answer SDP", "clientSignature": "base64url-p1363-signature" }
+{ "type": "screen.view.ice.candidate", "operationId": "screen-start-1", "candidate": "candidate:1 1 udp 1677734911 192.0.2.1 50000 typ relay", "sdpMid": "0", "clientSignature": "base64url-p1363-signature" }
 { "type": "screen.view.quality", "operationId": "screen-start-1", "width": 3840, "height": 2160, "framesPerSecond": 30, "framesDecoded": 60, "framesDropped": 0, "freezeCount": 0, "packetsLost": 0 }
 { "type": "screen.view.source.set", "operationId": "screen-source-1", "displayId": "display-1-2" }
 { "type": "screen.view.stop", "operationId": "screen-stop-1" }
@@ -752,8 +756,9 @@ replacement negotiation one minute before expiry, using the existing
 `screen.view.start` with optional `renewalOf` naming the original active start
 operation. This field has the operation-ID bounds and must differ from the new
 operation ID. Both start and offer signing transcripts append
-`:renew:<renewalOf>`; the answer transcript is unchanged. Empty, null, stale,
-cross-device, non-Relay, or unsigned renewal context never replaces a session.
+`:renew:<renewalOf>`. The renewal context adds no suffix to the answer. Empty,
+null, stale, cross-device, non-Relay, or unsigned renewal context never replaces
+a session.
 An ordinary start with no renewal context still receives `busy` while viewing.
 Old hosts reject the additional field; controllers use the existing stop/start
 renewal when the capability is absent.
@@ -787,13 +792,33 @@ bounded `iceServers`, `turnExpiresAt`, `relayUsageBytes`,
 `relayScreenQuality` is `High`, `Standard`, or `DataSaver`, representing an
 8, 4, or 2 Mbps sender ceiling respectively. A provider-forced Data saver result
 continues to override the locally selected quality.
-The browser waits for ICE gathering to report `complete` before signing the
-answer. A pause between candidate events is not completion: this protocol sends
-one signed SDP snapshot and does not forward later candidates. For browsers
-that gather relay candidates without reporting completion, Relay mode uses the
-candidates present at the existing 10-second deadline. Every candidate line in
-that answer must be `typ relay`; an empty or mixed set is rejected. Direct mode
-continues to require gathering completion within the deadline.
+In a Relay session with `screenView.relayTrickle: true`, the browser may send
+`screen.view.answer` with the optional field `relayTrickle: true` as soon as its
+local SDP contains a valid relay candidate. Every candidate in that SDP must be
+a component-1 UDP relay candidate with a numeric IP address. The signature
+hashes the exact SDP snapshot and appends `:trickle` to the answer signing
+transcript. The field is omitted for a one-shot answer. Other values are invalid.
+
+After that answer, the browser forwards later candidates through
+`screen.view.ice.candidate`. The reconnect key signs UTF-8
+`VolturaAir screen-view:ice-candidate:v1:<clientId>:<operationId>:<offerHash>:<answerHash>:<candidateHash>`.
+`candidateHash` is the unpadded base64url SHA-256 of the exact UTF-8 `sdpMid`,
+one newline (`\n`), and the exact candidate attribute value. `candidate` has
+at most 1024 printable ASCII characters and starts with `candidate:`. `sdpMid`
+has at most 16 ASCII letters, digits, periods, hyphens, or underscores and must
+match the signed answer's BUNDLE transport MID `0`. The UDP candidate transport
+applies whether the browser reaches its TURN server over UDP or TLS. Updates
+apply to the same ICE generation, authenticated socket, and start operation as
+the answer. The host deduplicates candidates, allows up to 24 distinct candidates
+across the initial answer and late updates, and closes the update window 10
+seconds after accepting the answer. The browser stops sending when gathering
+finishes or the peer is retired. Candidate updates have no separate result.
+
+Direct and Relay sessions using a one-shot answer wait for ICE gathering to
+report `complete`. For those Relay sessions, the browser may use the nonempty
+relay-only SDP available at the existing 10-second deadline if gathering
+continues. Direct requires completion within the deadline. Published hosts and
+clients that lack support continue to use these one-shot rules.
 Screen View reserves a bounded slot while the host prepares its offer. Once the
 offer is ready, the client has a fresh 15-second answer window; host gathering
 does not consume the client's gathering budget.

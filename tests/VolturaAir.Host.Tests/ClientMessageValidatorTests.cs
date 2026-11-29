@@ -149,6 +149,83 @@ public sealed class ClientMessageValidatorTests
     }
 
     [Theory]
+    [InlineData("", true)]
+    [InlineData(""", "relayTrickle": true""", true)]
+    [InlineData(""", "relayTrickle": false""", false)]
+    [InlineData(""", "relayTrickle": null""", false)]
+    [InlineData(", \"relayTrickle\": \"true\"", false)]
+    [InlineData(""", "relayTrickle": true, "relayTrickle": true""", false)]
+    public void AcceptsOnlyTheOptionalTrueScreenViewTrickleFlag(string extraFields, bool expected)
+    {
+        using var document = JsonDocument.Parse($$"""
+            { "type": "screen.view.answer", "operationId": "screen-1", "answerSdp": "v=0\r\n", "clientSignature": "proof"{{extraFields}} }
+            """);
+
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.answer"));
+    }
+
+    [Theory]
+    [InlineData("screen-1", "candidate:1 1 udp 1 192.0.2.1 50000 typ relay", "0", "proof", true)]
+    [InlineData("screen-1", "candidate:1 1 udp 1 192.0.2.1 50000 typ relay", "video-1", "proof", true)]
+    [InlineData("screen_1", "candidate:1 1 udp 1 192.0.2.1 50000 typ relay", "0", "proof", false)]
+    [InlineData("screen-1", "", "0", "proof", false)]
+    [InlineData("screen-1", "a=candidate:1", "0", "proof", false)]
+    [InlineData("screen-1", "candidate:1\r\na=ice-ufrag:example", "0", "proof", false)]
+    [InlineData("screen-1", "candidate:1\0", "0", "proof", false)]
+    [InlineData("screen-1", "candidate:1", "", "proof", false)]
+    [InlineData("screen-1", "candidate:1", "0 1", "proof", false)]
+    [InlineData("screen-1", "candidate:1", "é", "proof", false)]
+    [InlineData("screen-1", "candidate:1", "0123456789abcdef0", "proof", false)]
+    [InlineData("screen-1", "candidate:1", "0", "", false)]
+    public void ValidatesScreenViewIceCandidateEnvelope(
+        string operationId,
+        string candidate,
+        string sdpMid,
+        string clientSignature,
+        bool expected)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            type = "screen.view.ice.candidate",
+            operationId,
+            candidate,
+            sdpMid,
+            clientSignature
+        }));
+
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.ice.candidate"));
+    }
+
+    [Theory]
+    [InlineData(1024, true)]
+    [InlineData(1025, false)]
+    public void BoundsScreenViewIceCandidates(int length, bool expected)
+    {
+        const string candidatePrefix = "candidate:";
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            type = "screen.view.ice.candidate",
+            operationId = "screen-1",
+            candidate = candidatePrefix + new string('x', length - candidatePrefix.Length),
+            sdpMid = "0",
+            clientSignature = "proof"
+        }));
+
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.ice.candidate"));
+    }
+
+    [Theory]
+    [InlineData("""{ "type": "screen.view.ice.candidate", "operationId": "screen-1", "candidate": "candidate:1", "clientSignature": "proof" }""")]
+    [InlineData("""{ "type": "screen.view.ice.candidate", "operationId": "screen-1", "candidate": "candidate:1", "sdpMid": "0", "clientSignature": "proof", "sdpMLineIndex": 0 }""")]
+    [InlineData("""{ "type": "screen.view.ice.candidate", "operationId": "screen-1", "candidate": "candidate:1", "sdpMid": "0", "sdpMid": "0", "clientSignature": "proof" }""")]
+    public void RequiresExactScreenViewIceCandidateFields(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+
+        Assert.False(ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.ice.candidate"));
+    }
+
+    [Theory]
     [InlineData("""{ "type": "phone.webcam.start", "operationId": "webcam-1", "captureWidth": 1920, "captureHeight": 1080, "captureFps": 30, "useMicrophone": false, "clientSignature": "proof" }""", true)]
     [InlineData("""{ "type": "phone.webcam.start", "operationId": "webcam-1", "captureWidth": 0, "captureHeight": 1080, "captureFps": 30, "useMicrophone": false, "clientSignature": "proof" }""", false)]
     [InlineData("""{ "type": "phone.webcam.start", "operationId": "webcam-1", "captureWidth": 1920, "captureHeight": 1080, "captureFps": 61, "useMicrophone": false, "clientSignature": "proof" }""", false)]

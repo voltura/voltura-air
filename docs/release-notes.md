@@ -6,6 +6,15 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.0
+
+- View PC Screen can start connecting over Relay as soon as the phone finds a
+  usable route. It can still use routes that arrive later. The PC prepares
+  video shaders during connection setup to reduce work before the first frame.
+- Apps retries with the app's content area when Windows returns a blank
+  whole-window preview. The app stays in the background.
+- Gyro Mouse keeps its icon clear of the Touch/Gyro selector in iPhone landscape.
+
 ## v1.5.9
 
 - Live mirror keeps PC sound on a steady playback clock, reducing robotic sound

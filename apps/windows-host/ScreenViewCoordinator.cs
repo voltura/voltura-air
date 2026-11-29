@@ -179,8 +179,10 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (renewalTarget is null) _capture.PrepareVideo(source);
             string offerSdp = await pending.CreateOfferAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            ScreenViewDevelopmentTrace.NegotiationEvent(_appLog, "trace_offer_ready");
             string offerHash = HashSdp(offerSdp);
             string hostTranscript = $"VolturaAir screen-view:offer:v2:{clientId}:{operationId}:{displayId}:{offerHash}";
             if (renewalOf is not null) hostTranscript += $":renew:{renewalOf}";
@@ -227,7 +229,8 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         string answerSdp,
         string clientSignature,
         DateTimeOffset? now = null,
-        WebSocket? owner = null)
+        WebSocket? owner = null,
+        bool relayTrickle = false)
     {
         if (!CanStart(clientId))
             return new(false, "permission-denied", "Screen viewing is disabled for this device.");
@@ -257,10 +260,12 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             return new(false, "offer-expired", "The WebRTC screen offer expired. Start again.");
 
         bool renewalStarted = false;
+        ScreenViewRelayTrickle? trickle = null;
         try
         {
             string answerHash = HashSdp(answerSdp);
             string transcript = $"VolturaAir screen-view:answer:v2:{clientId}:{operationId}:{pending.DisplayId}:{pending.OfferHash}:{answerHash}";
+            if (relayTrickle) transcript += ":trickle";
             if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(transcript), clientSignature))
                 return new(false, "invalid-proof", "The WebRTC screen answer could not be authenticated.");
 
@@ -268,6 +273,15 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             try
             {
                 IScreenViewWebRtcPeer peer = pending.Peer;
+                if (relayTrickle)
+                {
+                    if (pending.MaximumBitrate is null || owner is not RelayVirtualWebSocket)
+                        return new(false, "invalid-answer", "This Screen View connection cannot use Relay candidate updates.");
+                    trickle = ScreenViewRelayTrickle.FromAnswer(peer, operationId, pending.OfferHash!, answerHash,
+                        answerSdp, owner, now ?? DateTimeOffset.UtcNow);
+                    if (trickle is null)
+                        return new(false, "invalid-answer", "The WebRTC answer did not contain a valid Relay route.");
+                }
                 peer.ApplyAnswer(answerSdp);
                 transportStopped = peer.TransportStopped;
                 ScreenViewDevelopmentTrace.NegotiationEvent(_appLog, "trace_answer_applied");
@@ -286,6 +300,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 {
                     if (Volatile.Read(ref _disposed) != 0 || !ReferenceEquals(_answering, pending) || pending.StopRequested)
                         return new(false, "offer-expired", "The WebRTC screen offer is no longer active.");
+                    pending.Trickle = trickle;
                     renewalStarted = true;
                     _ = Task.Run(() => CompleteRenewalAsync(pending));
                 }
@@ -307,7 +322,10 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                         pending.DirectQuality,
                         pending.MaximumBitrate,
                         soundQuality,
-                        pending.Owner);
+                        pending.Owner)
+                    {
+                        Trickle = trickle
+                    };
                     _answering = null;
                     pending.DetachPeer();
                     _active = active;
@@ -333,6 +351,34 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     pending.CompleteAnswerProcessing();
                 }
             }
+        }
+    }
+
+    public bool ApplyRemoteCandidate(
+        string clientId, string operationId, string candidate, string sdpMid, string clientSignature,
+        WebSocket? owner, DateTimeOffset? now = null)
+    {
+        ScreenViewRelayTrickle? trickle;
+        lock (_gate) trickle = CurrentTrickle();
+        if (trickle is null || !trickle.AcceptsCandidate(candidate, sdpMid)) return false;
+
+        string candidateHash = HashSdp($"{sdpMid}\n{candidate}");
+        string transcript = $"VolturaAir screen-view:ice-candidate:v1:{clientId}:{operationId}:{trickle.OfferHash}:{trickle.AnswerHash}:{candidateHash}";
+        if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(transcript), clientSignature)) return false;
+
+        lock (_gate)
+            return ReferenceEquals(trickle, CurrentTrickle()) && trickle.TryQueue(candidate);
+
+        ScreenViewRelayTrickle? CurrentTrickle()
+        {
+            if (!CanStart(clientId)) return null;
+            ScreenViewRelayTrickle? state = _answering is { StopRequested: false } pending &&
+                pending.ClientId == clientId && pending.OperationId == operationId ? pending.Trickle : null;
+            if (state is null && _active is { IsStopping: false } active && active.ClientId == clientId &&
+                owner is not null && active.IsOwnedBy(owner))
+                state = active.Trickle;
+            return state?.OperationId == operationId && state.IsOwnedBy(owner) && state.IsOpen(now ?? DateTimeOffset.UtcNow)
+                ? state : null;
         }
     }
 
@@ -649,6 +695,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             await active.Peer.Connected.WaitAsync(SignalingLifetime, stop).ConfigureAwait(false);
             stop.ThrowIfCancellationRequested();
             if (active.IsStopping || !CanStart(active.ClientId)) return;
+            ScreenViewDevelopmentTrace.NegotiationEvent(_appLog, "trace_peer_ready");
             activityStarted = true;
             NotifyActivityChanged(true, active.ClientId, active.OperationId);
             audioRunner = Task.Run(() => RunAudioAsync(active, stop), stop);
@@ -967,6 +1014,9 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 return RenewalFrameResult.Abandoned;
             }
             IScreenViewWebRtcPeer retired = active.ReplacePeer(candidate);
+            active.Trickle?.Retire();
+            active.Trickle = pending.Trickle;
+            pending.Trickle = null;
             pending.DetachPeer();
             active.Renewal = null;
             pending.Handover.TrySetResult(retired);
@@ -1179,7 +1229,17 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public WebSocket? Owner { get; } = owner;
         public TaskCompletionSource<IScreenViewWebRtcPeer?> Handover { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? OfferHash { get; private set; }
-        public bool StopRequested { get; set; }
+        private bool _stopRequested;
+        public bool StopRequested
+        {
+            get => _stopRequested;
+            set
+            {
+                _stopRequested = value;
+                if (value) Trickle?.Retire();
+            }
+        }
+        public ScreenViewRelayTrickle? Trickle { get; set; }
         public CancellationTokenSource ExpiryCancellation { get; } = new();
         public Task? ExpiryTask { get; set; }
         private readonly TaskCompletionSource _answerCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1225,6 +1285,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public void DetachPeer() { CloseExpiry(); Interlocked.Exchange(ref _peer, null); }
         public void Release()
         {
+            Trickle?.Retire();
             IScreenViewWebRtcPeer? retired;
             lock (_peerGate)
             {
@@ -1293,9 +1354,15 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public int? MaximumBitrate { get; } = maximumBitrate;
         public DirectScreenQualityMode DirectQuality { get; } = directQuality;
         public volatile PendingView? Renewal;
+        public ScreenViewRelayTrickle? Trickle { get; set; }
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsOwnedBy(WebSocket ownerSocket) => ReferenceEquals(Volatile.Read(ref _owner), ownerSocket);
-        public void SetOwner(WebSocket? ownerSocket) => Volatile.Write(ref _owner, ownerSocket);
+        public void SetOwner(WebSocket? ownerSocket)
+        {
+            if (ReferenceEquals(Interlocked.Exchange(ref _owner, ownerSocket), ownerSocket)) return;
+            Trickle?.Retire();
+            Trickle = null;
+        }
         public void AttachPeer(IScreenViewWebRtcPeer value)
         {
             value.Stopped += OnPeerStopped;
@@ -1366,7 +1433,11 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             ClaimStop();
             return true;
         }
-        public void ClaimStop() => Volatile.Write(ref _stopClaimed, true);
+        public void ClaimStop()
+        {
+            Volatile.Write(ref _stopClaimed, true);
+            Trickle?.Retire();
+        }
         public bool TakeHeldButtons()
         {
             bool held = _heldButtons.Count > 0;

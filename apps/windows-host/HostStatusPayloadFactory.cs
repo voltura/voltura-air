@@ -173,6 +173,7 @@ internal sealed class HostStatusPayloadFactory(
             maxFramesPerSecond = LegacyScreenViewFrameRateMarker,
             receiverQualityFeedback = true,
             relayRenewal = true,
+            relayTrickle = true,
             systemAudio = new
             {
                 codec = "opus",

@@ -1,4 +1,5 @@
 import "./mode-surfaces.css";
+import "./trackpad/trackpad.css";
 import "./split-mode.css";
 
 export { ModeWorkspace } from "./ModeWorkspace";

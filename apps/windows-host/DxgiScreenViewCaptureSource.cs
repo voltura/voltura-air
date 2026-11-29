@@ -1,6 +1,6 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using SharpGen.Runtime;
@@ -10,8 +10,6 @@ using Vortice.Direct3D11;
 using Vortice.DXGI;
 using static Vortice.Direct3D11.D3D11;
 using static Vortice.DXGI.DXGI;
-using D3DMapFlags = Vortice.Direct3D11.MapFlags;
-using DrawingInterpolationMode = System.Drawing.Drawing2D.InterpolationMode;
 using DxgiResultCode = Vortice.DXGI.ResultCode;
 
 namespace VolturaAir.Host;
@@ -19,7 +17,8 @@ namespace VolturaAir.Host;
 internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSource
 {
     internal const PixelFormat ScreenshotPixelFormat = PixelFormat.Format32bppRgb;
-    private const int MaxPatchCount = 24;
+    private const int MaximumNativeCursorShapeBytes = 2 * 1024 * 1024;
+    private const int MaximumCursorDimension = 512;
     private readonly Lock _gate = new();
     private CaptureSession? _session;
 
@@ -31,23 +30,6 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
         unchecked((int)0x887A0007) or // DXGI_ERROR_DEVICE_RESET
         unchecked((int)0x887A0004) or // DXGI_ERROR_UNSUPPORTED during a mode transition
         unchecked((int)0x887A0022);   // DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
-
-    internal static bool ShouldCaptureVisual(bool needsResynchronization, long lastPresentTime, int dirtyRectangleCount) =>
-        dirtyRectangleCount > 0 || (needsResynchronization && lastPresentTime != 0);
-
-    internal static List<Rectangle> NormalizeChangedRectangles(
-        long lastPresentTime,
-        int width,
-        int height,
-        IEnumerable<Rectangle> rectangles)
-    {
-        var bounds = new Rectangle(0, 0, width, height);
-        List<Rectangle> usable = [.. rectangles
-            .Select(rectangle => Rectangle.Intersect(bounds, rectangle))
-            .Where(rectangle => rectangle.Width > 0 && rectangle.Height > 0)];
-        if (usable.Count == 0 && lastPresentTime != 0) usable.Add(bounds);
-        return usable;
-    }
 
     public IReadOnlyList<ScreenViewSource> GetSources()
     {
@@ -140,7 +122,7 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             using Bitmap snapshot = CaptureDesktopBitmap(output);
             return EncodeScreenshot(snapshot, (int)ScreenViewScreenshotLimits.MaximumEncodedBytes, cancellationToken);
         }
-        catch (Exception ex) when (ex is Win32Exception or ArgumentException)
+        catch (Exception ex) when (ex is Win32Exception or ArgumentException or SharpGenException)
         {
             throw new ScreenViewCaptureException("screenshot-failed", "Windows could not capture the selected display.", ex);
         }
@@ -305,8 +287,9 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
 
     private void EndCaptureCore()
     {
-        _session?.Dispose();
+        CaptureSession? retired = _session;
         _session = null;
+        retired?.Dispose();
     }
 
     private static void EnsureSuccess(Result result, string code)
@@ -319,6 +302,14 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
     }
 
     internal static ScreenViewCaptureException CreateVideoConversionFailure(Exception cause)
+        => CreateDeviceTransitionFailure(cause) ?? new ScreenViewCaptureException(
+            "encoder-unavailable", "This graphics adapter cannot prepare the PC display for WebRTC video.", cause);
+
+    internal static ScreenViewCaptureException CreateVideoEncodingFailure(Exception cause)
+        => CreateDeviceTransitionFailure(cause) ?? new ScreenViewCaptureException(
+            "encoder-failed", "The Windows H.264 encoder could not encode this screen profile.", cause);
+
+    private static ScreenViewCaptureException? CreateDeviceTransitionFailure(Exception cause)
     {
         if (cause is SharpGenException native && IsRecoverableCaptureResult(native.ResultCode.Code))
         {
@@ -329,8 +320,7 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             };
         }
 
-        return new ScreenViewCaptureException(
-            "encoder-unavailable", "This graphics adapter cannot prepare the PC display for WebRTC video.", cause);
+        return null;
     }
 
     private static (int X, int Y) GetEffectiveDpi(nint monitor)
@@ -355,14 +345,8 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
         private readonly ID3D11DeviceContext _context = context;
         private readonly IDXGIOutputDuplication _duplication = duplication;
         private readonly ScreenViewDisplayColor _color = color;
-        private bool _needsResynchronization = true;
         private ScreenViewCursorUpdate? _lastCursor;
-        private ScreenViewCaptureProfile? _lastProfile;
-        private ScreenViewVideoEncoder? _videoEncoder;
         private D3D11DesktopFrameConverter? _gpuFrameConverter;
-        private bool _videoResetPending = true;
-        private bool _videoUnavailable;
-        private bool _gpuFrameConversionUnavailable;
         private readonly ScreenViewEncoderSession _encoding = new(device);
         private readonly ScreenViewFramePacer _webRtcFramePacer = new(TimeProvider.System.TimestampFrequency);
         private readonly ScreenViewCursorProjection _videoCursor = new(output.Width, output.Height);
@@ -432,12 +416,13 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
                     _gpuFrameConverter.CopyDesktopFrame(texture);
                 }
 
+                ScreenViewDisplayColorProfile colorProfile = _color.Profile;
                 if (_gpuFrameConverter is { } converter &&
-                    (converter.HasPendingFrame || _encoding.KeyFramePending) &&
+                    (converter.NeedsRenderNv12(width, height, colorProfile.WhiteScale, colorProfile.IsHdr) || _encoding.KeyFramePending) &&
                     _webRtcFramePacer.ShouldEncode(TimeProvider.System.GetTimestamp(), framesPerSecond))
                 {
                     ScreenViewDevelopmentTrace.Stage("gpu-convert");
-                    surface = converter.RenderLatestNv12(width, height, _color.WhiteScale, _color.IsHdr);
+                    surface = converter.RenderLatestNv12(width, height, colorProfile.WhiteScale, colorProfile.IsHdr);
                 }
             }
             catch (Exception ex) when (ex is SharpGenException or ExternalException or InvalidOperationException or NotSupportedException)
@@ -464,400 +449,11 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             }
             catch (Exception ex) when (ex is SharpGenException or ExternalException or InvalidOperationException or NotSupportedException)
             {
-                throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder could not encode this screen profile.", ex);
+                throw CreateVideoEncodingFailure(ex);
             }
         }
 
-        public ScreenViewFrame? Capture(long sequence, ScreenViewCaptureProfile profile)
-        {
-            if (_lastProfile != profile)
-            {
-                _lastProfile = profile;
-                _needsResynchronization = true;
-                _lastCursor = null;
-                _videoEncoder?.Dispose();
-                _videoEncoder = null;
-                _videoResetPending = true;
-            }
-#pragma warning disable CA2000 // desktopResource is disposed in the finally block for every successful acquisition.
-            Result acquire = _duplication.AcquireNextFrame(0, out OutduplFrameInfo frameInfo, out IDXGIResource desktopResource);
-#pragma warning restore CA2000
-            if (acquire == DxgiResultCode.WaitTimeout)
-            {
-                desktopResource?.Dispose();
-                return _needsResynchronization ? CaptureDesktop(sequence, profile, null) : null;
-            }
-            if (acquire == DxgiResultCode.AccessLost || acquire == DxgiResultCode.SessionDisconnected)
-            {
-                desktopResource?.Dispose();
-                throw new ScreenViewCaptureException("capture-device-lost", "Windows stopped providing the selected display.");
-            }
-            if (acquire.Failure) desktopResource?.Dispose();
-            EnsureSuccess(acquire, "capture-failed");
-
-            try
-            {
-                using (ID3D11Texture2D desktopTexture = desktopResource!.QueryInterface<ID3D11Texture2D>())
-                {
-                    if (frameInfo.ProtectedContentMaskedOut)
-                    {
-                        throw new ScreenViewCaptureException(
-                            "protected-content",
-                            "Windows protected this display content, so screen viewing was stopped.");
-                    }
-                    List<Rectangle> dirty = ReadChangedRectangles(frameInfo, desktopTexture.Description);
-                    ScreenViewCursorUpdate? cursor = ReadCursor(frameInfo);
-                    bool visualChanged = ShouldCaptureVisual(_needsResynchronization, frameInfo.LastPresentTime, dirty.Count);
-                    if (!visualChanged && cursor is null) return null;
-
-                    if (!visualChanged)
-                    {
-                        double cursorScale = Math.Min(1d, Math.Min((double)profile.MaxWidth / _output.Width, (double)profile.MaxHeight / _output.Height));
-                        return new ScreenViewFrame(
-                            sequence,
-                            Math.Max(1, (int)Math.Round(_output.Width * cursorScale)),
-                            Math.Max(1, (int)Math.Round(_output.Height * cursorScale)),
-                            false,
-                            [],
-                            ScaleCursor(cursor, cursorScale));
-                    }
-
-                    double captureScale = profile.HighMotion
-                        ? Math.Min(1d, Math.Min((double)profile.MaxWidth / _output.Width, (double)profile.MaxHeight / _output.Height))
-                        : 1d;
-                    if (profile.HighMotion)
-                    {
-                        int videoCanvasWidth = Math.Max(2, (int)Math.Round(_output.Width * captureScale)) & ~1;
-                        int videoCanvasHeight = Math.Max(2, (int)Math.Round(_output.Height * captureScale)) & ~1;
-                        bool videoHighMotion = frameInfo.LastPresentTime != 0
-                            && ShouldSendFull(dirty, (int)desktopTexture.Description.Width, (int)desktopTexture.Description.Height);
-                        cursor = ScaleCursor(cursor, captureScale);
-                        if (TryRenderGpuFrame(desktopTexture, videoCanvasWidth, videoCanvasHeight, out ID3D11Texture2D? gpuFrame)
-                            && TryEncodeGpuVideo(
-                                gpuFrame!,
-                                sequence,
-                                videoCanvasWidth,
-                                videoCanvasHeight,
-                                cursor,
-                                videoHighMotion,
-                                profile.FramesPerSecond,
-                                out ScreenViewFrame? videoFrame))
-                        {
-                            _needsResynchronization = false;
-                            return videoFrame;
-                        }
-
-                        using Bitmap fallback = ReadDesktopBitmap(captureScale);
-                        _needsResynchronization = false;
-                        return EncodeVideoFallback(fallback, sequence, videoCanvasWidth, videoCanvasHeight, cursor, 1d, videoHighMotion);
-                    }
-
-                    using Bitmap source = ReadDesktopBitmap();
-                    if (_output.Rotation != ModeRotation.Identity && _output.Rotation != ModeRotation.Unspecified)
-                    {
-                        dirty = [new Rectangle(0, 0, source.Width, source.Height)];
-                        _needsResynchronization = true;
-                    }
-
-                    double scale = Math.Min(1d, Math.Min((double)profile.MaxWidth / source.Width, (double)profile.MaxHeight / source.Height));
-                    int canvasWidth = Math.Max(1, (int)Math.Round(source.Width * scale));
-                    int canvasHeight = Math.Max(1, (int)Math.Round(source.Height * scale));
-                    bool highMotion = frameInfo.LastPresentTime != 0 && ShouldSendFull(dirty, source.Width, source.Height);
-                    _videoEncoder?.Dispose();
-                    _videoEncoder = null;
-                    _videoResetPending = true;
-                    bool resync = _needsResynchronization || frameInfo.RectsCoalesced || highMotion;
-                    IReadOnlyList<ScreenViewPatch> patches = visualChanged
-                        ? resync
-                            ? [EncodePatch(source, new Rectangle(0, 0, source.Width, source.Height), scale, true, profile.HighMotion)]
-                            : [.. Coalesce(dirty, source.Width, source.Height).Select(rect => EncodePatch(source, rect, scale, false, false))]
-                        : [];
-                    _needsResynchronization = false;
-                    return new ScreenViewFrame(sequence, canvasWidth, canvasHeight, resync, patches, ScaleCursor(cursor, scale), highMotion);
-                }
-            }
-            finally
-            {
-                desktopResource?.Dispose();
-                _duplication.ReleaseFrame();
-            }
-        }
-
-        private ScreenViewFrame CaptureDesktop(long sequence, ScreenViewCaptureProfile profile, ScreenViewCursorUpdate? cursor)
-        {
-            double captureScale = profile.HighMotion
-                ? Math.Min(1d, Math.Min((double)profile.MaxWidth / _output.Width, (double)profile.MaxHeight / _output.Height))
-                : 1d;
-            using Bitmap source = ReadDesktopBitmap(captureScale);
-            double scale = profile.HighMotion
-                ? 1d
-                : Math.Min(1d, Math.Min((double)profile.MaxWidth / source.Width, (double)profile.MaxHeight / source.Height));
-            int canvasWidth = Math.Max(1, (int)Math.Round(source.Width * scale));
-            int canvasHeight = Math.Max(1, (int)Math.Round(source.Height * scale));
-            _needsResynchronization = false;
-            if (profile.HighMotion)
-            {
-                return EncodeVideo(source, sequence, canvasWidth, canvasHeight, ScaleCursor(cursor, captureScale), scale, true, profile.FramesPerSecond);
-            }
-            _videoEncoder?.Dispose();
-            _videoEncoder = null;
-            _videoResetPending = true;
-            return new ScreenViewFrame(
-                sequence,
-                canvasWidth,
-                canvasHeight,
-                true,
-                [EncodePatch(source, new Rectangle(Point.Empty, source.Size), scale, true, profile.HighMotion)],
-                ScaleCursor(cursor, scale));
-        }
-
-        private ScreenViewFrame EncodeVideo(
-            Bitmap source,
-            long sequence,
-            int canvasWidth,
-            int canvasHeight,
-            ScreenViewCursorUpdate? cursor,
-            double scale,
-            bool highMotion,
-            int framesPerSecond)
-        {
-            if (_videoUnavailable)
-            {
-                return EncodeVideoFallback(source, sequence, canvasWidth, canvasHeight, cursor, scale, highMotion);
-            }
-            int videoWidth = Math.Max(2, canvasWidth & ~1);
-            int videoHeight = Math.Max(2, canvasHeight & ~1);
-            try
-            {
-                if (_videoEncoder is null
-                    || _videoEncoder.Width != videoWidth
-                    || _videoEncoder.Height != videoHeight
-                    || _videoEncoder.FramesPerSecond != framesPerSecond
-                    || _videoEncoder.SupportsGpuSurfaces
-                    || _videoEncoder.ShouldRestart)
-                {
-                    _videoEncoder?.Dispose();
-                    int bitrate = Math.Clamp(checked(videoWidth * videoHeight * 3), 600_000, 4_000_000);
-                    _videoEncoder = new ScreenViewVideoEncoder(videoWidth, videoHeight, framesPerSecond, bitrate);
-                    _videoResetPending = true;
-                }
-
-                byte[] bytes = _videoEncoder.Encode(source);
-                ScreenViewVideoSegment? video = null;
-                bool reset = false;
-                if (bytes.Length > 0)
-                {
-                    reset = _videoResetPending;
-                    video = new ScreenViewVideoSegment(_videoEncoder.MimeType, bytes, reset);
-                    _videoResetPending = false;
-                }
-                return new ScreenViewFrame(
-                    sequence,
-                    _videoEncoder.Width,
-                    _videoEncoder.Height,
-                    reset,
-                    [],
-                    ScaleCursor(cursor, scale),
-                    highMotion,
-                    video);
-            }
-            catch (Exception ex) when (ex is SharpGenException or ExternalException or InvalidOperationException)
-            {
-                _videoEncoder?.Dispose();
-                _videoEncoder = null;
-                _videoUnavailable = true;
-                return EncodeVideoFallback(source, sequence, canvasWidth, canvasHeight, cursor, scale, highMotion);
-            }
-        }
-
-        private bool TryEncodeGpuVideo(
-            ID3D11Texture2D source,
-            long sequence,
-            int canvasWidth,
-            int canvasHeight,
-            ScreenViewCursorUpdate? cursor,
-            bool highMotion,
-            int framesPerSecond,
-            out ScreenViewFrame? frame)
-        {
-            frame = null;
-            if (_videoUnavailable) return false;
-            try
-            {
-                if (_videoEncoder is null
-                    || _videoEncoder.Width != canvasWidth
-                    || _videoEncoder.Height != canvasHeight
-                    || _videoEncoder.FramesPerSecond != framesPerSecond
-                    || !_videoEncoder.SupportsGpuSurfaces
-                    || _videoEncoder.ShouldRestart)
-                {
-                    _videoEncoder?.Dispose();
-                    int bitrate = Math.Clamp(checked(canvasWidth * canvasHeight * 3), 600_000, 4_000_000);
-                    _videoEncoder = new ScreenViewVideoEncoder(canvasWidth, canvasHeight, framesPerSecond, bitrate, _device);
-                    _videoResetPending = true;
-                }
-
-                byte[] bytes = _videoEncoder.Encode(source);
-                ScreenViewVideoSegment? video = null;
-                bool reset = false;
-                if (bytes.Length > 0)
-                {
-                    reset = _videoResetPending;
-                    video = new ScreenViewVideoSegment(_videoEncoder.MimeType, bytes, reset);
-                    _videoResetPending = false;
-                }
-                frame = new ScreenViewFrame(
-                    sequence,
-                    _videoEncoder.Width,
-                    _videoEncoder.Height,
-                    reset,
-                    [],
-                    cursor,
-                    highMotion,
-                    video);
-                return true;
-            }
-            catch (Exception ex) when (ex is SharpGenException or ExternalException or InvalidOperationException or ArgumentException)
-            {
-                _videoEncoder?.Dispose();
-                _videoEncoder = null;
-                _videoUnavailable = true;
-                return false;
-            }
-        }
-
-        private static ScreenViewFrame EncodeVideoFallback(
-            Bitmap source,
-            long sequence,
-            int canvasWidth,
-            int canvasHeight,
-            ScreenViewCursorUpdate? cursor,
-            double scale,
-            bool highMotion)
-        {
-            return new ScreenViewFrame(
-                sequence,
-                canvasWidth,
-                canvasHeight,
-                true,
-                [EncodePatch(source, new Rectangle(Point.Empty, source.Size), scale, true, true)],
-                ScaleCursor(cursor, scale),
-                highMotion);
-        }
-
-        private Bitmap ReadDesktopBitmap(double scale = 1d)
-        {
-            int width = Math.Max(2, (int)Math.Round(_output.Width * scale)) & ~1;
-            int height = Math.Max(2, (int)Math.Round(_output.Height * scale)) & ~1;
-            var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-            if (width != _output.Width || height != _output.Height)
-            {
-                IntPtr screen = ScreenViewNativeMethods.GetDC(IntPtr.Zero);
-                if (screen == IntPtr.Zero)
-                {
-                    bitmap.Dispose();
-                    throw new InvalidOperationException("The desktop device context is unavailable.");
-                }
-                try
-                {
-                    using Graphics destination = Graphics.FromImage(bitmap);
-                    IntPtr target = destination.GetHdc();
-                    try
-                    {
-                        if (ScreenViewNativeMethods.SetStretchBltMode(target, 3) == 0)
-                        {
-                            throw new InvalidOperationException("The scaled desktop capture mode is unavailable.");
-                        }
-                        if (!ScreenViewNativeMethods.StretchBlt(target, 0, 0, width, height, screen, _output.Left, _output.Top, _output.Width, _output.Height, 0x00CC0020))
-                        {
-                            throw new InvalidOperationException($"The scaled desktop capture failed with Windows error {Marshal.GetLastWin32Error()}.");
-                        }
-                    }
-                    finally
-                    {
-                        destination.ReleaseHdc(target);
-                    }
-                }
-                catch
-                {
-                    bitmap.Dispose();
-                    throw;
-                }
-                finally
-                {
-                    int released = ScreenViewNativeMethods.ReleaseDC(IntPtr.Zero, screen);
-                    GC.KeepAlive(released);
-                }
-                return bitmap;
-            }
-            using Graphics graphics = Graphics.FromImage(bitmap);
-            graphics.CopyFromScreen(
-                _output.Left,
-                _output.Top,
-                0,
-                0,
-                bitmap.Size,
-                CopyPixelOperation.SourceCopy);
-            return bitmap;
-        }
-
-        private bool TryRenderGpuFrame(ID3D11Texture2D desktopTexture, int width, int height, out ID3D11Texture2D? frame)
-        {
-            frame = null;
-            if (!_gpuFrameConversionUnavailable)
-            {
-                try
-                {
-                    _gpuFrameConverter ??= new D3D11DesktopFrameConverter(_device, _context, _output.Rotation);
-                    frame = _gpuFrameConverter.RenderNv12(desktopTexture, width, height, _color.WhiteScale, _color.IsHdr);
-                    return true;
-                }
-                catch (Exception ex) when (ex is SharpGenException or ExternalException or InvalidOperationException or NotSupportedException)
-                {
-                    _gpuFrameConverter?.Dispose();
-                    _gpuFrameConverter = null;
-                    _gpuFrameConversionUnavailable = true;
-                }
-            }
-            return false;
-        }
-
-        private List<Rectangle> ReadChangedRectangles(OutduplFrameInfo frameInfo, Texture2DDescription description)
-        {
-            List<Rectangle> rectangles = [];
-            if (frameInfo.TotalMetadataBufferSize == 0)
-            {
-                return NormalizeChangedRectangles(
-                    frameInfo.LastPresentTime,
-                    (int)description.Width,
-                    (int)description.Height,
-                    rectangles);
-            }
-
-            _duplication.GetFrameDirtyRects(0, [], out uint dirtyBytes);
-            if (dirtyBytes > 0)
-            {
-                RawRect[] dirty = new RawRect[dirtyBytes / (uint)Marshal.SizeOf<RawRect>()];
-                EnsureSuccess(_duplication.GetFrameDirtyRects(dirtyBytes, dirty, out _), "capture-metadata-failed");
-                rectangles.AddRange(dirty.Select(ToRectangle));
-            }
-
-            _duplication.GetFrameMoveRects(0, [], out uint moveBytes);
-            if (moveBytes > 0)
-            {
-                OutduplMoveRect[] moves = new OutduplMoveRect[moveBytes / (uint)Marshal.SizeOf<OutduplMoveRect>()];
-                EnsureSuccess(_duplication.GetFrameMoveRects(moveBytes, moves, out _), "capture-metadata-failed");
-                rectangles.AddRange(moves.Select(move => ToRectangle(move.DestinationRect)));
-            }
-
-            return NormalizeChangedRectangles(
-                frameInfo.LastPresentTime,
-                (int)description.Width,
-                (int)description.Height,
-                rectangles);
-        }
-
-        private ScreenViewCursorUpdate? ReadCursor(OutduplFrameInfo frameInfo)
+        private unsafe ScreenViewCursorUpdate? ReadCursor(OutduplFrameInfo frameInfo)
         {
             ScreenViewCursorUpdate next = _lastCursor ?? new ScreenViewCursorUpdate(false, 0, 0, 0, 0, 0, 0, null);
             bool shapeChanged = false;
@@ -871,28 +467,42 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
                 };
             }
 
-            if (frameInfo.PointerShapeBufferSize > 0)
+            uint bufferBytes = frameInfo.PointerShapeBufferSize;
+            if (bufferBytes is > 0 and <= MaximumNativeCursorShapeBytes)
             {
-                shapeChanged = true;
-                IntPtr buffer = Marshal.AllocHGlobal(checked((int)frameInfo.PointerShapeBufferSize));
+                byte[] bytes = ArrayPool<byte>.Shared.Rent((int)bufferBytes);
                 try
                 {
-                    EnsureSuccess(_duplication.GetFramePointerShape(frameInfo.PointerShapeBufferSize, buffer, out _, out OutduplPointerShapeInfo shape), "capture-pointer-failed");
-                    byte[] bytes = new byte[frameInfo.PointerShapeBufferSize];
-                    Marshal.Copy(buffer, bytes, 0, bytes.Length);
-                    (int width, int height, byte[] png) = EncodeCursorShape(shape, bytes);
-                    next = next with
+                    Result result;
+                    uint copied;
+                    OutduplPointerShapeInfo shape;
+                    fixed (byte* buffer = bytes)
+                        result = _duplication.GetFramePointerShape(bufferBytes, (nint)buffer, out copied, out shape);
+
+                    // A shape may outgrow its advertised buffer; the desktop frame still belongs to this session.
+                    if (result != DxgiResultCode.MoreData)
+                        EnsureSuccess(result, "capture-pointer-failed");
+                    if (result.Success && copied <= bufferBytes &&
+                        TryGetCursorShapeLayout(shape, (int)copied, out int width, out int height))
                     {
-                        HotSpotX = shape.HotSpot.X,
-                        HotSpotY = shape.HotSpot.Y,
-                        Width = width,
-                        Height = height,
-                        PngBytes = png
-                    };
+                        byte[] png = EncodeCursorShape(shape, bytes, width, height);
+                        if (png.Length <= ScreenViewRecordEncoder.MaximumCursorShapeBytes)
+                        {
+                            shapeChanged = true;
+                            next = next with
+                            {
+                                HotSpotX = Math.Clamp(shape.HotSpot.X, 0, width),
+                                HotSpotY = Math.Clamp(shape.HotSpot.Y, 0, height),
+                                Width = width,
+                                Height = height,
+                                PngBytes = png
+                            };
+                        }
+                    }
                 }
                 finally
                 {
-                    Marshal.FreeHGlobal(buffer);
+                    ArrayPool<byte>.Shared.Return(bytes);
                 }
             }
 
@@ -901,12 +511,9 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             return shapeChanged ? next : next with { PngBytes = null };
         }
 
-        private static (int Width, int Height, byte[] Png) EncodeCursorShape(OutduplPointerShapeInfo shape, byte[] bytes)
+        private static byte[] EncodeCursorShape(OutduplPointerShapeInfo shape, byte[] bytes, int width, int height)
         {
-            int width = checked((int)shape.Width);
-            int height = checked((int)shape.Height);
-            if (shape.Type == 1) height /= 2;
-            using var bitmap = new Bitmap(Math.Max(1, width), Math.Max(1, height), PixelFormat.Format32bppArgb);
+            using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try
             {
@@ -947,126 +554,47 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             }
             using var stream = new MemoryStream();
             bitmap.Save(stream, ImageFormat.Png);
-            return (width, height, stream.ToArray());
-        }
-
-        private static ScreenViewPatch EncodePatch(Bitmap source, Rectangle sourceRect, double scale, bool fullFrame, bool highMotion)
-        {
-            Rectangle bounded = Rectangle.Intersect(new Rectangle(Point.Empty, source.Size), sourceRect);
-            int x = (int)Math.Floor(bounded.X * scale);
-            int y = (int)Math.Floor(bounded.Y * scale);
-            int right = (int)Math.Ceiling(bounded.Right * scale);
-            int bottom = (int)Math.Ceiling(bounded.Bottom * scale);
-            int width = Math.Max(1, right - x);
-            int height = Math.Max(1, bottom - y);
-            using var patch = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-            using (Graphics graphics = Graphics.FromImage(patch))
-            {
-                graphics.CompositingMode = CompositingMode.SourceCopy;
-                graphics.InterpolationMode = DrawingInterpolationMode.HighQualityBilinear;
-                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                graphics.DrawImage(source, new Rectangle(0, 0, width, height), bounded, GraphicsUnit.Pixel);
-            }
-            bool jpeg = fullFrame || IsHighEntropy(patch);
-            using var stream = new MemoryStream();
-            if (jpeg) SaveJpeg(patch, stream, highMotion ? 65L : fullFrame ? 82L : 78L); else patch.Save(stream, ImageFormat.Png);
-            return new ScreenViewPatch(x, y, width, height, jpeg ? "image/jpeg" : "image/png", stream.ToArray());
-        }
-
-        private static bool IsHighEntropy(Bitmap bitmap)
-        {
-            if ((long)bitmap.Width * bitmap.Height < 90_000) return false;
-            BitmapData data = bitmap.LockBits(new Rectangle(Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                int samples = 0;
-                int changed = 0;
-                byte[] row = new byte[Math.Abs(data.Stride)];
-                int stepX = Math.Max(4, bitmap.Width / 48);
-                int stepY = Math.Max(4, bitmap.Height / 32);
-                for (int y = 0; y < bitmap.Height; y += stepY)
-                {
-                    Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
-                    int previous = -1;
-                    for (int x = 0; x < bitmap.Width; x += stepX)
-                    {
-                        int offset = x * 4;
-                        int color = row[offset] | row[offset + 1] << 8 | row[offset + 2] << 16;
-                        if (previous >= 0 && ColorDistance(previous, color) > 72) changed++;
-                        previous = color;
-                        samples++;
-                    }
-                }
-                return samples > 0 && changed > samples * 0.42;
-            }
-            finally
-            {
-                bitmap.UnlockBits(data);
-            }
-        }
-
-        private static int ColorDistance(int left, int right) =>
-            Math.Abs((left & 255) - (right & 255)) +
-            Math.Abs(((left >> 8) & 255) - ((right >> 8) & 255)) +
-            Math.Abs(((left >> 16) & 255) - ((right >> 16) & 255));
-
-        private static bool ShouldSendFull(List<Rectangle> rectangles, int width, int height)
-        {
-            if (rectangles.Count == 0) return false;
-            if (rectangles.Count > MaxPatchCount) return true;
-            long area = rectangles.Sum(rectangle => (long)Math.Max(0, rectangle.Width) * Math.Max(0, rectangle.Height));
-            return area >= (long)width * height * 45 / 100;
-        }
-
-        private static List<Rectangle> Coalesce(IEnumerable<Rectangle> rectangles, int width, int height)
-        {
-            List<Rectangle> result = [];
-            Rectangle bounds = new(0, 0, width, height);
-            foreach (Rectangle candidate in rectangles.Select(rectangle => Rectangle.Intersect(bounds, rectangle)).Where(rectangle => !rectangle.IsEmpty))
-            {
-                Rectangle expanded = candidate;
-                expanded.Inflate(8, 8);
-                int match = result.FindIndex(existing => expanded.IntersectsWith(existing));
-                if (match >= 0) result[match] = Rectangle.Union(result[match], candidate); else result.Add(candidate);
-            }
-            if (result.Count <= MaxPatchCount) return result;
-            Rectangle union = result[0];
-            for (int index = 1; index < result.Count; index++) union = Rectangle.Union(union, result[index]);
-            return [union];
-        }
-
-        private static Rectangle ToRectangle(RawRect rectangle) => new(rectangle.Left, rectangle.Top, rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
-
-        private static ScreenViewCursorUpdate? ScaleCursor(ScreenViewCursorUpdate? cursor, double scale) => cursor is null ? null : cursor with
-        {
-            X = (int)Math.Round(cursor.X * scale),
-            Y = (int)Math.Round(cursor.Y * scale),
-            HotSpotX = (int)Math.Round(cursor.HotSpotX * scale),
-            HotSpotY = (int)Math.Round(cursor.HotSpotY * scale),
-            Width = Math.Max(1, (int)Math.Round(cursor.Width * scale)),
-            Height = Math.Max(1, (int)Math.Round(cursor.Height * scale))
-        };
-
-        private static void SaveJpeg(Image image, Stream stream, long quality)
-        {
-            ImageCodecInfo encoder = ImageCodecInfo.GetImageEncoders().First(item => item.FormatID == ImageFormat.Jpeg.Guid);
-            using var parameters = new EncoderParameters(1);
-            parameters.Param[0] = new EncoderParameter(Encoder.Quality, quality);
-            image.Save(stream, encoder, parameters);
+            return stream.ToArray();
         }
 
         public void Dispose()
         {
             _color.Dispose();
             _encoding.Dispose();
-            _videoEncoder?.Dispose();
-            _videoEncoder = null;
             _gpuFrameConverter?.Dispose();
             _gpuFrameConverter = null;
             _duplication.Dispose();
             _context.Dispose();
             _device.Dispose();
         }
+    }
+
+    internal static bool TryGetCursorShapeLayout(OutduplPointerShapeInfo shape, int bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (shape.Width is 0 or > MaximumCursorDimension || shape.Height == 0)
+            return false;
+
+        uint rows = shape.Height;
+        uint minimumPitch;
+        if (shape.Type == 1)
+        {
+            if ((rows & 1) != 0) return false;
+            rows /= 2;
+            minimumPitch = (shape.Width + 7) / 8;
+        }
+        else if (shape.Type is 2 or 4)
+        {
+            minimumPitch = shape.Width * 4;
+        }
+        else return false;
+
+        if (rows > MaximumCursorDimension || shape.Pitch < minimumPitch || (long)shape.Pitch * shape.Height > bytes)
+            return false;
+        width = (int)shape.Width;
+        height = (int)rows;
+        return true;
     }
 
     internal static Size FitVideoSize(int desktopWidth, int desktopHeight, ScreenViewCaptureProfile profile)
@@ -1083,33 +611,6 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
         first.Width == second.Width && first.Height == second.Height &&
         (ReferenceEquals(first.PngBytes, second.PngBytes) || (first.PngBytes is not null &&
             second.PngBytes is not null && first.PngBytes.AsSpan().SequenceEqual(second.PngBytes)));
-
-    private static partial class ScreenViewNativeMethods
-    {
-        [LibraryImport("user32.dll")]
-        internal static partial IntPtr GetDC(IntPtr window);
-
-        [LibraryImport("user32.dll")]
-        internal static partial int ReleaseDC(IntPtr window, IntPtr deviceContext);
-
-        [LibraryImport("gdi32.dll")]
-        internal static partial int SetStretchBltMode(IntPtr deviceContext, int mode);
-
-        [LibraryImport("gdi32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool StretchBlt(
-            IntPtr destination,
-            int destinationX,
-            int destinationY,
-            int destinationWidth,
-            int destinationHeight,
-            IntPtr source,
-            int sourceX,
-            int sourceY,
-            int sourceWidth,
-            int sourceHeight,
-            uint operation);
-    }
 
     private sealed record OutputLocation(
         string Id,

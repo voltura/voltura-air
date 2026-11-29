@@ -23,7 +23,7 @@ internal sealed class WindowsAppsWindowAdapter(
     private readonly Lock _identityGate = new();
     private readonly Dictionary<nint, nint> _identityTokens = [];
     private readonly string _identityPropertyName = $"VolturaAir.Apps.Identity.{Guid.NewGuid():N}";
-    private readonly int _sessionId = Process.GetCurrentProcess().SessionId;
+    private readonly int _sessionId = ReadCurrentSessionId();
     private readonly int _hostProcessId = Environment.ProcessId;
     private IAppsVirtualDesktopManager? _desktopManager;
     private long _nextIdentityToken;
@@ -36,9 +36,14 @@ internal sealed class WindowsAppsWindowAdapter(
             return new(false, "unavailable", "Windows could not determine the current desktop.", []);
         }
 
+        lock (_identityGate)
+        {
+            PruneRetiredIdentities(_identityTokens, handle => AppsWindowNativeMethods.GetProp(handle, _identityPropertyName));
+        }
+
         nint foreground = WindowNativeMethods.GetForegroundWindow();
         var windows = new List<AppsWindowSnapshot>(AppsProtocol.MaximumWindows);
-        _ = WindowNativeMethods.EnumWindows((windowHandle, _) =>
+        bool enumerationCompleted = WindowNativeMethods.EnumWindows((windowHandle, _) =>
         {
             if (windows.Count >= AppsProtocol.MaximumWindows)
             {
@@ -56,6 +61,11 @@ internal sealed class WindowsAppsWindowAdapter(
 
             return true;
         }, nint.Zero);
+
+        if (!enumerationCompleted && windows.Count < AppsProtocol.MaximumWindows)
+        {
+            return new(false, "unavailable", "Windows could not enumerate application windows.", []);
+        }
 
         int activeIndex = windows.FindIndex(window => window.Active);
         if (activeIndex > 0)
@@ -155,10 +165,7 @@ internal sealed class WindowsAppsWindowAdapter(
         cancellationToken.ThrowIfCancellationRequested();
         if (window.IdentityToken == nint.Zero ||
             !TryGetCurrent(window, includeVolturaAir, out _) ||
-            WindowNativeMethods.IsIconic(window.Handle) ||
-            !TryGetCaptureBounds(window.Handle, out var bounds) ||
-            bounds.Width <= 0 || bounds.Height <= 0 ||
-            (long)bounds.Width * bounds.Height > AppsProtocol.MaximumPreviewPixels)
+            WindowNativeMethods.IsIconic(window.Handle))
         {
             return new(false, null, 0, 0);
         }
@@ -166,7 +173,8 @@ internal sealed class WindowsAppsWindowAdapter(
         Size clientSize = AppsWindowNativeMethods.GetClientRect(window.Handle, out var clientBounds)
             ? new(clientBounds.Right, clientBounds.Bottom)
             : Size.Empty;
-        var capture = AppsWindowPreviewCapture.Capture(window.Handle, bounds.Size, clientSize, cancellationToken);
+        Size windowSize = TryGetCaptureBounds(window.Handle, out var bounds) ? bounds.Size : Size.Empty;
+        var capture = AppsWindowPreviewCapture.Capture(window.Handle, windowSize, clientSize, cancellationToken);
         return capture.Succeeded &&
             (!TryGetCurrent(window, includeVolturaAir, out var current) || current.Minimized)
             ? new(false, null, 0, 0)
@@ -206,40 +214,46 @@ internal sealed class WindowsAppsWindowAdapter(
         snapshot = null!;
         bool isWindow = WindowNativeMethods.IsWindow(windowHandle);
         bool visible = isWindow && WindowNativeMethods.IsWindowVisible(windowHandle);
-        bool minimized = isWindow && WindowNativeMethods.IsIconic(windowHandle);
-        long extendedStyle = isWindow
-            ? WindowNativeMethods.GetWindowLongPtr(windowHandle, ExtendedStyleIndex).ToInt64()
-            : 0;
-        bool appWindow = (extendedStyle & ExtendedStyleAppWindow) != 0;
-        bool toolWindow = (extendedStyle & ExtendedStyleToolWindow) != 0;
-        bool rootOwnerPopup = isWindow && IsRootOwnerPopup(windowHandle);
-        bool cloaked = isWindow && IsCloaked(windowHandle);
-        uint processId = 0;
-        uint threadId = 0;
-        if (isWindow)
+        if (!visible)
         {
-            threadId = WindowNativeMethods.GetWindowThreadProcessId(windowHandle, out processId);
-        }
-        bool currentSession = false;
-        bool isVolturaAir = false;
-        string applicationName = string.Empty;
-        if (processId != 0)
-        {
-            try
-            {
-                using var process = Process.GetProcessById(checked((int)processId));
-                currentSession = process.SessionId == _sessionId;
-                isVolturaAir = process.Id == _hostProcessId;
-                applicationName = GetApplicationName(process);
-            }
-            catch (Exception exception) when (
-                exception is ArgumentException or InvalidOperationException or Win32Exception or OverflowException)
-            {
-            }
+            return false;
         }
 
-        bool currentDesktop = isWindow && IsWindowOnCurrentVirtualDesktop(windowHandle);
-        string title = isWindow ? ReadWindowTitle(windowHandle) : string.Empty;
+        long extendedStyle = WindowNativeMethods.GetWindowLongPtr(windowHandle, ExtendedStyleIndex).ToInt64();
+        bool appWindow = (extendedStyle & ExtendedStyleAppWindow) != 0;
+        bool toolWindow = (extendedStyle & ExtendedStyleToolWindow) != 0;
+        bool rootOwnerPopup = !appWindow && IsRootOwnerPopup(windowHandle);
+        bool cloaked = !toolWindow && IsCloaked(windowHandle);
+        if (toolWindow || (!appWindow && !rootOwnerPopup) || cloaked)
+        {
+            return false;
+        }
+
+        var threadId = WindowNativeMethods.GetWindowThreadProcessId(windowHandle, out var processId);
+        bool isVolturaAir = processId == _hostProcessId;
+        string title = ReadWindowTitle(windowHandle);
+        bool currentDesktop = !string.IsNullOrWhiteSpace(title) && IsWindowOnCurrentVirtualDesktop(windowHandle);
+        if (!currentDesktop || processId == 0 || (isVolturaAir && !includeVolturaAir))
+        {
+            return false;
+        }
+
+        bool currentSession = false;
+        string applicationName = string.Empty;
+        try
+        {
+            using var process = Process.GetProcessById(checked((int)processId));
+            currentSession = process.SessionId == _sessionId;
+            if (currentSession)
+            {
+                applicationName = GetApplicationName(process);
+            }
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException or Win32Exception or OverflowException)
+        {
+        }
+
         if (!ShouldIncludeCandidate(
                 isWindow,
                 visible,
@@ -257,6 +271,7 @@ internal sealed class WindowsAppsWindowAdapter(
             return false;
         }
 
+        bool minimized = WindowNativeMethods.IsIconic(windowHandle);
         nint identityToken = GetIdentityToken(windowHandle);
         bool identityVerified = identityToken != nint.Zero;
 
@@ -314,6 +329,23 @@ internal sealed class WindowsAppsWindowAdapter(
             _identityTokens[windowHandle] = current;
             return current;
         }
+    }
+
+    internal static void PruneRetiredIdentities(Dictionary<nint, nint> identities, Func<nint, nint> readCurrentToken)
+    {
+        foreach (var identity in identities)
+        {
+            if (readCurrentToken(identity.Key) != identity.Value)
+            {
+                _ = identities.Remove(identity.Key);
+            }
+        }
+    }
+
+    private static int ReadCurrentSessionId()
+    {
+        using var process = Process.GetCurrentProcess();
+        return process.SessionId;
     }
 
     private static bool IsRootOwnerPopup(nint windowHandle)
@@ -422,16 +454,22 @@ internal sealed class WindowsAppsWindowAdapter(
         try
         {
             var version = process.MainModule?.FileVersionInfo;
-            return FirstNonEmpty(version?.FileDescription, version?.ProductName, process.ProcessName);
+            if (!string.IsNullOrWhiteSpace(version?.FileDescription))
+            {
+                return version.FileDescription;
+            }
+
+            if (!string.IsNullOrWhiteSpace(version?.ProductName))
+            {
+                return version.ProductName;
+            }
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
         {
-            return process.ProcessName;
         }
-    }
 
-    private static string FirstNonEmpty(params string?[] values) =>
-        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
+        return process.ProcessName;
+    }
 
     private static unsafe string ReadWindowTitle(nint windowHandle)
     {

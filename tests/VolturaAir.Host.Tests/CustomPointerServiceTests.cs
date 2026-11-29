@@ -56,6 +56,7 @@ public sealed class CustomPointerServiceTests : IsolatedHostSettingsTest
     public void ScalesTemplateHotspotWithCursorFrame()
     {
         Assert.Equal((16u, 32u), CustomPointerService.ScaleHotspot(32, 64, 256, 128));
+        Assert.Equal((31u, 31u), CustomPointerService.ScaleHotspot(255, 255, 256, 32));
     }
 
     [Fact]
@@ -80,9 +81,53 @@ public sealed class CustomPointerServiceTests : IsolatedHostSettingsTest
     public void CursorTemplateKeepsItsTransparentBackground()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", "CustomPointerTemplates", "Arrow.cur");
-        using var template = CustomPointerService.LoadTemplateBitmap(path, "Arrow");
+        using var template = CursorTemplateBitmap.Load(path, "Arrow", out var hotspot);
 
         Assert.Equal(0, template.GetPixel(template.Width - 1, template.Height - 1).A);
+        Assert.InRange(hotspot.X, 0u, (uint)template.Width - 1);
+        Assert.InRange(hotspot.Y, 0u, (uint)template.Height - 1);
+    }
+
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(10, 256)]
+    [InlineData(14, 40)]
+    [InlineData(18, int.MaxValue)]
+    [InlineData(30, int.MinValue)]
+    public void MalformedCursorTemplateIsRejectedBeforeReadingPixels(int offset, int value)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "CustomPointerTemplates", "Arrow.cur");
+        byte[] corrupted = File.ReadAllBytes(path);
+        BitConverter.GetBytes(value).CopyTo(corrupted, offset);
+        var temporaryFile = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(temporaryFile, corrupted);
+            Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(temporaryFile, "Malformed", out _));
+        }
+        finally
+        {
+            File.Delete(temporaryFile);
+        }
+    }
+
+    [Fact]
+    public void OversizedCursorTemplateIsRejected()
+    {
+        var temporaryFile = Path.GetTempFileName();
+        try
+        {
+            using (var stream = File.OpenWrite(temporaryFile))
+            {
+                stream.SetLength(1_048_577);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(temporaryFile, "Oversized", out _));
+        }
+        finally
+        {
+            File.Delete(temporaryFile);
+        }
     }
 
     [Fact]

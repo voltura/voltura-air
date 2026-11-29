@@ -1,15 +1,11 @@
 export interface QrDecoderSession {
-  decode: (
-    imageData: ImageData,
-    inversionAttempts?: "dontInvert" | "onlyInvert",
-  ) => Promise<string | null>;
+  decode: (imageData: ImageData, options?: QrDecodeOptions) => Promise<string | null>;
   dispose: () => void;
 }
 
-interface QrDecodeResponse {
-  id: number;
-  data?: string;
-  error?: string;
+interface QrDecodeOptions {
+  inversionAttempts?: "dontInvert" | "onlyInvert";
+  transferPixels?: boolean;
 }
 
 const frameDecodeTimeoutMs = 5000;
@@ -26,18 +22,19 @@ export function createQrDecoderSession(): QrDecoderSession {
   } | null = null;
   let disposed = false;
 
-  worker.onmessage = (event: MessageEvent<QrDecodeResponse>) => {
-    if (pending?.id !== event.data.id) {
+  worker.onmessage = (event: MessageEvent<unknown>) => {
+    const current = pending;
+    const result = event.data;
+    if (!current || !isDecodeResponse(result) || current.id !== result.id) {
       return;
     }
 
-    const current = pending;
     pending = null;
     window.clearTimeout(current.timeout);
-    if (event.data.error) {
-      current.reject(new Error(event.data.error));
+    if (result.error) {
+      current.reject(new Error(result.error));
     } else {
-      current.resolve(event.data.data ?? null);
+      current.resolve(result.data ?? null);
     }
   };
   const failWorker = () => {
@@ -55,7 +52,7 @@ export function createQrDecoderSession(): QrDecoderSession {
   worker.onmessageerror = failWorker;
 
   return {
-    decode(imageData, inversionAttempts = "dontInvert") {
+    decode(imageData, { inversionAttempts = "dontInvert", transferPixels = false } = {}) {
       if (disposed) {
         return Promise.reject(new Error("QR decoder is disposed."));
       }
@@ -64,7 +61,11 @@ export function createQrDecoderSession(): QrDecoderSession {
       }
 
       const id = ++nextId;
-      const pixels = new Uint8ClampedArray(imageData.data);
+      const source = imageData.data;
+      const pixels =
+        transferPixels && source.byteLength === source.buffer.byteLength
+          ? source
+          : new Uint8ClampedArray(source);
       return new Promise<string | null>((resolve, reject) => {
         const timeout = window.setTimeout(failWorker, frameDecodeTimeoutMs);
         pending = { id, reject, resolve, timeout };
@@ -100,6 +101,17 @@ export function createQrDecoderSession(): QrDecoderSession {
   };
 }
 
+function isDecodeResponse(value: unknown): value is { id: number; data?: string; error?: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    typeof value.id === "number" &&
+    (!("data" in value) || typeof value.data === "string") &&
+    (!("error" in value) || typeof value.error === "string")
+  );
+}
+
 export async function decodeQrImage(file: File, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const decoder = createQrDecoderSession();
@@ -116,12 +128,15 @@ export async function decodeQrImage(file: File, signal?: AbortSignal): Promise<s
       return code;
     }
 
-    const centerCode = await decoder.decode(cropCenter(imageData, 0.8));
+    const centerCode = await decoder.decode(cropCenter(imageData, 0.8), { transferPixels: true });
     if (centerCode) {
       return centerCode;
     }
 
-    const invertedCode = await decoder.decode(imageData, "onlyInvert");
+    const invertedCode = await decoder.decode(imageData, {
+      inversionAttempts: "onlyInvert",
+      transferPixels: true,
+    });
     if (invertedCode) {
       return invertedCode;
     }

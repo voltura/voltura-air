@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type Ref } from "react";
+import { Fragment, useEffect, useRef, type Ref, type RefObject } from "react";
 import { remoteModeIds, type RemoteModeId } from "../foundation/settings/remoteSettings";
 import { ChevronDown } from "lucide-react";
 import type { AppTab, MainAppTab, ModeDefinition } from "./appModeTabs";
@@ -16,6 +16,7 @@ export function ModeNavigation({ className, modeTabs, onSelect, tab }: ModeNavig
       {modeTabs.map(({ id, label, ariaLabel, Icon }) => (
         <button
           key={id}
+          type="button"
           aria-label={ariaLabel}
           aria-current={tab === id ? "page" : undefined}
           className={tab === id ? "active" : ""}
@@ -32,6 +33,7 @@ export function ModeNavigation({ className, modeTabs, onSelect, tab }: ModeNavig
 }
 
 interface ModeSelectorProps {
+  triggerRef?: RefObject<HTMLButtonElement | null> | undefined;
   modeTabs: ModeDefinition[];
   remoteMode: RemoteModeId;
   tab: AppTab;
@@ -53,21 +55,35 @@ export function ModeSelector({
   onSelectRemoteMode,
   remoteMode,
   tab,
+  triggerRef,
 }: ModeSelectorProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const activeModeRef = useRef<HTMLButtonElement>(null);
   const invokingRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    invokingRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, []);
+    const invoker = triggerRef?.current ?? document.activeElement;
+    if (invoker instanceof HTMLElement && !menuRef.current?.contains(invoker)) {
+      invokingRef.current = invoker;
+    }
+    (activeModeRef.current ?? menuRef.current?.querySelector("button"))?.focus({
+      preventScroll: true,
+    });
+  }, [triggerRef]);
+  const restoreFocus = () => {
+    invokingRef.current?.focus({ preventScroll: true });
+  };
+  const dismiss = () => {
+    restoreFocus();
+    onClose();
+  };
   return (
     <>
       <button
         className="mode-selector-scrim"
         type="button"
         aria-label="Close mode selector"
-        onClick={onClose}
+        tabIndex={-1}
+        onClick={dismiss}
       />
       <div
         ref={menuRef}
@@ -78,14 +94,13 @@ export function ModeSelector({
         onKeyDown={(event) => {
           if (event.key === "Tab") {
             event.stopPropagation();
-            onClose();
+            dismiss();
             return;
           }
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            onClose();
-            invokingRef.current?.focus();
+            dismiss();
             return;
           }
           const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -102,9 +117,9 @@ export function ModeSelector({
           event.stopPropagation();
           const index = items.indexOf(document.activeElement as HTMLButtonElement);
           items[
-            event.key === "Home"
+            event.key === "Home" || (index < 0 && direction === 1)
               ? 0
-              : event.key === "End"
+              : event.key === "End" || (index < 0 && direction === -1)
                 ? items.length - 1
                 : (index + direction + items.length) % items.length
           ]?.focus();
@@ -113,11 +128,15 @@ export function ModeSelector({
         {modeTabs.map(({ id, label, ariaLabel, Icon }) => (
           <Fragment key={id}>
             <button
+              ref={tab === id ? activeModeRef : undefined}
               role="menuitemradio"
+              type="button"
+              tabIndex={-1}
               aria-checked={tab === id}
               aria-label={ariaLabel}
               className={tab === id ? "active" : ""}
               onClick={() => {
+                restoreFocus();
                 onSelect(id);
               }}
             >
@@ -130,10 +149,13 @@ export function ModeSelector({
                   <button
                     key={mode}
                     role="menuitemradio"
+                    type="button"
+                    tabIndex={-1}
                     aria-checked={remoteMode === mode}
                     aria-label={`${remoteModeLabels[mode]} remote`}
                     className={remoteMode === mode ? "active" : ""}
                     onClick={() => {
+                      restoreFocus();
                       onSelectRemoteMode(mode);
                     }}
                   >

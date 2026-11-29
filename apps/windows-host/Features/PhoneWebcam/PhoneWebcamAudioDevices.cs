@@ -8,7 +8,7 @@ internal sealed class PhoneWebcamAudioStoppedEventArgs(Exception? exception) : E
     internal Exception? Exception { get; } = exception;
 }
 
-internal delegate void PhoneWebcamAudioDataAvailableHandler(ReadOnlySpan<byte> data);
+internal delegate void PhoneWebcamAudioDataAvailableHandler(ReadOnlySpan<byte> data, AudioClientBufferFlags flags);
 
 internal interface IPhoneWebcamAudioPlayer : IAsyncDisposable
 {
@@ -213,7 +213,7 @@ internal sealed class PhoneWebcamAudioDeviceFactory : IPhoneWebcamAudioDeviceFac
             ReadOnlySpan<byte> data,
             AudioClientBufferFlags flags,
             long devicePosition,
-            long qpcPosition) => DataAvailable?.Invoke(data);
+            long qpcPosition) => DataAvailable?.Invoke(data, flags);
 
         private void OnRecordingStopped(object? sender, StoppedEventArgs args) =>
             Stopped?.Invoke(this, new PhoneWebcamAudioStoppedEventArgs(args.Exception));

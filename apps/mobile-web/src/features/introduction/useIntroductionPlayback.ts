@@ -48,8 +48,9 @@ export function useIntroductionPlayback({
     if (!step || (drawerStage && !drawerOpen)) {
       return;
     }
+    const navigationStage = step.targets[0]?.dataset.introductionTarget === "navigation";
     let targets = step.targets.filter((target) => target.isConnected);
-    if (!targets.length) {
+    if (!navigationStage && !targets.length) {
       const frame = requestAnimationFrame(() => {
         if (index >= (tour?.length ?? 1) - 1) {
           finish.current();
@@ -63,9 +64,10 @@ export function useIntroductionPlayback({
       ? document.querySelector<HTMLElement>(".settings-drawer-scroll-region")
       : null;
     const card = document.querySelector<HTMLElement>("[data-introduction-controls]");
+    const visualViewport = window.visualViewport;
     let expectedScrollTop = scroller?.scrollTop ?? 0;
     const position = () => {
-      if (step.targets[0]?.dataset.introductionTarget === "navigation") {
+      if (navigationStage) {
         const navigation = getVisibleModeNavigation();
         if (!navigation) {
           finish.current();
@@ -129,7 +131,7 @@ export function useIntroductionPlayback({
     scroller?.addEventListener("touchmove", pause, { passive: true });
     scroller?.addEventListener("pointerdown", pause, { passive: true });
     window.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("resize", position);
+    visualViewport?.addEventListener("resize", position);
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
@@ -139,7 +141,7 @@ export function useIntroductionPlayback({
       scroller?.removeEventListener("touchmove", pause);
       scroller?.removeEventListener("pointerdown", pause);
       window.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("resize", position);
+      visualViewport?.removeEventListener("resize", position);
     };
   }, [step, drawerStage, drawerOpen, tour, index, setIndex, setPaused, setTour]);
 

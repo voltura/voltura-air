@@ -9,9 +9,16 @@ public partial class StartupWindow : Window
     private const double ErrorWindowWidth = 620;
     private const double ErrorWindowHeight = 440;
     private string _errorDetails = string.Empty;
+    private readonly Action _requestShutdown;
 
     public StartupWindow()
+        : this(static () => WpfApplication.Current.Shutdown())
     {
+    }
+
+    internal StartupWindow(Action requestShutdown)
+    {
+        _requestShutdown = requestShutdown;
         InitializeComponent();
         WpfTheme.Apply(this);
         SetIcon(this);
@@ -55,7 +62,7 @@ public partial class StartupWindow : Window
 
     private void OnCloseClicked(object sender, RoutedEventArgs e)
     {
-        WpfApplication.Current.Shutdown();
+        _requestShutdown();
     }
 
     private static void SetIcon(Window window)

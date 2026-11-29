@@ -6,6 +6,24 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.2
+
+- The mobile controller loads a smaller startup bundle. The installed app can
+  open from its cached shell during a temporary server failure.
+- Pairing and reconnect recover more reliably from interrupted camera scans and
+  lost connections. The controller clears old input when the active PC changes.
+- Screen View handles display changes, audio interruptions, and Relay handovers
+  more reliably. Recording timers keep advancing between video chunks.
+- Phone Webcam reports capture quality more accurately and handles camera and
+  microphone changes more reliably.
+- Apps previews and custom screens keep their state tied to the selected window
+  or screen. Custom actions that need confirmation still ask during touch input.
+- Windows text delivery checks the destination before sending input and rejects
+  overlapping clipboard-backed sends. Custom cursor preparation is faster and
+  preserves the same images.
+- Keyboard navigation, reduced motion, and screen-reader interactions have
+  been improved across the controller, Windows host, and Custom Screens site.
+
 ## v1.6.1
 
 - Phone webcam handles camera permission changes, disconnected cameras, and

@@ -115,8 +115,10 @@ describe("DiagnosticsWorkspace", () => {
     const view = render(<DiagnosticsWorkspace {...baseProps} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy all" }));
     await screen.findByRole("textbox", { name: "Diagnostics text" });
-    view.rerender(<DiagnosticsWorkspace {...baseProps} permission={false} snapshot={null} />);
+    view.rerender(<DiagnosticsWorkspace {...baseProps} permission={false} />);
     expect(screen.queryByRole("textbox", { name: "Diagnostics text" })).toBeNull();
+    expect(screen.queryByText("Example CPU")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy Primary display" })).toBeNull();
   });
   beforeEach(() => {
     vi.stubGlobal("__APP_VERSION__", "web-test");

@@ -29,7 +29,8 @@ function AppsPreviewImage({ url }: { url: string }) {
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [currentReadyUrl, setCurrentReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const incomingUrl = url === displayedUrl ? null : url;
+  const [failedIncomingUrl, setFailedIncomingUrl] = useState<string | null>(null);
+  const incomingUrl = url === displayedUrl || url === failedIncomingUrl ? null : url;
   const incomingReady = incomingUrl !== null && readyUrl === incomingUrl;
 
   useEffect(() => {
@@ -48,6 +49,7 @@ function AppsPreviewImage({ url }: { url: string }) {
         <PreviewFallback state="unavailable" />
       ) : (
         <img
+          key={displayedUrl}
           src={displayedUrl}
           alt=""
           className={`apps-preview-image-current${readyUrl === displayedUrl || currentReadyUrl === displayedUrl ? " is-ready" : ""}`}
@@ -58,10 +60,12 @@ function AppsPreviewImage({ url }: { url: string }) {
       )}
       {incomingUrl && (
         <img
+          key={incomingUrl}
           src={incomingUrl}
           alt=""
           className={`apps-preview-image-incoming${incomingReady ? " is-ready" : ""}`}
           draggable={false}
+          onError={() => setFailedIncomingUrl(incomingUrl)}
           onLoad={() => setReadyUrl(incomingUrl)}
         />
       )}

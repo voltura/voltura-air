@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resumeSpeechDestination } from "./keepAliveSpeechDictation";
 import { useSpeechDictation } from "./useSpeechDictation";
 import { getActiveSpeechSession, getSpeechDiagnostics } from "./speechRecognitionSession";
 
@@ -57,7 +58,8 @@ function installMockSpeechRecognition() {
 function DictationHarness({
   active = true,
   onText = vi.fn(),
-}: { active?: boolean; onText?: (text: string) => void } = {}) {
+  sessionKey,
+}: { active?: boolean; onText?: (text: string) => void; sessionKey?: number } = {}) {
   const {
     dictationText,
     isListening,
@@ -66,7 +68,7 @@ function DictationHarness({
     speechNotice,
     startSpeech,
     stopSpeech,
-  } = useSpeechDictation(onText, active);
+  } = useSpeechDictation(onText, active, sessionKey);
 
   return (
     <>
@@ -99,6 +101,40 @@ function final(text: string) {
 }
 
 describe("keep-alive dictation", () => {
+  it("requires a new Listen gesture before sending into a replacement paired connection", () => {
+    installMockSpeechRecognition();
+    const original = vi.fn();
+    const replacement = vi.fn();
+    const view = render(<DictationHarness onText={original} sessionKey={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const native = MockSpeechRecognition.instances[0]!;
+    const first = final("first");
+    act(() => native.onresult?.({ resultIndex: 0, results: [first] }));
+    view.rerender(<DictationHarness onText={replacement} sessionKey={2} />);
+    const paused = final("paused");
+    act(() => native.onresult?.({ resultIndex: 1, results: [first, paused] }));
+    expect(original).toHaveBeenCalledExactlyOnceWith("first ");
+    expect(replacement).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dictation-draft").textContent).toBe("first ");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => native.onresult?.({ resultIndex: 2, results: [first, paused, final("resumed")] }));
+    expect(replacement).toHaveBeenCalledExactlyOnceWith("resumed ");
+    expect(MockSpeechRecognition.instances).toHaveLength(1);
+  });
+
+  it("only publishes a listening transition once across interim and final results", () => {
+    installMockSpeechRecognition();
+    const destination = { enabled: () => true, state: vi.fn(), text: vi.fn(), error: vi.fn() };
+    resumeSpeechDestination(destination);
+    const native = MockSpeechRecognition.instances[0]!;
+    const interim = Object.assign([{ transcript: "working" }], { isFinal: false });
+    native.onresult?.({ resultIndex: 0, results: [interim] });
+    native.onresult?.({ resultIndex: 0, results: [final("done")] });
+    expect(destination.state.mock.calls).toEqual([["starting"], ["listening"]]);
+    expect(destination.text).toHaveBeenCalledExactlyOnceWith("done ");
+  });
+
   it("keeps one recognizer across pause and both page-switch directions", () => {
     installMockSpeechRecognition();
     const view = render(<DictationHarness key="assistant" />);

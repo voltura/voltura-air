@@ -27,7 +27,7 @@ interface DebugLogEntry {
 }
 
 export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
-  const recognizerRef = useRef(new GestureRecognizer());
+  const [recognizer] = useState(() => new GestureRecognizer());
   const previousPointsRef = useRef<TouchPoint[]>([]);
   const nextLogIdRef = useRef(1);
   const [frame, setFrame] = useState<DebugFrame>({
@@ -41,7 +41,7 @@ export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
 
   useEffect(() => {
     const resetActiveGesture = () => {
-      recognizerRef.current.cancel();
+      recognizer.cancel();
       previousPointsRef.current = [];
       setFrame((current) => ({
         ...current,
@@ -62,23 +62,17 @@ export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
       window.removeEventListener("resize", resetActiveGesture);
       window.visualViewport?.removeEventListener("resize", resetActiveGesture);
     };
-  }, []);
+  }, [recognizer]);
 
   const appendLog = (label: string, outputs: GestureOutput[]) => {
-    setLog((current) => [
-      {
-        id: nextLogIdRef.current++,
-        label,
-        outputs,
-      },
-      ...current.slice(0, 19),
-    ]);
+    const entry = { id: nextLogIdRef.current++, label, outputs };
+    setLog((current) => [entry, ...current.slice(0, 19)]);
   };
 
   const onTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     event.preventDefault();
     const points = touchesFromList(event.targetTouches);
-    recognizerRef.current.start(points, event.timeStamp);
+    recognizer.start(points, event.timeStamp);
     previousPointsRef.current = points;
     setFrame({ outputDx: 0, outputDy: 0, rawDx: 0, rawDy: 0, touchCount: points.length });
     appendLog("start", []);
@@ -88,7 +82,7 @@ export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
     event.preventDefault();
     const points = touchesFromList(event.targetTouches);
     const rawDelta = getRawDelta(previousPointsRef.current, points);
-    const outputs = recognizerRef.current.move(points, event.timeStamp, trackpadSettings);
+    const outputs = recognizer.move(points, event.timeStamp, trackpadSettings);
     const outputDelta = getOutputDelta(outputs);
     previousPointsRef.current = points;
     setFrame({
@@ -103,7 +97,11 @@ export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
 
   const onTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
     event.preventDefault();
-    const outputs = recognizerRef.current.end(event.timeStamp, trackpadSettings);
+    const outputs = recognizer.end(
+      event.timeStamp,
+      trackpadSettings,
+      touchesFromList(event.changedTouches),
+    );
     previousPointsRef.current = [];
     setFrame((current) => ({ ...current, touchCount: 0 }));
     appendLog("end", outputs);
@@ -111,7 +109,7 @@ export function GestureDebugMode({ trackpadSettings }: GestureDebugModeProps) {
 
   const onTouchCancel = (event: React.TouchEvent<HTMLDivElement>) => {
     event.preventDefault();
-    recognizerRef.current.cancel();
+    recognizer.cancel();
     previousPointsRef.current = [];
     setFrame((current) => ({ ...current, touchCount: 0 }));
     appendLog("cancel", []);

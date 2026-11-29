@@ -2,6 +2,7 @@ namespace VolturaAir.Host.Tests;
 
 using System.Drawing;
 using SharpGen.Runtime;
+using Vortice.DXGI;
 
 public sealed class DxgiScreenViewCaptureSourceTests
 {
@@ -33,6 +34,36 @@ public sealed class DxgiScreenViewCaptureSourceTests
         Assert.Equal("encoder-unavailable", permanent.Code);
         Assert.Same(unsupported, permanent.InnerException);
         Assert.False(permanent.CanRetryCapture);
+    }
+
+    [Fact]
+    public void GpuResetDuringEncodingUsesDisplayRecoveryInsteadOfDroppingQuality()
+    {
+        var deviceReset = new SharpGenException(new Result(unchecked((int)0x887A0007u)));
+
+        ScreenViewCaptureException recoverable = DxgiScreenViewCaptureSource.CreateVideoEncodingFailure(deviceReset);
+
+        Assert.True(recoverable.CanRetryCapture);
+        Assert.Equal("capture-device-lost", recoverable.Code);
+        Assert.Same(deviceReset, recoverable.InnerException);
+        Assert.False(DxgiScreenViewCaptureSource.CreateVideoEncodingFailure(new InvalidOperationException()).CanRetryCapture);
+    }
+
+    [Theory]
+    [InlineData(1u, 9u, 4u, 2u, 8, true, 2)]
+    [InlineData(1u, 9u, 4u, 1u, 8, false, 0)]
+    [InlineData(1u, 9u, 3u, 2u, 8, false, 0)]
+    [InlineData(2u, 9u, 4u, 40u, 160, true, 4)]
+    [InlineData(4u, 9u, 4u, 40u, 159, false, 0)]
+    [InlineData(0u, 9u, 4u, 40u, 160, false, 0)]
+    [InlineData(2u, 513u, 4u, 2052u, 8208, false, 0)]
+    public void CursorShapeLayoutRejectsOversizeTruncatedAndInconsistentBuffers(
+        uint type, uint width, uint rows, uint pitch, int bytes, bool valid, int expectedHeight)
+    {
+        var shape = new OutduplPointerShapeInfo { Type = type, Width = width, Height = rows, Pitch = pitch };
+        Assert.Equal(valid, DxgiScreenViewCaptureSource.TryGetCursorShapeLayout(shape, bytes, out int actualWidth, out int height));
+        Assert.Equal(valid ? (int)width : 0, actualWidth);
+        Assert.Equal(expectedHeight, height);
     }
 
     [Fact]
@@ -94,61 +125,6 @@ public sealed class DxgiScreenViewCaptureSourceTests
             DxgiScreenViewCaptureSource.EncodeScreenshot(bitmap, 16, CancellationToken.None));
 
         Assert.Equal("screenshot-too-large", error.Code);
-    }
-
-    [Theory]
-    [InlineData(true, 0, 0, false)]
-    [InlineData(true, 1, 0, true)]
-    [InlineData(false, 0, 1, true)]
-    [InlineData(false, 1, 0, false)]
-    public void CursorOnlyUpdatesCannotSatisfyARequiredDesktopResynchronization(
-        bool needsResynchronization,
-        long lastPresentTime,
-        int dirtyRectangleCount,
-        bool expected)
-    {
-        Assert.Equal(
-            expected,
-            DxgiScreenViewCaptureSource.ShouldCaptureVisual(
-                needsResynchronization,
-                lastPresentTime,
-                dirtyRectangleCount));
-    }
-
-    [Fact]
-    public void DesktopPresentationFallsBackToFullFrameWhenMetadataHasNoUsableRectangles()
-    {
-        List<Rectangle> rectangles = DxgiScreenViewCaptureSource.NormalizeChangedRectangles(
-            lastPresentTime: 1,
-            width: 1920,
-            height: 1080,
-            [Rectangle.Empty, new Rectangle(2000, 1200, 20, 20)]);
-
-        Assert.Equal([new Rectangle(0, 0, 1920, 1080)], rectangles);
-    }
-
-    [Fact]
-    public void DesktopPresentationKeepsUsableChangedRectangles()
-    {
-        List<Rectangle> rectangles = DxgiScreenViewCaptureSource.NormalizeChangedRectangles(
-            lastPresentTime: 1,
-            width: 1920,
-            height: 1080,
-            [new Rectangle(10, 20, 30, 40)]);
-
-        Assert.Equal([new Rectangle(10, 20, 30, 40)], rectangles);
-    }
-
-    [Fact]
-    public void CursorOnlyFrameDoesNotInventAVisualUpdate()
-    {
-        List<Rectangle> rectangles = DxgiScreenViewCaptureSource.NormalizeChangedRectangles(
-            lastPresentTime: 0,
-            width: 1920,
-            height: 1080,
-            []);
-
-        Assert.Empty(rectangles);
     }
 
     [Theory]

@@ -1,14 +1,19 @@
 import { spawn, spawnSync } from "node:child_process";
 import { access } from "node:fs/promises";
 import path from "node:path";
-import { getLanAddress, stopChild, stopExistingHost } from "./dev-shared.mjs";
+import {
+  getLanAddress,
+  readPreferredClientPort,
+  stopChild,
+  stopExistingHost,
+} from "./dev-shared.mjs";
 import { writeDevReady } from "./dev-progress.mjs";
 
 const clientEntryPath = path.resolve("apps", "mobile-web", "dist", "index.html");
 const clientFileRetryCount = 3;
 const clientFileRetryDelayMs = 2000;
 
-const clientPort = process.env.VOLTURA_AIR_CLIENT_PORT ?? "5173";
+const clientPort = String(readPreferredClientPort());
 const restartExitCode = 23;
 let shuttingDown = false;
 let developmentReadyReported = false;

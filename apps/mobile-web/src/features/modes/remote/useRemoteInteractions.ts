@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -37,6 +38,7 @@ interface RemoteInteractionOptions {
   isConnected: boolean;
   mode: RemoteModeId;
   navigationRing: boolean;
+  showUtilityPanel: boolean;
   onPointerButtonClick: (button: "left" | "right") => void;
   onPointerMove: (dx: number, dy: number) => void;
   sendSpecial: (key: string, modifiers?: string[]) => void;
@@ -46,6 +48,7 @@ export function useRemoteInteractions({
   isConnected,
   mode,
   navigationRing,
+  showUtilityPanel,
   onPointerButtonClick,
   onPointerMove,
   sendSpecial,
@@ -78,13 +81,14 @@ export function useRemoteInteractions({
     }
   }, []);
 
+  const cancelInteractions = useCallback(() => {
+    stopRepeatingPress();
+    clearPendingTap();
+    miniTrackpadPointerRef.current = null;
+    navigationPanelPointerRef.current = null;
+  }, [clearPendingTap, stopRepeatingPress]);
+
   useEffect(() => {
-    const cancelInteractions = () => {
-      stopRepeatingPress();
-      clearPendingTap();
-      miniTrackpadPointerRef.current = null;
-      navigationPanelPointerRef.current = null;
-    };
     const stopWhenHidden = () => {
       if (document.visibilityState === "hidden") {
         cancelInteractions();
@@ -97,17 +101,13 @@ export function useRemoteInteractions({
       window.removeEventListener("blur", cancelInteractions);
       window.removeEventListener("pagehide", cancelInteractions);
       document.removeEventListener("visibilitychange", stopWhenHidden);
-      stopRepeatingPress();
-      clearPendingTap();
     };
-  }, [clearPendingTap, stopRepeatingPress]);
+  }, [cancelInteractions]);
 
-  useEffect(() => {
-    stopRepeatingPress();
-    clearPendingTap();
-    miniTrackpadPointerRef.current = null;
-    navigationPanelPointerRef.current = null;
-  }, [isConnected, mode, navigationRing, clearPendingTap, stopRepeatingPress]);
+  useLayoutEffect(
+    () => cancelInteractions,
+    [cancelInteractions, isConnected, mode, navigationRing, showUtilityPanel],
+  );
 
   const finishRepeatingPress = (event: PointerEvent<HTMLButtonElement>) => {
     if (repeatPointerRef.current === event.pointerId) {
@@ -122,7 +122,7 @@ export function useRemoteInteractions({
       }
 
       event.preventDefault();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       stopRepeatingPress();
       repeatPointerRef.current = event.pointerId;
       action();
@@ -194,14 +194,30 @@ export function useRemoteInteractions({
   };
 
   const releaseCapture = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      // The browser can already have retired capture when pointerup arrives.
+    }
+  };
+
+  const activateMiniTrackpad = () => {
+    if (isKodiMode) {
+      clearPendingTap();
+      sendSpecial("Enter");
+    } else {
+      onPointerButtonClick("left");
     }
   };
 
   const miniTrackpadProps: HTMLAttributes<HTMLDivElement> = {
     onClick: (event) => {
       event.preventDefault();
+      if (isConnected && event.detail === 0) {
+        activateMiniTrackpad();
+      }
     },
     onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
       if (!isConnected || (event.key !== "Enter" && event.key !== " ")) {
@@ -209,21 +225,23 @@ export function useRemoteInteractions({
       }
 
       event.preventDefault();
-      if (isKodiMode) {
-        clearPendingTap();
-        sendSpecial("Enter");
-      } else {
-        onPointerButtonClick("left");
+      if (!event.repeat) {
+        activateMiniTrackpad();
       }
     },
     onPointerDown: (event) => {
-      if (!isConnected || event.button !== 0 || miniTrackpadPointerRef.current) {
+      if (
+        !isConnected ||
+        event.button !== 0 ||
+        miniTrackpadPointerRef.current ||
+        navigationPanelPointerRef.current
+      ) {
         return;
       }
 
       event.preventDefault();
       event.stopPropagation();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       miniTrackpadPointerRef.current = startPointer(event);
     },
     onPointerMove: (event) => {
@@ -281,6 +299,7 @@ export function useRemoteInteractions({
       if (
         !isConnected ||
         !navigationRing ||
+        miniTrackpadPointerRef.current !== null ||
         navigationPanelPointerRef.current !== null ||
         event.button !== 0 ||
         isInteractiveRemoteTarget(event.target)
@@ -289,7 +308,7 @@ export function useRemoteInteractions({
       }
 
       event.preventDefault();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       navigationPanelPointerRef.current = startPointer(event);
     },
     onPointerMove: (event) => {
@@ -334,4 +353,12 @@ export function useRemoteInteractions({
   };
 
   return { getRepeatablePressProps, miniTrackpadProps, navigationPanelProps };
+}
+
+function capturePointer(target: HTMLElement, pointerId: number): void {
+  try {
+    target.setPointerCapture?.(pointerId);
+  } catch {
+    // Input still works without capture. Leaving the surface ends the press.
+  }
 }

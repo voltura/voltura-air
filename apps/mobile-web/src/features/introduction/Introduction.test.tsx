@@ -16,12 +16,14 @@ function Harness({
   eligible = true,
   busy = false,
   entry = false,
+  compactNavigation = false,
 }: {
   connected?: boolean;
   connectionId?: string;
   eligible?: boolean;
   busy?: boolean;
   entry?: boolean;
+  compactNavigation?: boolean;
 }) {
   const Guide = entry ? IntroductionEntry : Introduction;
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -44,7 +46,11 @@ function Harness({
         </div>
         <div data-introduction-slot />
       </dialog>
-      <nav data-introduction-target="navigation">Modes</nav>
+      {compactNavigation ? (
+        <button data-introduction-target="navigation">Change mode</button>
+      ) : (
+        <nav data-introduction-target="navigation">Modes</nav>
+      )}
       <Guide
         capabilities={capabilities}
         eligible={eligible}
@@ -222,6 +228,24 @@ describe("guided introduction lifecycle", () => {
     expect(screen.queryByRole("group", { name: "Introduction controls" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByText("Menu"));
   });
+  it("highlights the current navigation control if it was replaced earlier in the tour", async () => {
+    const view = render(<Harness />);
+    await start();
+    view.rerender(<Harness compactNavigation />);
+    for (let index = 0; index < 3; index += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      await advance(30);
+    }
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(screen.getByText("Change mode").hasAttribute("data-introduction-highlight")).toBe(true);
+  });
+  it("sends reverse Tab from outside the controls to the last guide action", async () => {
+    render(<Harness />);
+    await start();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Next" }));
+  });
   it("pauses on manual scrolling and keyboard use, resumes explicitly and cancels on Escape", async () => {
     render(<Harness />);
     await start();
@@ -240,7 +264,7 @@ describe("guided introduction lifecycle", () => {
     expect(screen.queryByRole("group", { name: "Introduction controls" })).toBeNull();
     expect(document.querySelector("[data-introduction-highlight]")).toBeNull();
   });
-  it.each(["disconnect", "switch", "overlay", "menu", "hidden"])(
+  it.each(["disconnect", "switch", "overlay", "menu", "hidden", "pagehide"])(
     "cancels outstanding playback on %s",
     async (reason) => {
       const view = render(<Harness />);
@@ -262,6 +286,9 @@ describe("guided introduction lifecycle", () => {
       if (reason === "hidden") {
         vi.spyOn(document, "hidden", "get").mockReturnValue(true);
         fireEvent(document, new Event("visibilitychange"));
+      }
+      if (reason === "pagehide") {
+        fireEvent(window, new Event("pagehide"));
       }
       await advance(10000);
       expect(screen.queryByRole("group", { name: "Introduction controls" })).toBeNull();

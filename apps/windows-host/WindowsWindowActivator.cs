@@ -36,22 +36,38 @@ internal sealed class WindowsWindowActivator : IWindowsWindowActivator
     private static readonly nint TopMostWindow = -1;
     private static readonly nint NoTopMostWindow = -2;
 
-    public async Task EnsureBrowserFullscreenAsync(IntPtr windowHandle, CancellationToken cancellationToken)
+    public Task EnsureBrowserFullscreenAsync(IntPtr windowHandle, CancellationToken cancellationToken) =>
+        EnsureBrowserFullscreenAsync(
+            windowHandle,
+            IsBrowserFullscreen,
+            TryFocusWindowForKeyboardInput,
+            static window => IsRequestedForegroundWindow(window, WindowNativeMethods.GetForegroundWindow()),
+            SendBrowserFullscreenShortcut,
+            cancellationToken);
+
+    internal static async Task EnsureBrowserFullscreenAsync(
+        nint windowHandle,
+        Func<nint, bool> isFullscreen,
+        Func<nint, bool> tryFocus,
+        Func<nint, bool> isForeground,
+        Action sendShortcut,
+        CancellationToken cancellationToken)
     {
-        if (windowHandle == IntPtr.Zero || IsBrowserFullscreen(windowHandle))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (windowHandle == nint.Zero || isFullscreen(windowHandle) || !tryFocus(windowHandle))
         {
             return;
         }
 
-        TryFocusWindowForKeyboardInput(windowHandle);
-        await Task.Delay(BrowserFocusSettleMilliseconds, cancellationToken);
-        if (IsBrowserFullscreen(windowHandle))
+        await Task.Delay(BrowserFocusSettleMilliseconds, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (isFullscreen(windowHandle) || !isForeground(windowHandle))
         {
             return;
         }
 
-        SendBrowserFullscreenShortcut();
-        await Task.Delay(BrowserFullscreenSettleMilliseconds, cancellationToken);
+        sendShortcut();
+        await Task.Delay(BrowserFullscreenSettleMilliseconds, cancellationToken).ConfigureAwait(false);
     }
 
     public bool IsBrowserFullscreen(IntPtr windowHandle)
@@ -383,6 +399,10 @@ internal static partial class WindowNativeMethods
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(nint windowHandle);
+
+    [LibraryImport("user32.dll", EntryPoint = "SendNotifyMessageW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SendNotifyMessage(nint windowHandle, uint message, nint wParam, nint lParam);
 
     [LibraryImport("user32.dll")]
     internal static partial void SwitchToThisWindow(

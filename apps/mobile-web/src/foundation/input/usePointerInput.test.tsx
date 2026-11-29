@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import type { TouchEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionState } from "../connection/connectionTypes";
 import { defaultTrackpadSettings } from "./gestures";
@@ -8,6 +9,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+function touchEvent(
+  timeStamp: number,
+  targetTouches: { identifier: number; clientX: number; clientY: number }[] = [],
+  changedTouches = targetTouches,
+): TouchEvent<HTMLDivElement> {
+  return { preventDefault: vi.fn(), targetTouches, changedTouches, timeStamp } as unknown as
+    TouchEvent<HTMLDivElement>;
+}
 
 describe("usePointerInput", () => {
   it("discards input from a replaced control session that remains paired", () => {
@@ -45,6 +55,70 @@ describe("usePointerInput", () => {
       dx: 7,
       dy: -1,
     });
+  });
+
+  it("ignores retained send callbacks from an old paired session", () => {
+    const send = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ sessionKey }) =>
+        usePointerInput({
+          send,
+          state: "paired",
+          sessionKey,
+          trackpadSettings: defaultTrackpadSettings,
+        }),
+      { initialProps: { sessionKey: 1 } },
+    );
+    const previousSendSpecial = result.current.sendSpecial;
+    rerender({ sessionKey: 2 });
+    act(() => {
+      previousSendSpecial("F");
+      result.current.sendSpecial("Escape");
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "keyboard.special", key: "Escape" }),
+    );
+  });
+
+  it("does not click for a touch that began while disconnected", () => {
+    const send = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ state }: { state: ConnectionState }) =>
+        usePointerInput({ send, state, trackpadSettings: defaultTrackpadSettings }),
+      { initialProps: { state: "connecting" as ConnectionState } },
+    );
+    const finger = { identifier: 1, clientX: 10, clientY: 10 };
+    act(() => result.current.onTouchStart(touchEvent(10, [finger])));
+    rerender({ state: "paired" });
+    act(() => result.current.onTouchEnd(touchEvent(100, [], [finger])));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("cancels touch ownership on window blur while the document is still visible", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() =>
+      usePointerInput({ send, state: "paired", trackpadSettings: defaultTrackpadSettings }),
+    );
+    const finger = { identifier: 1, clientX: 10, clientY: 10 };
+    act(() => {
+      result.current.onTouchStart(touchEvent(10, [finger]));
+      window.dispatchEvent(new Event("blur"));
+      result.current.onTouchEnd(touchEvent(100, [], [finger]));
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("checks the actual release location before turning a touch into a click", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() =>
+      usePointerInput({ send, state: "paired", trackpadSettings: defaultTrackpadSettings }),
+    );
+    const finger = { identifier: 1, clientX: 10, clientY: 10 };
+    act(() => {
+      result.current.onTouchStart(touchEvent(10, [finger]));
+      result.current.onTouchEnd(touchEvent(100, [], [{ ...finger, clientX: 70 }]));
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it.each(["disconnect", "hidden"])("drops queued input across %s and return", (reason) => {

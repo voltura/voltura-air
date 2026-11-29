@@ -1,69 +1,4 @@
-using System.Text.Json;
-using Microsoft.Win32;
-
 namespace VolturaAir.Host;
-
-public enum TextDestinationMode { Focused, Clipboard, Managed }
-
-public enum TextDestinationPreset { Notepad, NotepadPlusPlus, Word, VisualStudioCode, Excel, DefaultMail, Outlook, Custom, DefaultTextFile }
-
-public sealed record TextDestinationSettings(TextDestinationMode Mode, TextDestinationPreset Preset, Dictionary<TextDestinationPreset, string>? ExecutableOverrides)
-{
-    public static TextDestinationSettings Default { get; } = new(TextDestinationMode.Focused, TextDestinationPreset.Notepad, null);
-}
-
-public static class AppTextDestinationSettings
-{
-    private static string SettingsKeyPath => HostSettingsRegistry.SettingsKeyPath;
-    private const string ValueName = "TextDestination";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
-    public static event EventHandler? Changed;
-
-    public static TextDestinationSettings Load()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
-        try
-        {
-            return Normalize(JsonSerializer.Deserialize<TextDestinationSettings>(key?.GetValue(ValueName) as string ?? string.Empty, JsonOptions));
-        }
-        catch (JsonException) { return TextDestinationSettings.Default; }
-    }
-
-    public static string? GetExecutableOverride(TextDestinationSettings settings, TextDestinationPreset preset)
-    {
-        return settings.ExecutableOverrides is not null && settings.ExecutableOverrides.TryGetValue(preset, out var path) ? path : null;
-    }
-
-    public static bool SupportsExecutableOverride(TextDestinationPreset preset) => preset is not (TextDestinationPreset.DefaultTextFile or TextDestinationPreset.DefaultMail or TextDestinationPreset.Outlook);
-
-    public static bool TrySave(TextDestinationMode mode, TextDestinationPreset preset, Dictionary<TextDestinationPreset, string>? executableOverrides, out string error)
-    {
-        var candidate = new TextDestinationSettings(mode, preset, executableOverrides);
-        if (!TryValidate(candidate, out error)) return false;
-        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: true) ?? Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true);
-        key.SetValue(ValueName, JsonSerializer.Serialize(candidate, JsonOptions), RegistryValueKind.String);
-        Changed?.Invoke(null, EventArgs.Empty);
-        return true;
-    }
-
-    public static bool TryValidate(TextDestinationSettings settings, out string error)
-    {
-        error = string.Empty;
-        if (!Enum.IsDefined(settings.Mode) || !Enum.IsDefined(settings.Preset)) { error = "Choose a supported text destination."; return false; }
-        foreach (var (preset, path) in settings.ExecutableOverrides ?? [])
-        {
-            if (!Enum.IsDefined(preset) || !SupportsExecutableOverride(preset) || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
-            {
-                error = "Each executable override must be an existing absolute .exe file.";
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static TextDestinationSettings Normalize(TextDestinationSettings? settings) => settings is not null && TryValidate(settings, out _) ? settings : TextDestinationSettings.Default;
-}
 
 public sealed record TextDeliveryResult(bool Succeeded, string Kind, string? Code, string Message);
 public sealed record TextDestinationMetadata(string Mode, string DisplayName, bool Available);
@@ -112,6 +47,7 @@ internal sealed class FocusedTextDestinationService(InputDispatcher inputDispatc
         bool allowHostApplicationControl,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var outcome = inputDispatcher.TransferText(text, sendEnter, allowHostApplicationControl);
         return Task.FromResult(outcome == InputDispatchOutcome.Blocked
             ? new TextDeliveryResult(false, "typed", "VAIR-TEXT-HOST-FOCUSED", "Text was not sent because the Voltura Air host window has focus. Select the destination application and try again.")
@@ -126,6 +62,7 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
     private readonly InputDispatcher _inputDispatcher = inputDispatcher;
     private readonly ITextDestinationPlatform _platform = platform ?? new WindowsTextDestinationPlatform();
     private readonly Func<TextDestinationSettings> _loadSettings = loadSettings ?? AppTextDestinationSettings.Load;
+    private int _clipboardDeliveryInProgress;
 
     public TextDestinationMetadata GetMetadata()
     {
@@ -146,6 +83,7 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
         bool allowHostApplicationControl,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var settings = _loadSettings();
         if (settings.Mode == TextDestinationMode.Focused)
         {
@@ -156,9 +94,7 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
         }
 
         if (settings.Mode == TextDestinationMode.Clipboard)
-            return _platform.TrySetClipboardText(text)
-                ? new(true, "clipboard", null, "Text copied to the Windows clipboard.")
-                : ClipboardFailure();
+            return CopyToClipboard(text, "Text copied to the Windows clipboard.", cancellationToken);
 
         if (settings.Preset == TextDestinationPreset.DefaultTextFile)
         {
@@ -167,11 +103,11 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
                 var path = PlainTextDraft.Create(text, sendEnter);
                 return PlainTextDraft.TryOpen(path)
                     ? new(true, "pasted", null, "Text was added to a new text file.")
-                    : ClipboardFallback(text, "Windows could not open the new text file. Text was copied to the Windows clipboard.");
+                    : CopyToClipboard(text, "Windows could not open the new text file. Text was copied to the Windows clipboard.", cancellationToken);
             }
             catch (IOException)
             {
-                return ClipboardFallback(text, "Windows could not prepare a new text file. Text was copied to the Windows clipboard.");
+                return CopyToClipboard(text, "Windows could not prepare a new text file. Text was copied to the Windows clipboard.", cancellationToken);
             }
         }
 
@@ -179,28 +115,52 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
         {
             return DefaultMailCompose.TryCreate(text, sendEnter)
                 ? new(true, "pasted", null, "Text was added to a new message in the default email client.")
-                : ClipboardFallback(text, "The default email client could not create a message body. Text was copied to the Windows clipboard.");
+                : CopyToClipboard(text, "The default email client could not create a message body. Text was copied to the Windows clipboard.", cancellationToken);
         }
 
         if (settings.Preset == TextDestinationPreset.Outlook)
         {
             return OutlookCompose.TryCreate(text, sendEnter)
                 ? new(true, "pasted", null, "Text was added to a new Outlook message body.")
-                : ClipboardFallback(text, "Outlook could not create a message body. Text was copied to the Windows clipboard.");
+                : CopyToClipboard(text, "Outlook could not create a message body. Text was copied to the Windows clipboard.", cancellationToken);
         }
 
-        var profile = TextDestinationProfile.For(settings.Preset);
-        var executable = _platform.ResolveExecutable(profile, AppTextDestinationSettings.GetExecutableOverride(settings, settings.Preset));
-        if (executable is null)
-            return ClipboardFallback(text, $"{profile.DisplayName} is not available. Text was copied to the Windows clipboard.");
+        if (!TryBeginClipboardDelivery())
+            return ClipboardDeliveryBusy();
 
-        var window = _platform.FindRunningWindow(executable);
+        try
+        {
+            return await DeliverManagedAsync(settings, text, sendEnter, allowHostApplicationControl, cancellationToken);
+        }
+        finally
+        {
+            Volatile.Write(ref _clipboardDeliveryInProgress, 0);
+        }
+    }
+
+    private async Task<TextDeliveryResult> DeliverManagedAsync(
+        TextDestinationSettings settings,
+        string text,
+        bool sendEnter,
+        bool allowHostApplicationControl,
+        CancellationToken cancellationToken)
+    {
+        var profile = TextDestinationProfile.For(settings.Preset);
+        var executableOverride = AppTextDestinationSettings.GetExecutableOverride(settings, settings.Preset);
+        var executable = _platform.ResolveExecutable(profile, executableOverride);
+        if (executable is null)
+            return ClipboardFallback(text, $"{profile.DisplayName} is not available. Text was copied to the Windows clipboard.", cancellationToken);
+
+        var requireExactPath = executableOverride is not null;
+        var window = _platform.FindRunningWindow(executable, requireExactPath);
+        if (!allowHostApplicationControl && window is { } runningWindow && _platform.IsHostApplicationWindow(runningWindow))
+            return ManagedHostApplicationBlocked();
+
         var useNewItemShortcut = window is not null;
         var timeout = window is null ? StartupTimeout : ActivationTimeout;
         var startedWithPreparedDraft = false;
         var prepareDraft = settings.Preset is TextDestinationPreset.Notepad or TextDestinationPreset.NotepadPlusPlus ||
             (window is null && settings.Preset is TextDestinationPreset.Excel or TextDestinationPreset.Word);
-        if (!prepareDraft && !_platform.TrySetClipboardText(text)) return ClipboardFailure();
         if (window is null || prepareDraft)
         {
             var startArguments = profile.StartArguments;
@@ -220,23 +180,31 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
                 }
                 catch (IOException)
                 {
-                    return ClipboardFallback(text, $"{profile.DisplayName} could not prepare a new document. Text was copied to the Windows clipboard.");
+                    return ClipboardFallback(text, $"{profile.DisplayName} could not prepare a new document. Text was copied to the Windows clipboard.", cancellationToken);
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (!_platform.Start(executable, startArguments))
-                return ClipboardFallback(text, $"{profile.DisplayName} could not be started. Text was copied to the Windows clipboard.");
+                return ClipboardFallback(text, $"{profile.DisplayName} could not be started. Text was copied to the Windows clipboard.", cancellationToken);
         }
 
-        window = await _platform.WaitForWindowAsync(executable, timeout, cancellationToken);
-        var foregroundReady = window is not null && (_platform.IsForeground(window.Value) || _platform.TryActivate(window.Value));
-        if (window is null || !foregroundReady || !_platform.IsForeground(window.Value) || _platform.IsElevatedAboveHost(window.Value))
-            return ClipboardFallback(text, $"Text was copied to the Windows clipboard. Paste it into {profile.DisplayName} manually.");
-        if (!allowHostApplicationControl && _platform.IsHostApplicationWindow(window.Value))
+        window = await _platform.WaitForWindowAsync(executable, requireExactPath, timeout, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var manualPasteMessage = $"Text was copied to the Windows clipboard. Paste it into {profile.DisplayName} manually.";
+        if (window is not { } targetWindow)
+            return ClipboardFallback(text, manualPasteMessage, cancellationToken);
+        if (!allowHostApplicationControl && _platform.IsHostApplicationWindow(targetWindow))
             return ManagedHostApplicationBlocked();
 
+        if (_platform.ReadWindowIdentity(targetWindow, executable, requireExactPath) is not { } targetIdentity ||
+            _platform.IsElevatedAboveHost(targetWindow) ||
+            (!_platform.IsForeground(targetWindow) && !_platform.TryActivate(targetWindow)) ||
+            !CanInjectIntoTarget(targetWindow, targetIdentity, executable, requireExactPath))
+            return ClipboardFallback(text, manualPasteMessage, cancellationToken);
+
         if (!useNewItemShortcut && !startedWithPreparedDraft && !profile.SupportsStartedCompose)
-            return ClipboardFallback(text, $"{profile.DisplayName} was started. Text was copied to the Windows clipboard; create a new document, then paste manually.");
+            return ClipboardFallback(text, $"{profile.DisplayName} was started. Text was copied to the Windows clipboard; create a new document, then paste manually.", cancellationToken);
 
         if (startedWithPreparedDraft)
             return new(true, "pasted", null, settings.Preset switch
@@ -249,18 +217,16 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
             });
 
         await Task.Delay(150, cancellationToken);
-        if (!_platform.IsForeground(window.Value) || _platform.IsElevatedAboveHost(window.Value))
-            return ClipboardFallback(text, $"Text was copied to the Windows clipboard. Resolve the {profile.DisplayName} dialog, then paste manually.");
-
         var needsNewItemShortcut = useNewItemShortcut || profile.CreateNewItemAfterStart;
         if (needsNewItemShortcut)
         {
             if (!useNewItemShortcut && profile.StartupNewItemDelayMilliseconds > 0)
             {
                 await Task.Delay(profile.StartupNewItemDelayMilliseconds, cancellationToken);
-                if (!_platform.IsForeground(window.Value) || _platform.IsElevatedAboveHost(window.Value))
-                    return ClipboardFallback(text, $"Text was copied to the Windows clipboard. Paste it into {profile.DisplayName} manually.");
             }
+            if (!CanInjectIntoTarget(targetWindow, targetIdentity, executable, requireExactPath))
+                return ClipboardFallback(text, manualPasteMessage, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (_inputDispatcher.DispatchShortcut(
                     useNewItemShortcut ? profile.NewItemKey : profile.StartupNewItemKey ?? profile.NewItemKey,
                     useNewItemShortcut ? profile.NewItemModifiers : [],
@@ -268,18 +234,55 @@ public sealed class TextDestinationService(InputDispatcher inputDispatcher, ITex
                 return ManagedHostApplicationBlocked();
             await Task.Delay(100, cancellationToken);
         }
-        if (!_platform.IsForeground(window.Value) || _platform.IsElevatedAboveHost(window.Value))
-            return ClipboardFallback(text, $"Text was copied to the Windows clipboard. Paste it into {profile.DisplayName} manually.");
+        if (!CanInjectIntoTarget(targetWindow, targetIdentity, executable, requireExactPath))
+            return ClipboardFallback(text, manualPasteMessage, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_platform.TrySetClipboardText(text))
+            return ClipboardFailure();
+        if (!CanInjectIntoTarget(targetWindow, targetIdentity, executable, requireExactPath) || cancellationToken.IsCancellationRequested)
+            return new(true, "clipboard", null, manualPasteMessage);
         if (_inputDispatcher.DispatchShortcut("V", ["Control"], allowHostApplicationControl) == InputDispatchOutcome.Blocked)
             return ManagedHostApplicationBlocked();
-        if (sendEnter && _inputDispatcher.DispatchShortcut("Enter", [], allowHostApplicationControl) == InputDispatchOutcome.Blocked)
-            return ManagedHostApplicationBlocked();
+        if (sendEnter &&
+            (!CanInjectIntoTarget(targetWindow, targetIdentity, executable, requireExactPath) || cancellationToken.IsCancellationRequested ||
+             _inputDispatcher.DispatchShortcut("Enter", [], allowHostApplicationControl) == InputDispatchOutcome.Blocked))
+        {
+            return new(false, "pasted", "VAIR-TEXT-DELIVERY-FAILED", "The paste shortcut was sent. Select the destination and press Enter manually.");
+        }
         return new(true, "pasted", null, $"Text pasted into {profile.DisplayName}.");
     }
 
-    private TextDeliveryResult ClipboardFallback(string text, string message) => _platform.TrySetClipboardText(text)
-        ? new(true, "clipboard", null, message)
-        : ClipboardFailure();
+    private bool CanInjectIntoTarget(nint window, TextDestinationWindowIdentity identity, string executable, bool requireExactPath) =>
+        _platform.ReadWindowIdentity(window, executable, requireExactPath) == identity &&
+        !_platform.IsElevatedAboveHost(window) && _platform.IsForeground(window);
+
+    private bool TryBeginClipboardDelivery() => Interlocked.CompareExchange(ref _clipboardDeliveryInProgress, 1, 0) == 0;
+
+    private TextDeliveryResult CopyToClipboard(string text, string message, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryBeginClipboardDelivery())
+            return ClipboardDeliveryBusy();
+
+        try
+        {
+            return ClipboardFallback(text, message, cancellationToken);
+        }
+        finally
+        {
+            Volatile.Write(ref _clipboardDeliveryInProgress, 0);
+        }
+    }
+
+    private TextDeliveryResult ClipboardFallback(string text, string message, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return _platform.TrySetClipboardText(text)
+            ? new(true, "clipboard", null, message)
+            : ClipboardFailure();
+    }
+
+    private static TextDeliveryResult ClipboardDeliveryBusy() => new(false, "clipboard", "VAIR-TEXT-DELIVERY-FAILED", "Another text delivery is still in progress. Try again.");
 
     private static TextDeliveryResult ClipboardFailure() => new(false, "clipboard", "VAIR-TEXT-CLIPBOARD-FAILED", "Windows could not copy the text to the clipboard. Try again.");
 

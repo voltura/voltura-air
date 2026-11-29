@@ -212,6 +212,7 @@ export default function PhoneWebcamWorkspace({
   const replacementCaptureRef = useRef<AbortController | null>(null);
   const activeVideoLossRef = useRef<"ended" | "released" | null>(null);
   const releaseVideoWatchRef = useRef<(() => void) | null>(null);
+  const audioWatchRef = useRef<AbortController | null>(null);
   const senderUpdateTailRef = useRef<Promise<void>>(Promise.resolve());
   const acquiringGenerationRef = useRef<number | null>(null);
   const initialCaptureRef = useRef<AbortController | null>(null);
@@ -305,6 +306,8 @@ export default function PhoneWebcamWorkspace({
       activeVideoLossRef.current = null;
       releaseVideoWatchRef.current?.();
       releaseVideoWatchRef.current = null;
+      audioWatchRef.current?.abort();
+      audioWatchRef.current = null;
       senderUpdateTailRef.current = Promise.resolve();
       const operationId = operationIdRef.current;
       if (recovering && operationId) {
@@ -427,6 +430,20 @@ export default function PhoneWebcamWorkspace({
     }, 250);
   }, [requestPreviewPlayback]);
 
+  const clearEncodedQuality = useCallback(() => {
+    lastStatsRef.current = null;
+    stalledStatsSamplesRef.current = 0;
+    const { width, height } = captureQualityRef.current;
+    setQuality((current) =>
+      current.width === width &&
+      current.height === height &&
+      current.fps === undefined &&
+      current.bitrateMbps === undefined
+        ? current
+        : { ...(width !== undefined && height !== undefined ? { width, height } : {}) },
+    );
+  }, []);
+
   const watchActiveVideo = useCallback(
     (stream: MediaStream, generation: number) => {
       releaseVideoWatchRef.current?.();
@@ -457,8 +474,7 @@ export default function PhoneWebcamWorkspace({
           return;
         }
         statsGenerationRef.current += 1;
-        lastStatsRef.current = null;
-        stalledStatsSamplesRef.current = 0;
+        clearEncodedQuality();
         muteTimer = window.setTimeout(() => {
           muteTimer = undefined;
           if (ownsTrack() && track.muted) {
@@ -484,7 +500,7 @@ export default function PhoneWebcamWorkspace({
         onMute();
       }
     },
-    [recoverSession, requestPreviewPlayback],
+    [clearEncodedQuality, recoverSession, requestPreviewPlayback],
   );
 
   useEffect(() => {
@@ -621,7 +637,7 @@ export default function PhoneWebcamWorkspace({
     }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const devices = navigator.mediaDevices;
     if (!permissionGranted || !devices?.enumerateDevices) {
       return;
@@ -891,21 +907,23 @@ export default function PhoneWebcamWorkspace({
         watchActiveVideo(opened.stream, generation);
         const audioTrack = opened.stream.getAudioTracks()[0];
         if (audioTrack) {
+          const audioWatch = new AbortController();
+          audioWatchRef.current = audioWatch;
           audioTrack.enabled = !microphoneMutedRef.current;
           setMicrophoneMuted(microphoneMutedRef.current);
+          audioTrack.addEventListener(
+            "ended",
+            () => {
+              if (
+                generationRef.current === generation &&
+                streamRef.current?.getAudioTracks()[0] === audioTrack
+              ) {
+                recoverWithoutMicrophone(true, "The phone microphone stopped. Restoring video…");
+              }
+            },
+            { once: true, signal: audioWatch.signal },
+          );
         }
-        audioTrack?.addEventListener(
-          "ended",
-          () => {
-            if (
-              generationRef.current === generation &&
-              streamRef.current?.getAudioTracks()[0] === audioTrack
-            ) {
-              recoverWithoutMicrophone(true, "The phone microphone stopped. Restoring video…");
-            }
-          },
-          { once: true },
-        );
         pendingRef.current = {
           operationId,
           stream: opened.stream,
@@ -1083,17 +1101,6 @@ export default function PhoneWebcamWorkspace({
             !track.muted &&
             !isEndedTrack(track) &&
             statsGenerationRef.current === statsGeneration;
-          const clearEncodedQuality = () => {
-            lastStatsRef.current = null;
-            stalledStatsSamplesRef.current = 0;
-            setQuality((current) => {
-              if (current.fps === undefined && current.bitrateMbps === undefined) {
-                return current;
-              }
-              const { width, height } = current;
-              return width === undefined || height === undefined ? {} : { width, height };
-            });
-          };
           const clearStaleSample = () => {
             const previous = lastStatsRef.current;
             if (
@@ -1214,7 +1221,7 @@ export default function PhoneWebcamWorkspace({
         })();
       }, 1000);
     },
-    [recoverSession],
+    [clearEncodedQuality, recoverSession],
   );
 
   const scheduleCredentialRenewal = useCallback(
@@ -1348,8 +1355,7 @@ export default function PhoneWebcamWorkspace({
             return;
           }
           statsGenerationRef.current += 1;
-          lastStatsRef.current = null;
-          stalledStatsSamplesRef.current = 0;
+          clearEncodedQuality();
           setPhase("interrupted");
           setStatus("Webcam video interrupted. Reconnecting…");
           disconnectedTimerRef.current = window.setTimeout(() => {
@@ -1496,6 +1502,7 @@ export default function PhoneWebcamWorkspace({
       activePc.id,
       activePc.transportMode,
       beginStats,
+      clearEncodedQuality,
       clientId,
       recoverSession,
       recoverWithoutMicrophone,
@@ -2302,7 +2309,7 @@ export default function PhoneWebcamWorkspace({
         {quality.width && quality.height && (
           <span aria-live="off">
             {Math.round(quality.width)}×{Math.round(quality.height)}
-            {quality.fps ? ` at ${quality.fps.toFixed(1)} fps` : ""}
+            {quality.fps !== undefined ? ` at ${quality.fps.toFixed(1)} fps` : ""}
             {quality.bitrateMbps !== undefined ? `; ${quality.bitrateMbps.toFixed(2)} Mbps` : ""}
           </span>
         )}

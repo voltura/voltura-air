@@ -25,7 +25,9 @@ export function InfoButton({
 
   const finishClosing = () => {
     setIsOpen(false);
-    if (!openedWithPointerRef.current) {
+    const openedWithPointer = openedWithPointerRef.current;
+    openedWithPointerRef.current = false;
+    if (!openedWithPointer) {
       buttonRef.current?.focus();
     }
   };
@@ -37,13 +39,9 @@ export function InfoButton({
         className="info-button"
         type="button"
         aria-label={`About ${title}`}
-        onPointerDown={() => {
-          openedWithPointerRef.current = true;
-        }}
-        onKeyDown={() => {
-          openedWithPointerRef.current = false;
-        }}
-        onClick={() => {
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          openedWithPointerRef.current = event.detail > 0;
           setIsOpen(true);
         }}
       >

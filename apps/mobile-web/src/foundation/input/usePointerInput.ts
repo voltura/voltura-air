@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type TouchEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from "react";
 import type { ConnectionState } from "../connection/connectionTypes";
 import {
   GestureRecognizer,
@@ -53,7 +53,7 @@ export function usePointerInput({
   twoFingerMode = "scroll",
   inputContext = "trackpad",
 }: PointerInputOptions) {
-  const recognizerRef = useRef(new GestureRecognizer());
+  const [recognizer] = useState(() => new GestureRecognizer());
   const pointerFrameRef = useRef<number | null>(null);
   const pendingPointerMoveRef = useRef<PendingPointerDelta | null>(null);
   const pendingPointerWheelRef = useRef<PendingPointerDelta | null>(null);
@@ -68,8 +68,8 @@ export function usePointerInput({
     }
     pendingPointerMoveRef.current = null;
     pendingPointerWheelRef.current = null;
-    recognizerRef.current.cancel();
-  }, []);
+    recognizer.cancel();
+  }, [recognizer]);
 
   useLayoutEffect(() => {
     sendRef.current = send;
@@ -87,19 +87,18 @@ export function usePointerInput({
       }
     };
     document.addEventListener("visibilitychange", cancelWhenHidden);
+    window.addEventListener("blur", cancel);
     window.addEventListener("pagehide", cancel);
     return () => {
       document.removeEventListener("visibilitychange", cancelWhenHidden);
+      window.removeEventListener("blur", cancel);
       window.removeEventListener("pagehide", cancel);
+      cancel();
     };
   }, [cancel]);
 
-  useEffect(
-    () => () => {
-      cancel();
-    },
-    [cancel],
-  );
+  const isCurrentSession = () =>
+    state === "paired" && stateRef.current === "paired" && sessionKeyRef.current === sessionKey;
 
   const sendPendingPointerDeltas = () => {
     pointerFrameRef.current = null;
@@ -149,7 +148,7 @@ export function usePointerInput({
   };
 
   const emit = (payload: PointerEmission) => {
-    if (state !== "paired") {
+    if (!isCurrentSession()) {
       return;
     }
 
@@ -175,16 +174,20 @@ export function usePointerInput({
 
     flushPendingPointerDeltas();
     if (payload.type === "system.sleep") {
-      send(payload);
+      sendRef.current(payload);
       return;
     }
     const contextualInput = payload.inputContext ?? inputContext;
-    send(contextualInput === null ? payload : { ...payload, inputContext: contextualInput });
+    sendRef.current(
+      contextualInput === null ? payload : { ...payload, inputContext: contextualInput },
+    );
   };
 
   const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     event.preventDefault();
-    recognizerRef.current.start(touchesFromList(event.targetTouches), event.timeStamp);
+    if (isCurrentSession()) {
+      recognizer.start(touchesFromList(event.targetTouches), event.timeStamp);
+    }
   };
 
   const onTouchMove = (
@@ -192,7 +195,10 @@ export function usePointerInput({
     twoFingerModeOverride?: TwoFingerMode,
   ) => {
     event.preventDefault();
-    recognizerRef.current
+    if (!isCurrentSession()) {
+      return;
+    }
+    recognizer
       .move(
         touchesFromList(event.targetTouches),
         event.timeStamp,
@@ -204,10 +210,18 @@ export function usePointerInput({
 
   const onTouchEnd = (event: TouchEvent<HTMLDivElement>, emitEndActions = true) => {
     event.preventDefault();
-    const outputs = recognizerRef.current.end(event.timeStamp, trackpadSettings);
-    if (!emitEndActions) {
+    if (!isCurrentSession()) {
       return;
     }
+    if (!emitEndActions) {
+      recognizer.cancel();
+      return;
+    }
+    const outputs = recognizer.end(
+      event.timeStamp,
+      trackpadSettings,
+      touchesFromList(event.changedTouches),
+    );
     if (outputs.some((output) => output.type === "pointer.button" && output.action === "click")) {
       triggerHapticFeedback(trackpadSettings);
     }

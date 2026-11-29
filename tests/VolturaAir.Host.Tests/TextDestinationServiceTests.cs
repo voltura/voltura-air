@@ -1,5 +1,6 @@
 namespace VolturaAir.Host.Tests;
 
+[Collection(AppPermissionSettingsCollection.Name)]
 public sealed class TextDestinationServiceTests
 {
     [Fact]
@@ -15,6 +16,7 @@ public sealed class TextDestinationServiceTests
 
         Assert.True(result.Succeeded);
         Assert.Equal([approvedExecutable], platform.FindRunningWindowExecutables);
+        Assert.Equal([true], platform.FindRunningWindowExactPathRequests);
         Assert.Equal([(approvedExecutable, "")], platform.Starts);
         Assert.Contains("SpecialKey:N:", injector.Events);
         Assert.Contains("SpecialKey:V:Control", injector.Events);
@@ -28,6 +30,7 @@ public sealed class TextDestinationServiceTests
         var platform = new FakeTextDestinationPlatform(approvedExecutable)
         {
             HostApplicationWindow = true,
+            IsForegroundResult = false,
             RunningWindow = (nint)1
         };
         var settings = new TextDestinationSettings(
@@ -45,6 +48,8 @@ public sealed class TextDestinationServiceTests
         Assert.False(result.Succeeded);
         Assert.Equal("VAIR-TEXT-HOST-MANAGED", result.Code);
         Assert.Empty(injector.Events);
+        Assert.Empty(platform.ClipboardWrites);
+        Assert.Equal(0, platform.ActivateCalls);
     }
 
     [Fact]
@@ -151,8 +156,26 @@ public sealed class TextDestinationServiceTests
 
         Assert.True(result.Succeeded);
         Assert.Equal("clipboard", result.Kind);
-        Assert.Equal(["Clipboard fallback", "Clipboard fallback"], platform.ClipboardWrites);
+        Assert.Equal(["Clipboard fallback"], platform.ClipboardWrites);
         Assert.Empty(injector.Events);
+    }
+
+    [Fact]
+    public void MissingExecutableDoesNotResetSavedManagedDestinationToFocusedDelivery()
+    {
+        using var scope = HostSettingsRegistry.BeginIsolatedScope();
+        string missingExecutable = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.exe");
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(HostSettingsRegistry.SettingsKeyPath, writable: true)!)
+        {
+            var persisted = new TextDestinationSettings(TextDestinationMode.Managed, TextDestinationPreset.Custom, new() { [TextDestinationPreset.Custom] = missingExecutable });
+            key.SetValue("TextDestination", System.Text.Json.JsonSerializer.Serialize(persisted));
+        }
+
+        var settings = AppTextDestinationSettings.Load();
+
+        Assert.Equal(TextDestinationMode.Managed, settings.Mode);
+        Assert.Equal(missingExecutable, AppTextDestinationSettings.GetExecutableOverride(settings, TextDestinationPreset.Custom));
+        Assert.Null(new WindowsTextDestinationPlatform().ResolveExecutable(TextDestinationProfile.For(TextDestinationPreset.Custom), missingExecutable));
     }
 
     [Fact]
@@ -181,32 +204,15 @@ public sealed class TextDestinationServiceTests
         Assert.True(WindowsTextDestinationPlatform.MatchesExecutableName(processName, executable));
     }
 
-    private sealed class FakeTextDestinationPlatform(string executable) : ITextDestinationPlatform
+    [Theory]
+    [InlineData(@"C:\Approved\WRITER.EXE", true)]
+    [InlineData(@"c:\Approved\tools\..\Writer.exe", true)]
+    [InlineData(@"C:\Other\Writer.exe", false)]
+    [InlineData("Writer.exe", false)]
+    [InlineData(null, false)]
+    public void ExactExecutableMatchUsesTheFullNormalizedWindowsPath(string? runningPath, bool expected)
     {
-        public bool ClipboardAvailable { get; init; } = true;
-        public bool IsForegroundResult { get; init; } = true;
-        public bool HostApplicationWindow { get; init; }
-        public nint? RunningWindow { get; init; }
-        public List<string> ClipboardWrites { get; } = [];
-        public List<string> FindRunningWindowExecutables { get; } = [];
-        public List<(string Executable, string Arguments)> Starts { get; } = [];
-
-        public string? ResolveExecutable(TextDestinationProfile profile, string? executableOverride) => executable;
-        public nint? FindRunningWindow(string executable)
-        {
-            FindRunningWindowExecutables.Add(executable);
-            return RunningWindow;
-        }
-        public bool Start(string executable, string arguments) { Starts.Add((executable, arguments)); return true; }
-        public Task<nint?> WaitForWindowAsync(string executable, TimeSpan timeout, CancellationToken cancellationToken) => Task.FromResult<nint?>((nint)1);
-        public bool TryActivate(nint window) => true;
-        public bool IsForeground(nint window) => IsForegroundResult;
-        public bool IsHostApplicationWindow(nint window) => HostApplicationWindow;
-        public bool IsElevatedAboveHost(nint window) => false;
-        public bool TrySetClipboardText(string text)
-        {
-            ClipboardWrites.Add(text);
-            return ClipboardAvailable;
-        }
+        Assert.Equal(expected, WindowsTextDestinationPlatform.MatchesExecutablePath(runningPath, @"C:\Approved\Writer.exe"));
     }
+
 }

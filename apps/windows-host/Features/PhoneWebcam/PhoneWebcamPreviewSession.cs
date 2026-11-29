@@ -136,6 +136,7 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
                 using IMFSourceReader reader = MFCreateSourceReaderFromMediaSource(source, attributes);
                 using IMFMediaType requestedType = CreateCaptureType();
                 reader.SetCurrentMediaType(SourceReaderIndex.FirstVideoStream, requestedType);
+                ValidateCurrentCaptureType(reader);
                 CaptureFrames(reader, cancellationToken);
             }
             finally
@@ -177,6 +178,8 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
                 out _);
             cancellationToken.ThrowIfCancellationRequested();
             ValidateCaptureFlags(flags);
+            if ((flags & SourceReaderFlag.CurrentMediaTypeChanged) != 0)
+                ValidateCurrentCaptureType(reader);
             if (sample is null)
             {
                 if (Stopwatch.GetElapsedTime(lastSampleAt) >= PreviewSampleTimeout)
@@ -266,6 +269,20 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
             throw new InvalidOperationException("The Windows camera consumer reported a capture error.");
         if ((flags & SourceReaderFlag.EndOfStream) != 0)
             throw new InvalidOperationException("The Windows camera stopped sending preview frames.");
+    }
+
+    private static void ValidateCurrentCaptureType(IMFSourceReader reader)
+    {
+        using IMFMediaType currentType = reader.GetCurrentMediaType(SourceReaderIndex.FirstVideoStream);
+        ValidateCaptureType(currentType.GetGUID(MediaTypeAttributeKeys.Subtype),
+            currentType.GetUInt64(MediaTypeAttributeKeys.FrameSize));
+    }
+
+    internal static void ValidateCaptureType(Guid subtype, ulong frameSize)
+    {
+        const ulong expectedSize = ((ulong)SourceWidth << 32) | SourceHeight;
+        if (subtype != VideoFormatGuids.NV12 || frameSize != expectedSize)
+            throw new InvalidOperationException("The Windows camera did not provide the expected 1920 × 1080 NV12 preview format.");
     }
 
     private static IMFMediaType CreateCaptureType()

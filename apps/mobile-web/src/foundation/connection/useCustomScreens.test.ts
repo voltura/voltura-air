@@ -66,7 +66,16 @@ describe("useCustomScreens", () => {
 
   it("expires each lost invocation while preserving newer pending presses of the same button", () => {
     vi.useFakeTimers();
-    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", vi.fn()));
+    const send = vi.fn();
+    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+    act(() => result.current.requestCustomScreen("screen.one"));
+    const operationId = (send.mock.calls[0]![0] as { operationId: string }).operationId;
+    act(() => {
+      result.current.completeCustomScreenGet({
+        type: "custom.screen.get.result", operationId, succeeded: true,
+        screen: definition("screen.one", "rev"),
+      });
+    });
     act(() => result.current.invokeCustomScreenButton("screen.one", "rev", "button.one"));
     act(() => {
       vi.advanceTimersByTime(10_000);
@@ -82,6 +91,73 @@ describe("useCustomScreens", () => {
     });
     expect(result.current.pendingCustomScreenButtonIds.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps pending button IDs local to their definition and revision", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+    const show = (id: string, revision: string) => {
+      act(() => result.current.requestCustomScreen(id));
+      const { operationId } = send.mock.lastCall![0] as { operationId: string };
+      act(() => {
+        result.current.completeCustomScreenGet({
+          type: "custom.screen.get.result", operationId, succeeded: true,
+          screen: definition(id, revision),
+        });
+      });
+    };
+    show("screen.one", "old");
+    act(() => result.current.invokeCustomScreenButton("screen.one", "old", "button.same"));
+    expect(result.current.pendingCustomScreenButtonIds.has("button.same")).toBe(true);
+    show("screen.two", "old");
+    expect(result.current.pendingCustomScreenButtonIds.size).toBe(0);
+    show("screen.one", "new");
+    expect(result.current.pendingCustomScreenButtonIds.size).toBe(0);
+  });
+
+  it("keeps a held button's pending indicator stable while additional actions are in flight", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+    act(() => result.current.requestCustomScreen("screen.one"));
+    const { operationId } = send.mock.lastCall![0] as { operationId: string };
+    act(() => {
+      result.current.completeCustomScreenGet({
+        type: "custom.screen.get.result", operationId, succeeded: true,
+        screen: definition("screen.one", "rev"),
+      });
+    });
+    act(() => result.current.invokeCustomScreenButton("screen.one", "rev", "button.repeat"));
+    const pending = result.current.pendingCustomScreenButtonIds;
+    act(() => result.current.invokeCustomScreenButton("screen.one", "rev", "button.repeat"));
+    const firstInvoke = send.mock.calls[1]![0] as { operationId: string };
+    expect(result.current.pendingCustomScreenButtonIds).toBe(pending);
+    act(() => {
+      result.current.completeCustomScreenInvoke({
+        type: "custom.screen.invoke.result",
+        operationId: firstInvoke.operationId,
+        screenId: "screen.one",
+        buttonId: "button.repeat",
+        succeeded: true,
+        message: "Done",
+      });
+    });
+    expect(result.current.pendingCustomScreenButtonIds).toBe(pending);
+  });
+
+  it("retires the previous definition as soon as another screen is requested", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+    act(() => result.current.requestCustomScreen("screen.one"));
+    const { operationId } = send.mock.lastCall![0] as { operationId: string };
+    act(() => {
+      result.current.completeCustomScreenGet({
+        type: "custom.screen.get.result", operationId, succeeded: true,
+        screen: definition("screen.one", "rev"),
+      });
+    });
+    expect(result.current.customScreenDefinition?.id).toBe("screen.one");
+    act(() => result.current.requestCustomScreen("screen.two"));
+    expect(result.current.customScreenDefinition).toBeNull();
   });
 
   it("drops pending invoke owners and their timers on disconnect or replacement", () => {

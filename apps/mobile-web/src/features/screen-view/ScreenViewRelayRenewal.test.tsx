@@ -721,6 +721,39 @@ describe("Relay screen renewal", () => {
     expect(screen.getByRole("status").textContent).toContain("did not return a display list");
   });
 
+  it("preserves the Relay recovery status when display discovery completes", async () => {
+    const view = await openView();
+    act(() => view.setConnection("connecting", 1));
+    act(() => view.setConnection("paired", 2));
+    const request = view.send.mock.calls.map(([message]) => message).reverse().find(
+      (message) => message.type === "screen.view.sources.get",
+    )!;
+    act(() => {
+      publishScreenViewResult({
+        type: "screen.view.sources.result",
+        operationId: request.operationId,
+        succeeded: true,
+        message: "Ready",
+        sources: [
+          { id: "display-1", label: "Main", width: 1920, height: 1080, isPrimary: true },
+          { id: "display-2", label: "Side", width: 1280, height: 720, isPrimary: false },
+        ],
+      });
+    });
+    expect(screen.getByRole("status").textContent).toContain("Reconnecting Screen View");
+    expect(view.starts()).toHaveLength(2);
+  });
+
+  it("disables manual Screen View starts while the control connection is down", async () => {
+    const view = await openView(false);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    act(() => view.setConnection("connecting", 1));
+    const start = screen.getByRole<HTMLButtonElement>("button", { name: "Start" });
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+    expect(view.starts()).toHaveLength(1);
+  });
+
   it("selects the current primary display if the previous display disappeared", async () => {
     const view = await openView(false);
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));

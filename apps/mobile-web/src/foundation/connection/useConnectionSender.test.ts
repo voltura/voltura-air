@@ -50,13 +50,46 @@ describe("connection sender movement flow control", () => {
 
   it("reports a send failure after retiring the unsent acknowledgement", () => {
     const { hook, options, reconnect, socket } = createSender();
-    vi.mocked(socket.send).mockImplementationOnce(() => { throw new Error("socket closed"); });
+    vi.mocked(socket.send).mockImplementationOnce(() => {
+      throw new Error("socket closed");
+    });
     const message = { type: "keyboard.special", key: "Enter" } satisfies ClientMessage;
     expect(hook.result.current.send(message)).toBe(false);
     expect(options.pendingInputAcksRef.current.size).toBe(0);
     expect(reconnect).toHaveBeenCalledOnce();
     expect(hook.result.current.send(message)).toBe(true);
     expect(options.pendingInputAcksRef.current.size).toBe(1);
+  });
+
+  it("keeps every existing acknowledgement when a saturated tracker cannot send a new input", () => {
+    const { hook, options, socket } = createSender();
+    const message = { type: "keyboard.special", key: "Enter" } satisfies ClientMessage;
+    const { send } = hook.result.current;
+    for (let index = 0; index < 64; index += 1) {
+      expect(send(message)).toBe(true);
+    }
+    const pendingBefore = new Map(options.pendingInputAcksRef.current);
+    vi.mocked(socket.send).mockImplementationOnce(() => {
+      throw new Error("socket closed");
+    });
+
+    expect(send(message)).toBe(false);
+    expect(options.pendingInputAcksRef.current).toEqual(pendingBefore);
+    expect(options.nextInputSequenceRef.current).toBe(65);
+  });
+
+  it("tracks the next movement immediately after a previous movement failed to send", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const { hook, options, socket } = createSender();
+    vi.mocked(socket.send).mockImplementationOnce(() => {
+      throw new Error("socket closed");
+    });
+    const move = { type: "pointer.move", dx: 1, dy: 2 } satisfies ClientMessage;
+
+    expect(hook.result.current.send(move)).toBe(false);
+    expect(hook.result.current.send(move)).toBe(true);
+    expect(options.pendingMovementAckRef.current?.sequence).toBe(1);
+    expect(options.pendingInputAcksRef.current.get(1)).toBe(1_000);
   });
 
   it("includes input context only when the host advertises v1 support", () => {

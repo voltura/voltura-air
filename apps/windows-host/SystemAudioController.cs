@@ -25,8 +25,8 @@ public sealed class SystemAudioController : ISystemAudioController
     public AudioState SetVolume(int volume)
     {
         using var endpoint = AudioEndpointHandle.Create();
-        endpoint.SetMute(false);
         endpoint.SetVolume(volume);
+        endpoint.SetMute(false);
         return endpoint.GetState();
     }
 

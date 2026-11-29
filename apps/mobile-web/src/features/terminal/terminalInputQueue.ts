@@ -90,19 +90,26 @@ export class TerminalInputQueue {
         this.pendingResize = null;
       }
     }
-    while (this.queued[0]) {
-      const next = this.queued[0];
+    let sent = 0;
+    let failed = false;
+    for (const next of this.queued) {
       if (channel.bufferedAmount + next.record.byteLength > maximumTerminalBufferedAmountBytes) {
-        return;
+        break;
       }
       try {
         channel.send(next.record);
       } catch {
-        this.fail(channel);
-        return;
+        failed = true;
+        break;
       }
-      this.queued.shift();
+      sent += 1;
       this.queuedBytes -= next.payloadBytes;
+    }
+    if (sent > 0) {
+      this.queued.splice(0, sent);
+    }
+    if (failed) {
+      this.fail(channel);
     }
   }
 

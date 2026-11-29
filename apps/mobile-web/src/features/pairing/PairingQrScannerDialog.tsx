@@ -45,16 +45,28 @@ export function PairingQrScannerDialog({
     let finished = false;
     let timer = 0;
     let frameTimeout: number | undefined;
+    let videoFrameRequest: number | undefined;
+    let frameGeneration = 0;
+    let lastFrameProgress: number | undefined;
+    let hasPresentedFrame = false;
     let stream: MediaStream | null = null;
     let videoTrack: MediaStreamTrack | null = null;
     let decoder: ReturnType<typeof createQrDecoderSession> | null = null;
+    let preview: HTMLVideoElement | null = null;
+    let context: CanvasRenderingContext2D | null = null;
     const canvas = document.createElement("canvas");
 
     const release = () => {
+      if (!active) {
+        return;
+      }
       active = false;
+      document.removeEventListener("visibilitychange", leaveForeground);
+      window.removeEventListener("pagehide", pageHide);
       window.clearTimeout(timer);
       window.clearTimeout(frameTimeout);
       videoTrack?.removeEventListener("ended", cameraEnded);
+      videoTrack?.removeEventListener("mute", cameraMuted);
       videoTrack = null;
       decoder?.dispose();
       decoder = null;
@@ -62,8 +74,12 @@ export function PairingQrScannerDialog({
         track.stop();
       });
       stream = null;
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
+      if (preview) {
+        if (videoFrameRequest !== undefined) {
+          preview.cancelVideoFrameCallback(videoFrameRequest);
+        }
+        preview.srcObject = null;
+        preview = null;
       }
     };
     releaseAttemptRef.current = release;
@@ -76,22 +92,78 @@ export function PairingQrScannerDialog({
       onFallbackRef.current(attemptId, message, false);
     };
     const scheduleFrame = (delay = liveFrameIntervalMs) => {
+      watchForFrame();
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        void decodeFrame();
+        const video = preview;
+        if (!video || videoTrack?.muted) {
+          if (video) {
+            scheduleFrame(100);
+          }
+          return;
+        }
+        if (
+          typeof video.requestVideoFrameCallback === "function" &&
+          typeof video.cancelVideoFrameCallback === "function"
+        ) {
+          videoFrameRequest = video.requestVideoFrameCallback(() => {
+            videoFrameRequest = undefined;
+            void decodeFrame(video, true);
+          });
+        } else {
+          void decodeFrame(video, false);
+        }
       }, delay);
     };
-    const decodeFrame = async () => {
-      const video = videoRef.current;
-      if (!active || finished || !video || !decoder) {
+    const watchForFrame = () => {
+      if (frameTimeout !== undefined) {
         return;
       }
-      if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+      frameTimeout = window.setTimeout(() => {
+        fallback(
+          hasPresentedFrame
+            ? "The camera stopped producing frames. Take a photo of the QR code instead."
+            : "The camera preview did not become ready. Take a photo of the QR code instead.",
+        );
+      }, cameraFrameTimeoutMs);
+    };
+    const decodeFrame = async (video: HTMLVideoElement, presented: boolean) => {
+      if (!active || finished || !decoder) {
+        return;
+      }
+      if (
+        videoTrack?.muted ||
+        video.paused ||
+        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+        video.videoWidth <= 0 ||
+        video.videoHeight <= 0
+      ) {
+        setCameraReady(false);
         scheduleFrame(100);
         return;
       }
+      if (!presented) {
+        // Older browsers lack frame callbacks. Prefer frame count over the playback clock.
+        const quality = video.getVideoPlaybackQuality?.();
+        const hasFrameCount = quality && quality.totalVideoFrames > 0;
+        const progress = hasFrameCount
+          ? quality.totalVideoFrames - quality.droppedVideoFrames
+          : video.currentTime;
+        if (
+          !Number.isFinite(progress) ||
+          (hasFrameCount && progress <= 0) ||
+          progress === lastFrameProgress
+        ) {
+          scheduleFrame(100);
+          return;
+        }
+        lastFrameProgress = progress;
+      }
+      hasPresentedFrame = true;
+      setCameraReady(true);
       window.clearTimeout(frameTimeout);
       frameTimeout = undefined;
+      const generation = frameGeneration;
 
       const sourceDimension = Math.min(video.videoWidth, video.videoHeight);
       const targetDimension = Math.min(sourceDimension, liveFrameMaximumDimension);
@@ -101,13 +173,12 @@ export function PairingQrScannerDialog({
         canvas.width = targetDimension;
         canvas.height = targetDimension;
       }
-      const context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
-      if (!context) {
-        fallback("Live QR scanning is unavailable. Take a photo of the QR code instead.");
-        return;
-      }
-
       try {
+        context ??= canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+        if (!context) {
+          fallback("Live QR scanning is unavailable. Take a photo of the QR code instead.");
+          return;
+        }
         context.drawImage(
           video,
           sourceX,
@@ -121,11 +192,12 @@ export function PairingQrScannerDialog({
         );
         const scannedText = await decoder.decode(
           context.getImageData(0, 0, targetDimension, targetDimension),
+          { transferPixels: true },
         );
         if (!active || finished) {
           return;
         }
-        if (scannedText) {
+        if (scannedText && generation === frameGeneration) {
           if (onAcceptRef.current(attemptId, scannedText)) {
             finished = true;
             release();
@@ -157,10 +229,20 @@ export function PairingQrScannerDialog({
     const cameraEnded = () => {
       fallback("The camera stopped. Take a photo of the QR code instead.");
     };
+    const cameraMuted = () => {
+      frameGeneration += 1;
+      setCameraReady(false);
+      watchForFrame();
+    };
 
     document.addEventListener("visibilitychange", leaveForeground);
     window.addEventListener("pagehide", pageHide);
     const requestCamera = async () => {
+      // Let React retire a superseded effect before requesting an uncancellable camera stream.
+      await Promise.resolve();
+      if (!active) {
+        return null;
+      }
       if (document.visibilityState === "hidden") {
         pageHide();
         return null;
@@ -189,6 +271,7 @@ export function PairingQrScannerDialog({
           return;
         }
         videoTrack.addEventListener("ended", cameraEnded);
+        videoTrack.addEventListener("mute", cameraMuted);
         try {
           decoder = createQrDecoderSession();
         } catch {
@@ -201,10 +284,9 @@ export function PairingQrScannerDialog({
           fallback("Live QR scanning is unavailable. Take a photo of the QR code instead.");
           return;
         }
+        preview = video;
         video.srcObject = candidate;
-        frameTimeout = window.setTimeout(() => {
-          fallback("The camera preview did not become ready. Take a photo of the QR code instead.");
-        }, cameraFrameTimeoutMs);
+        watchForFrame();
         setStatus("Point the camera at the QR code shown on the PC.");
         void video
           .play()
@@ -212,7 +294,6 @@ export function PairingQrScannerDialog({
             if (!active || finished) {
               return;
             }
-            setCameraReady(true);
             scheduleFrame(0);
           })
           .catch(() => {
@@ -226,8 +307,6 @@ export function PairingQrScannerDialog({
       });
 
     return () => {
-      document.removeEventListener("visibilitychange", leaveForeground);
-      window.removeEventListener("pagehide", pageHide);
       release();
       if (releaseAttemptRef.current === release) {
         releaseAttemptRef.current = () => undefined;

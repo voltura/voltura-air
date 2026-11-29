@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQrDecoderSession } from "../../foundation/pairing/qrCode";
 import { PairingQrScannerDialog } from "./PairingQrScannerDialog";
@@ -41,6 +42,10 @@ describe("PairingQrScannerDialog", () => {
 
   beforeEach(() => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(
+      HTMLMediaElement.HAVE_CURRENT_DATA,
+    );
     vi.mocked(createQrDecoderSession).mockReturnValue({
       decode: vi.fn(() => new Promise<string | null>(() => undefined)),
       dispose: vi.fn(),
@@ -48,6 +53,7 @@ describe("PairingQrScannerDialog", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     if (originalMediaDevices) {
       Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
@@ -103,10 +109,12 @@ describe("PairingQrScannerDialog", () => {
       <PairingQrScannerDialog attemptId={7} onAccept={vi.fn()} onFallback={vi.fn()} />,
     );
 
-    expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
-      audio: false,
-      video: { facingMode: { ideal: "environment" } },
-    });
+    await waitFor(() =>
+      expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } },
+      }),
+    );
     view.unmount();
     camera.resolve(owned.stream);
 
@@ -114,6 +122,20 @@ describe("PairingQrScannerDialog", () => {
       expect(owned.track.stop).toHaveBeenCalledOnce();
     });
     expect(createQrDecoderSession).not.toHaveBeenCalled();
+  });
+
+  it("requests the physical camera once when React replays the scanner effect", async () => {
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => undefined));
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    render(
+      <StrictMode>
+        <PairingQrScannerDialog attemptId={8} onAccept={vi.fn()} onFallback={vi.fn()} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
   });
 
   it("turns permission rejection into photo fallback without opening the picker", async () => {
@@ -161,6 +183,8 @@ describe("PairingQrScannerDialog", () => {
       <PairingQrScannerDialog attemptId={21} onAccept={vi.fn()} onFallback={vi.fn()} />,
     );
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledOnce());
+    const preview = document.querySelector("video");
+    expect(preview?.srcObject).toBe(owned.stream);
     view.unmount();
     const timeout = vi.spyOn(window, "setTimeout");
     await act(async () => {
@@ -169,6 +193,7 @@ describe("PairingQrScannerDialog", () => {
     });
     expect(timeout).not.toHaveBeenCalled();
     expect(owned.track.stop).toHaveBeenCalledOnce();
+    expect(preview?.srcObject).toBeNull();
   });
 
   it("resets camera readiness and permission feedback for a replacement attempt", async () => {
@@ -220,6 +245,8 @@ describe("PairingQrScannerDialog", () => {
     const decode = vi.fn(() => Promise.resolve("https://voltura.se/a/route?v=1.0.0#token"));
     vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose });
     const onAccept = vi.fn(() => true);
+    const removePageListener = vi.spyOn(window, "removeEventListener");
+    const removeVisibilityListener = vi.spyOn(document, "removeEventListener");
 
     render(<PairingQrScannerDialog attemptId={10} onAccept={onAccept} onFallback={vi.fn()} />);
 
@@ -230,6 +257,148 @@ describe("PairingQrScannerDialog", () => {
     expect(getImageData).toHaveBeenCalledExactlyOnceWith(0, 0, 640, 640);
     expect(dispose).toHaveBeenCalledOnce();
     expect(owned.track.stop).toHaveBeenCalledOnce();
+    expect(removePageListener).toHaveBeenCalledWith("pagehide", expect.any(Function));
+    expect(removeVisibilityListener).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+  });
+
+  it("keeps the waiting state until a frame arrives and falls back if frames stop", async () => {
+    vi.useFakeTimers();
+    const owned = fakeStream();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: () => Promise.resolve(owned.stream) },
+    });
+    const width = vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(0);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
+    const time = vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockReturnValue(0);
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const decode = vi.fn().mockResolvedValue(null);
+    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose: vi.fn() });
+    const fallback = vi.fn();
+    render(<PairingQrScannerDialog attemptId={24} onAccept={vi.fn()} onFallback={fallback} />);
+    const video = screen.getByLabelText<HTMLVideoElement>("Camera view for pairing QR code");
+    let frameCount = 1;
+    video.getVideoPlaybackQuality = () => ({
+      creationTime: 0,
+      droppedVideoFrames: 0,
+      corruptedVideoFrames: 0,
+      totalVideoFrames: frameCount,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(document.querySelector(".pairing-qr-waiting")).not.toBeNull();
+    expect(decode).not.toHaveBeenCalled();
+
+    width.mockReturnValue(640);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(document.querySelector(".pairing-qr-waiting")).toBeNull();
+    expect(decode).toHaveBeenCalledOnce();
+    frameCount += 1;
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(getContext).toHaveBeenCalledOnce();
+
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    time.mockReturnValue(1.25);
+    await act(() => vi.advanceTimersByTimeAsync(4300));
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(fallback).toHaveBeenCalledExactlyOnceWith(
+      24,
+      "The camera stopped producing frames. Take a photo of the QR code instead.",
+      false,
+    );
+    expect(owned.track.stop).toHaveBeenCalledOnce();
+  });
+
+  it("waits for fresh presented frames and cancels an outstanding callback on stall", async () => {
+    vi.useFakeTimers();
+    const owned = fakeStream();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: () => Promise.resolve(owned.stream) },
+    });
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const decode = vi.fn().mockResolvedValue(null);
+    const dispose = vi.fn();
+    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose });
+    const fallback = vi.fn();
+    render(<PairingQrScannerDialog attemptId={25} onAccept={vi.fn()} onFallback={fallback} />);
+    const video = screen.getByLabelText<HTMLVideoElement>("Camera view for pairing QR code");
+    let callback: VideoFrameRequestCallback | undefined;
+    let requestId = 0;
+    const request = vi.fn((handler: VideoFrameRequestCallback) => {
+      callback = handler;
+      return ++requestId;
+    });
+    const cancel = vi.fn();
+    video.requestVideoFrameCallback = request;
+    video.cancelVideoFrameCallback = cancel;
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(request).toHaveBeenCalledOnce();
+    expect(decode).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    await act(async () => {
+      callback?.(0, {} as VideoFrameCallbackMetadata);
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(2);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(owned.track.stop).toHaveBeenCalledOnce();
+    expect(video.srcObject).toBeNull();
+  });
+
+  it("discards an in-flight decode across mute and resumes after fresh camera progress", async () => {
+    vi.useFakeTimers();
+    const owned = fakeStream();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: () => Promise.resolve(owned.stream) },
+    });
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
+    const time = vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockReturnValue(0);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const firstFrame = deferred<string>();
+    const decode = vi.fn().mockReturnValueOnce(firstFrame.promise).mockResolvedValue("fresh");
+    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose: vi.fn() });
+    const accept = vi.fn(() => true);
+    const fallback = vi.fn();
+    render(<PairingQrScannerDialog attemptId={26} onAccept={accept} onFallback={fallback} />);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(decode).toHaveBeenCalledOnce();
+    await act(async () => {
+      Object.defineProperty(owned.track, "muted", { configurable: true, value: true });
+      owned.listeners.get("mute")?.(new Event("mute"));
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(document.querySelector(".pairing-qr-waiting")).not.toBeNull();
+
+    Object.defineProperty(owned.track, "muted", { value: false });
+    firstFrame.resolve("stale");
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(accept).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    time.mockReturnValue(0.75);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(accept).toHaveBeenCalledExactlyOnceWith(26, "fresh");
+    expect(owned.listeners.has("mute")).toBe(false);
   });
 
   it("offers explicit cancellation and same-gesture photo fallback", () => {

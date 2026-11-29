@@ -428,7 +428,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
     {
         await using var fixture = new Fixture(staticDesktop);
         await fixture.StartAsync("view");
-        await WaitUntilAsync(() => !fixture.Peers.Peers[0].Frames.IsEmpty);
+        await WaitUntilAsync(() => !fixture.Peers.Peers[0].Frames.IsEmpty && !fixture.Peers.Peers[0].AudioAvailability.IsEmpty);
         Peer original = fixture.Peers.Peers[0];
         Action staleStop = original.CaptureStopCallback();
         Action staleAudioStop = original.CaptureAudioStopCallback();
@@ -439,8 +439,9 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             Assert.Empty(replacement.Frames);
             Assert.False(fixture.Peers.Peers[index].Disposed);
             replacement.Connection.TrySetResult();
-            await WaitUntilAsync(() => !replacement.Frames.IsEmpty && fixture.Peers.Peers[index].Disposed);
+            await WaitUntilAsync(() => !replacement.Frames.IsEmpty && !replacement.AudioAvailability.IsEmpty && fixture.Peers.Peers[index].Disposed);
             Assert.Equal(0x65, replacement.Frames.First()[0]);
+            Assert.Equal(Assert.Single(original.AudioAvailability), Assert.Single(replacement.AudioAvailability));
             Assert.Equal(0, fixture.Capture.EndCount);
             Assert.Equal(1, fixture.Audio.Created);
         }
@@ -454,6 +455,37 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         Assert.True(fixture.Coordinator.Stop("viewer"));
         await WaitUntilAsync(() => fixture.Peers.Peers.All(peer => peer.Disposed));
         Assert.Equal(fixture.Capture.SentFrames, fixture.Peers.Peers.Sum(peer => peer.Frames.Count));
+    }
+
+    [Fact]
+    public async Task AudioLostBeforePromotionDoesNotReplayReadyOrRestartCapture()
+    {
+        await using var fixture = new Fixture(true);
+        await fixture.StartAsync("view");
+        Peer original = fixture.Peers.Peers[0];
+        await WaitUntilAsync(() => !original.AudioAvailability.IsEmpty);
+        Assert.Equal(1, Assert.Single(original.AudioAvailability)[1]);
+
+        await fixture.StartAsync("renew-without-sound", "view");
+        Peer replacement = fixture.Peers.Peers[1];
+        replacement.StopAudioTrack();
+        Assert.False(fixture.Audio.Stopped);
+        Assert.Empty(replacement.AudioAvailability);
+
+        replacement.Connection.TrySetResult();
+        await WaitUntilAsync(() => original.Disposed && !replacement.Frames.IsEmpty &&
+            !replacement.AudioAvailability.IsEmpty && fixture.Audio.Stopped);
+        Assert.All(replacement.AudioAvailability, record => Assert.Equal(0, record[1]));
+        Assert.Equal(0, fixture.Capture.EndCount);
+        Assert.False(replacement.TransportStopped);
+        Assert.Equal(1, fixture.Audio.Created);
+
+        await fixture.StartAsync("renew-with-open-track", "view");
+        Peer next = fixture.Peers.Peers[2];
+        next.Connection.TrySetResult();
+        await WaitUntilAsync(() => replacement.Disposed && !next.AudioAvailability.IsEmpty);
+        Assert.Equal(0, Assert.Single(next.AudioAvailability)[1]);
+        Assert.Equal(1, fixture.Audio.Created);
     }
 
     [Theory]
@@ -777,6 +809,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public TaskCompletionSource Connection { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Connected => Connection.Task;
         public ConcurrentQueue<byte[]> Frames { get; } = new();
+        public ConcurrentQueue<byte[]> AudioAvailability { get; } = new();
         public ConcurrentQueue<(string Candidate, string Mid)> RemoteCandidates { get; } = new();
         public string? AnswerSdp { get; private set; }
         public Func<bool>? AdmitVideo { get; set; }
@@ -785,6 +818,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public Action? OnApplyAnswer { get; set; }
         public Action? OnDispose { get; set; }
         public bool TransportStopped { get; private set; }
+        public bool AudioTrackStopped { get; private set; }
         public bool FailDisposal { get; set; }
         public volatile bool Disposed;
         public TaskCompletionSource Disposal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -811,6 +845,11 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             TransportStopped = true;
             Stopped?.Invoke(this, EventArgs.Empty);
         }
+        public void StopAudioTrack()
+        {
+            AudioTrackStopped = true;
+            AudioStopped?.Invoke(this, EventArgs.Empty);
+        }
         public bool TrySendH264(byte[] accessUnit, int framesPerSecond)
         {
             if (Disposed || AdmitVideo?.Invoke() == false) return false;
@@ -818,7 +857,12 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             return true;
         }
         public bool TrySendOpus(byte[] packet, uint rtpTimestamp) => !Disposed;
-        public bool TrySendEvent(byte[] eventBytes) => !Disposed;
+        public bool TrySendEvent(byte[] eventBytes)
+        {
+            if (Disposed) return false;
+            if (eventBytes is [7, ..]) AudioAvailability.Enqueue(eventBytes);
+            return true;
+        }
         public void Dispose()
         {
             OnDispose?.Invoke();
@@ -841,6 +885,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             Func<ScreenViewSoundQuality> getSoundQuality, CancellationToken cancellationToken)
         {
             using CancellationTokenRegistration registration = OnCanceled is { } callback ? cancellationToken.Register(callback) : default;
+            reportAvailability(new(true, "audio-ready", "PC sound is available."));
             Started.TrySetResult();
             try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
             finally { Stopped = true; }

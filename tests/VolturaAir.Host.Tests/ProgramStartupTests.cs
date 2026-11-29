@@ -18,6 +18,21 @@ public sealed class ProgramStartupTests
     }
 
     [Fact]
+    public async Task StartupPublishesInitializedRuntimeToShutdownBeforeSplashMinimumCompletes()
+    {
+        var minimumDisplay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int? ownedRuntime = null;
+        var completion = Program.AwaitStartupReadinessAsync(
+            () => Task.FromResult(42), minimumDisplay.Task, runtime => ownedRuntime = runtime);
+
+        Assert.Equal(42, ownedRuntime);
+        Assert.False(completion.IsCompleted);
+
+        minimumDisplay.SetResult();
+        Assert.Equal(42, await completion.WaitAsync(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
     public async Task StartupReadinessWaitsForInitializationAfterMinimumDisplay()
     {
         var initialization = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);

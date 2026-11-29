@@ -1,3 +1,5 @@
+using System.Buffers;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace VolturaAir.Host.Features.PhoneWebcam;
@@ -98,7 +100,7 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
         }
     }
 
-    private void OnDataAvailable(ReadOnlySpan<byte> data)
+    private void OnDataAvailable(ReadOnlySpan<byte> data, AudioClientBufferFlags flags)
     {
         if (Volatile.Read(ref _stopping) != 0 || Volatile.Read(ref _failed) != 0 || data.IsEmpty)
         {
@@ -113,8 +115,25 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
             int retainedLength = Math.Min(alignedLength, capacity);
             if (retainedLength == 0) return;
             data = data.Slice(alignedLength - retainedLength, retainedLength);
-            if (data.Length > _buffer.BufferLength - _buffer.BufferedBytes) _buffer.ClearBuffer();
-            _buffer.AddSamples(data);
+            if ((flags & AudioClientBufferFlags.DataDiscontinuity) != 0 ||
+                data.Length > _buffer.BufferLength - _buffer.BufferedBytes)
+            {
+                _buffer.ClearBuffer();
+            }
+            if ((flags & AudioClientBufferFlags.Silent) == 0)
+            {
+                _buffer.AddSamples(data);
+                return;
+            }
+
+            byte[] silence = ArrayPool<byte>.Shared.Rent(retainedLength);
+            try
+            {
+                Span<byte> samples = silence.AsSpan(0, retainedLength);
+                samples.Clear();
+                _buffer.AddSamples(samples);
+            }
+            finally { ArrayPool<byte>.Shared.Return(silence); }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

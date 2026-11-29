@@ -30,6 +30,23 @@ describe("WebRTC setup lifetime", () => {
     expect(removeListener).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
+  it("contains failures disposing a resource delivered after cancellation", async () => {
+    const setup = new AbortController();
+    let finish!: (value: string) => void;
+    const native = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const release = vi.fn(() => {
+      throw new Error("The capture was already revoked");
+    });
+    const pending = runWebRtcSetupStep(setup.signal, () => native, release);
+    setup.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    finish("late capture");
+    await native;
+    expect(release).toHaveBeenCalledExactlyOnceWith("late capture");
+  });
+
   it("detaches its listener when the native call throws synchronously", async () => {
     const setup = new AbortController();
     const removeListener = vi.spyOn(setup.signal, "removeEventListener");

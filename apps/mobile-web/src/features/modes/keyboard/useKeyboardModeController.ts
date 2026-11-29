@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
-import { liveKeyboardSentinel } from "../../../foundation/input/keyboardDelta";
+import { liveKeyboardSentinel, toLiveKeyboardValue } from "../../../foundation/input/keyboardDelta";
 import type { KeyboardInputMode } from "./KeyboardInputModeButtons";
 
 const repeatStartDelayMs = 400;
 const repeatIntervalMs = 55;
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
 type RepeatableKey =
   | "Backspace"
@@ -25,6 +26,7 @@ interface KeyboardModeControllerOptions {
   keyboardTextareaRef: React.RefObject<HTMLTextAreaElement | null>;
   liveKeyboard: boolean;
   sendSpecial: (key: string, modifiers?: string[]) => void;
+  sessionKey?: number | undefined;
   setKeyboardText: React.Dispatch<React.SetStateAction<string>>;
   setLiveTyping: (enabled: boolean) => void;
 }
@@ -35,6 +37,7 @@ export function useKeyboardModeController({
   keyboardTextareaRef,
   liveKeyboard,
   sendSpecial,
+  sessionKey,
   setKeyboardText,
   setLiveTyping,
 }: KeyboardModeControllerOptions) {
@@ -74,20 +77,19 @@ export function useKeyboardModeController({
       window.removeEventListener("blur", stopRepeatingKey);
       window.removeEventListener("pagehide", stopRepeatingKey);
       document.removeEventListener("visibilitychange", stopOnVisibilityLoss);
-      stopRepeatingKey();
     };
   }, [stopRepeatingKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     liveKeyboardRef.current = liveKeyboard;
-    stopRepeatingKey();
-  }, [connected, liveKeyboard, stopRepeatingKey]);
+    return stopRepeatingKey;
+  }, [connected, liveKeyboard, sessionKey, stopRepeatingKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     sendSpecialRef.current = sendSpecial;
   }, [sendSpecial]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       focusGenerationRef.current += 1;
       if (focusFrameRef.current !== null) {
@@ -95,7 +97,7 @@ export function useKeyboardModeController({
       }
       focusFrameRef.current = null;
     };
-  }, [connected, liveKeyboard]);
+  }, [connected, liveKeyboard, sessionKey]);
 
   const scheduleFocus = (callback: FrameRequestCallback) => {
     const generation = ++focusGenerationRef.current;
@@ -166,7 +168,7 @@ export function useKeyboardModeController({
 
     scheduleFocus(() => {
       const currentTextarea = keyboardTextareaRef.current;
-      if (!currentTextarea || liveKeyboard) {
+      if (!currentTextarea || liveKeyboard || currentTextarea.value !== nextText) {
         return;
       }
 
@@ -176,19 +178,22 @@ export function useKeyboardModeController({
   };
 
   const setLiveKeyboardText = (nextText: string, caretPosition: number) => {
+    const value = toLiveKeyboardValue(nextText);
+    const caret = liveKeyboardSentinel.length + Math.max(0, Math.min(caretPosition, nextText.length));
+    const textarea = keyboardTextareaRef.current;
+    if (textarea) {
+      textarea.value = value;
+      textarea.setSelectionRange(caret, caret);
+    }
     setKeyboardText(nextText);
     committedKeyboardTextRef.current = nextText;
 
     scheduleFocus(() => {
-      const textarea = keyboardTextareaRef.current;
-      if (!textarea) {
+      if (!textarea || keyboardTextareaRef.current !== textarea || textarea.value !== value) {
         return;
       }
 
       textarea.focus({ preventScroll: true });
-      const nextCaret =
-        liveKeyboardSentinel.length + Math.max(0, Math.min(caretPosition, nextText.length));
-      textarea.setSelectionRange(nextCaret, nextCaret);
     });
   };
 
@@ -423,7 +428,11 @@ export function useKeyboardModeController({
       }
 
       event.preventDefault();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // The key remains usable without capture and stops repeating on exit.
+      }
       stopRepeatingKey();
       repeatPointerRef.current = event.pointerId;
       pressRepeatableKey(key);
@@ -496,36 +505,29 @@ function getVerticalCaretPosition(value: string, caret: number, direction: -1 | 
 }
 
 function snapTextBoundary(value: string, caret: number): number {
-  return caret === value.length
-    ? caret
-    : (textBoundaries(value)
-        .filter((boundary) => boundary <= caret)
-        .at(-1) ?? 0);
-}
-
-function textBoundaries(value: string): number[] {
-  if (typeof Intl.Segmenter === "function") {
-    return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)].map(
-      (part) => part.index,
-    );
-  }
-  const boundaries = [0];
-  let offset = 0;
-  for (const point of value) {
-    offset += point.length;
-    boundaries.push(offset);
-  }
-  return boundaries;
-}
-
-function previousTextBoundary(value: string, caret: number): number {
   return (
-    textBoundaries(value)
-      .filter((boundary) => boundary < caret)
-      .at(-1) ?? 0
+    findGrapheme(value, caret)?.index ??
+    (caret > 0 && (value.codePointAt(caret - 1) ?? 0) > 0xffff ? caret - 1 : caret)
   );
 }
 
+function previousTextBoundary(value: string, caret: number): number {
+  return snapTextBoundary(value, Math.max(0, caret - 1));
+}
+
 function nextTextBoundary(value: string, caret: number): number {
-  return textBoundaries(value).find((boundary) => boundary > caret) ?? value.length;
+  const part = findGrapheme(value, caret);
+  if (part) {
+    return part.index + part.segment.length;
+  }
+  const point = value.codePointAt(caret);
+  return point === undefined ? value.length : caret + (point > 0xffff ? 2 : 1);
+}
+
+function findGrapheme(value: string, caret: number): Intl.SegmentData | undefined {
+  if (typeof Intl.Segmenter !== "function") {
+    return undefined;
+  }
+  graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return graphemeSegmenter.segment(value).containing(caret);
 }

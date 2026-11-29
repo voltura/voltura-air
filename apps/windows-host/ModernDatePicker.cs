@@ -17,8 +17,13 @@ namespace VolturaAir.Host;
 
 public sealed class ModernDatePicker : UserControl
 {
+    private static readonly DateTime LastDisplayMonth = new(9999, 12, 1);
     private readonly DateTime? _minimumDate;
+    private readonly DateTime _minimumMonth;
+    private readonly CultureInfo _dateCulture = HostCalendar.DateDisplayCulture(CultureInfo.CurrentCulture);
     private readonly Button _trigger;
+    private readonly Button _previousMonth;
+    private readonly Button _nextMonth;
     private readonly Popup _popup;
     private readonly Grid _calendar;
     private readonly TextBlock _monthCaption;
@@ -28,12 +33,15 @@ public sealed class ModernDatePicker : UserControl
     public ModernDatePicker(DateTime selectedDate, DateTime? minimumDate = null)
     {
         _minimumDate = minimumDate?.Date;
+        _minimumMonth = HostCalendar.FirstOfMonth(_minimumDate ?? DateTime.MinValue);
         SelectedDate = NormalizeDate(selectedDate);
         _workingDate = SelectedDate;
-        _displayMonth = FirstOfMonth(SelectedDate);
+        _displayMonth = HostCalendar.FirstOfMonth(SelectedDate);
         _trigger = CreateTriggerButton();
         _calendar = CreateCalendarGrid();
         _monthCaption = CreateMonthCaption();
+        _previousMonth = CreateNavigationButton("\u2039", -1, "Previous month");
+        _nextMonth = CreateNavigationButton("\u203A", 1, "Next month");
         _popup = CreatePopup();
 
         var root = new Grid();
@@ -49,11 +57,14 @@ public sealed class ModernDatePicker : UserControl
 
     public void SetDate(DateTime date)
     {
-        SelectedDate = NormalizeDate(date);
+        date = NormalizeDate(date);
+        var changed = SelectedDate != date;
+        SelectedDate = date;
         _workingDate = SelectedDate;
-        _displayMonth = FirstOfMonth(SelectedDate);
+        _displayMonth = HostCalendar.FirstOfMonth(SelectedDate);
         UpdateTrigger();
-        DateChanged?.Invoke(this, EventArgs.Empty);
+        if (_popup.IsOpen) RebuildCalendar();
+        if (changed) DateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private Button CreateTriggerButton()
@@ -113,17 +124,15 @@ public sealed class ModernDatePicker : UserControl
         };
         title.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
 
-        var previous = CreateNavigationButton("\u2039", -1, "Previous month");
-        var next = CreateNavigationButton("\u203A", 1, "Next month");
         var navigation = new Grid();
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         Grid.SetColumn(_monthCaption, 1);
-        Grid.SetColumn(next, 2);
-        navigation.Children.Add(previous);
+        Grid.SetColumn(_nextMonth, 2);
+        navigation.Children.Add(_previousMonth);
         navigation.Children.Add(_monthCaption);
-        navigation.Children.Add(next);
+        navigation.Children.Add(_nextMonth);
 
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => _popup.IsOpen = false;
@@ -213,6 +222,7 @@ public sealed class ModernDatePicker : UserControl
         button.SetResourceReference(FrameworkElement.StyleProperty, "ModernCalendarNavigationButtonStyle");
         button.Click += (_, _) =>
         {
+            if (!button.IsEnabled) return;
             _displayMonth = _displayMonth.AddMonths(months);
             RebuildCalendar();
         };
@@ -223,26 +233,26 @@ public sealed class ModernDatePicker : UserControl
     private void Open()
     {
         _workingDate = SelectedDate;
-        _displayMonth = FirstOfMonth(SelectedDate);
+        _displayMonth = HostCalendar.FirstOfMonth(SelectedDate);
         RebuildCalendar();
         _popup.IsOpen = true;
     }
 
     private void Apply()
     {
-        SelectedDate = _workingDate;
         _popup.IsOpen = false;
-        UpdateTrigger();
-        DateChanged?.Invoke(this, EventArgs.Empty);
+        SetDate(_workingDate);
     }
 
     private void RebuildCalendar()
     {
         _calendar.Children.Clear();
-        _monthCaption.Text = _displayMonth.ToString("MMMM yyyy", CultureInfo.CurrentCulture);
+        _monthCaption.Text = _displayMonth.ToString("MMMM yyyy", _dateCulture);
+        _previousMonth.IsEnabled = _displayMonth > _minimumMonth;
+        _nextMonth.IsEnabled = _displayMonth < LastDisplayMonth;
         AddDayHeadings();
 
-        var firstDayOfWeek = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        var firstDayOfWeek = _dateCulture.DateTimeFormat.FirstDayOfWeek;
         var offset = ((int)_displayMonth.DayOfWeek - (int)firstDayOfWeek + 7) % 7;
         for (var day = 1; day <= DateTime.DaysInMonth(_displayMonth.Year, _displayMonth.Month); day++)
         {
@@ -257,14 +267,13 @@ public sealed class ModernDatePicker : UserControl
 
     private void AddDayHeadings()
     {
-        var firstDayOfWeek = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        var firstDayOfWeek = _dateCulture.DateTimeFormat.FirstDayOfWeek;
         for (var column = 0; column < 7; column++)
         {
             var dayOfWeek = (DayOfWeek)(((int)firstDayOfWeek + column) % 7);
-            var dayName = CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedDayNames[(int)dayOfWeek];
             var label = new TextBlock
             {
-                Text = dayName.Length <= 2 ? dayName : dayName[..2],
+                Text = _dateCulture.DateTimeFormat.GetShortestDayName(dayOfWeek),
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -280,12 +289,13 @@ public sealed class ModernDatePicker : UserControl
     {
         var button = new Button
         {
-            Content = date.Day.ToString(CultureInfo.CurrentCulture),
+            Content = date.Day.ToString(_dateCulture),
             IsEnabled = _minimumDate is null || date >= _minimumDate.Value
         };
         button.SetResourceReference(FrameworkElement.StyleProperty, "ModernCalendarDayButtonStyle");
-        ToolTipService.SetToolTip(button, date.ToString("D", CultureInfo.CurrentCulture));
-        AutomationProperties.SetName(button, date.ToString("D", CultureInfo.CurrentCulture));
+        var dateLabel = date.ToString("D", _dateCulture);
+        ToolTipService.SetToolTip(button, dateLabel);
+        AutomationProperties.SetName(button, dateLabel);
         button.Click += (_, _) =>
         {
             _workingDate = date;
@@ -308,7 +318,7 @@ public sealed class ModernDatePicker : UserControl
 
     private void UpdateTrigger()
     {
-        var text = SelectedDate.ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
+        var text = SelectedDate.ToString("MMM d, yyyy", _dateCulture);
         if (_trigger.Tag is TextBlock label)
         {
             label.Text = text;
@@ -320,5 +330,4 @@ public sealed class ModernDatePicker : UserControl
     private DateTime NormalizeDate(DateTime date) =>
         _minimumDate is { } minimum && date.Date < minimum ? minimum : date.Date;
 
-    private static DateTime FirstOfMonth(DateTime date) => new(date.Year, date.Month, 1);
 }

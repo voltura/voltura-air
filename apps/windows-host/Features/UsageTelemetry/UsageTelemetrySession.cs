@@ -47,6 +47,7 @@ internal sealed class UsageTelemetrySession(IUsageTelemetryRecorder recorder) : 
     private long _closedThroughGeneration;
     private long _recordingGeneration;
     private int _recordedFeatures;
+    private int _recordingFeatures;
     private int _activeWriters;
     private int _registered;
     private int _disposed;
@@ -100,14 +101,21 @@ internal sealed class UsageTelemetrySession(IUsageTelemetryRecorder recorder) : 
         try
         {
             if (!TrySelectGeneration(token.Generation) ||
-                (Volatile.Read(ref _recordedFeatures) & mask) != 0)
+                (Interlocked.Or(ref _recordingFeatures, mask) & mask) != 0)
             {
                 return;
             }
 
-            if (_recorder.TryRecordFeature(feature, token))
+            try
             {
-                Interlocked.Or(ref _recordedFeatures, mask);
+                if ((Volatile.Read(ref _recordedFeatures) & mask) == 0 && _recorder.TryRecordFeature(feature, token))
+                {
+                    Interlocked.Or(ref _recordedFeatures, mask);
+                }
+            }
+            finally
+            {
+                Interlocked.And(ref _recordingFeatures, ~mask);
             }
         }
         finally
@@ -151,14 +159,15 @@ internal sealed class UsageTelemetrySession(IUsageTelemetryRecorder recorder) : 
 
     internal bool TryRegister(UsageTelemetrySessionRegistry registry)
     {
-        if (Volatile.Read(ref _disposed) != 0 || !registry.TryRegister(this))
+        if (Volatile.Read(ref _disposed) != 0 ||
+            Interlocked.CompareExchange(ref _registry, registry, null) is not null)
         {
             return false;
         }
 
-        if (Interlocked.CompareExchange(ref _registry, registry, null) is not null)
+        if (Volatile.Read(ref _disposed) != 0 || !registry.TryRegister(this))
         {
-            registry.Unregister(this);
+            _ = Interlocked.CompareExchange(ref _registry, null, registry);
             return false;
         }
 
@@ -167,10 +176,8 @@ internal sealed class UsageTelemetrySession(IUsageTelemetryRecorder recorder) : 
             return true;
         }
 
-        if (ReferenceEquals(Interlocked.Exchange(ref _registry, null), registry))
-        {
-            registry.Unregister(this);
-        }
+        _ = Interlocked.CompareExchange(ref _registry, null, registry);
+        registry.Unregister(this);
         return false;
     }
 

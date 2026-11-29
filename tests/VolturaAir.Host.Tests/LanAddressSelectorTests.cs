@@ -138,6 +138,26 @@ public sealed class LanAddressSelectorTests
     }
 
     [Fact]
+    public void ManualModeKeepsTheSpecificAddressOnAnAdapterWithMultipleAddresses()
+    {
+        var primary = Candidate("192.168.1.10", "wifi-1", "WiFi", "Intel Wi-Fi", NetworkInterfaceType.Wireless80211, hasGateway: true);
+        var secondary = primary with { Address = IPAddress.Parse("192.168.1.20") };
+        var settings = AutomaticSettings() with
+        {
+            NetworkMode = NetworkSelectionMode.Manual,
+            ManualAdapterId = "wifi-1",
+            ManualHostAddress = "192.168.1.20"
+        };
+
+        var result = LanAddressSelector.Select([primary, secondary], settings);
+
+        Assert.NotNull(result);
+        Assert.True(result.UsedManualAddress);
+        Assert.Equal(secondary.Address, result.Address);
+        Assert.DoesNotContain("different IP address", result.Warning ?? "", StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void MissingManualAdapterFallsBackToAutomaticWithWarning()
     {
         var candidates = new[]

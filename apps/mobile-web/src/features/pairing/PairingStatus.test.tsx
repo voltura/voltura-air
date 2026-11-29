@@ -69,6 +69,7 @@ describe("PairingStatus", () => {
       <PairingStatus
         activePcUnavailable
         message="PC is not available. Retrying..."
+        onManualHostSubmit={vi.fn()}
         onPrimaryAction={vi.fn()}
         transportMode="relay"
       />,
@@ -80,6 +81,14 @@ describe("PairingStatus", () => {
     expect(screen.getByRole("button", { name: "Enter host manually" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open troubleshooting help" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy diagnostics" })).toBeTruthy();
+  });
+
+  it("omits a manual connection action when no submission handler is available", () => {
+    render(
+      <PairingStatus activePcUnavailable message="PC is not available" onPrimaryAction={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: "Enter host manually" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open troubleshooting help" })).toBeTruthy();
   });
 
   it("includes the saved-PC selector in the blocking focus order", () => {
@@ -284,6 +293,35 @@ describe("PairingStatus", () => {
     ).toBeNull();
   });
 
+  it("allows only one pending diagnostics copy and presents a rejected copy as manual recovery", async () => {
+    let fail!: (error: Error) => void;
+    const copy = vi.mocked(copyTextToClipboard);
+    copy.mockClear();
+    copy.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    render(
+      <PairingStatus activePcUnavailable message="PC is not available" onPrimaryAction={vi.fn()} />,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Copy diagnostics" });
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    expect(copy).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      fail(new Error("Clipboard interrupted"));
+      await Promise.resolve();
+    });
+    expect(button.disabled).toBe(false);
+    expect(screen.getByRole("status").textContent).toContain("copy manually");
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Diagnostics text" }).value,
+    ).toBe("redacted diagnostics");
+  });
   it("keeps invalid manual input and does not pass it to the connection controller", () => {
     const onManualHostSubmit = vi.fn();
     render(
@@ -307,6 +345,35 @@ describe("PairingStatus", () => {
       "Host addresses cannot include a path, query, or fragment.",
     );
   });
+
+  it.each([{ connectionProgress: "reconnecting" as const }, { onManualHostSubmit: undefined }])(
+    "retires an open manual host dialog when the recovery owner changes",
+    (unavailable) => {
+      const props = {
+        activePcUnavailable: true,
+        message: "PC is not available",
+        onManualHostSubmit: vi.fn(),
+        onPrimaryAction: vi.fn(),
+      };
+      const view = render(<PairingStatus {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Enter host manually" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Host or pairing link" }), {
+        target: { value: "https://pc.local/path" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+      expect(screen.getByRole("alert")).toBeTruthy();
+
+      view.rerender(<PairingStatus {...props} {...unavailable} />);
+      expect(screen.queryByRole("dialog", { name: "Enter host manually" })).toBeNull();
+      view.rerender(<PairingStatus {...props} />);
+      expect(screen.queryByRole("dialog", { name: "Enter host manually" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Enter host manually" }));
+      const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Host or pairing link" });
+      expect(input.value).toBe("");
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+    },
+  );
 
   it("keeps recovery labels stable and presents manual host entry as a dismissible dialog", () => {
     render(

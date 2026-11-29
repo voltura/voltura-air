@@ -14,7 +14,10 @@ const ignoredDirectories = new Set([
   "dist",
   "node_modules",
   "obj",
+  "TestResults",
 ]);
+const generatedSiteDirectories = new Set(["apps/public-site/app", "apps/public-site/dev-app"]);
+const ignoredRootDirectories = new Set([".codex-temp", ".site-dev"]);
 
 export async function checkDocumentationMap({ root = process.cwd(), publicSurfaces } = {}) {
   const markdownFiles = await collectMarkdownFiles(root, root);
@@ -120,14 +123,8 @@ async function collectPublicDocumentationSurfaces(root) {
     return [];
   }
 
-  return (await collectFiles(siteRoot, root))
+  return (await collectFiles(siteRoot, root, (relative) => generatedSiteDirectories.has(relative)))
     .filter((file) => {
-      if (
-        file.startsWith("apps/public-site/app/") ||
-        file.startsWith("apps/public-site/dev-app/")
-      ) {
-        return false;
-      }
       if (file === "apps/public-site/config.php") {
         return false;
       }
@@ -155,16 +152,19 @@ async function collectPublicIntakeSurfaces(root) {
     .sort();
 }
 
-async function collectFiles(directory, root) {
+async function collectFiles(directory, root, skipDirectory = () => false) {
   const files = [];
   const entries = await readdir(directory, { withFileTypes: true });
 
   for (const entry of entries) {
     const absolutePath = path.join(directory, entry.name);
+    const relativePath = toRepoPath(path.relative(root, absolutePath));
     if (entry.isDirectory()) {
-      files.push(...(await collectFiles(absolutePath, root)));
+      if (!skipDirectory(relativePath, entry.name)) {
+        files.push(...(await collectFiles(absolutePath, root, skipDirectory)));
+      }
     } else if (entry.isFile()) {
-      files.push(toRepoPath(path.relative(root, absolutePath)));
+      files.push(relativePath);
     }
   }
 
@@ -172,23 +172,18 @@ async function collectFiles(directory, root) {
 }
 
 async function collectMarkdownFiles(directory, root) {
-  const files = [];
-  const entries = await readdir(directory, { withFileTypes: true });
-
-  for (const entry of entries) {
-    if (entry.isDirectory() && ignoredDirectories.has(entry.name)) {
-      continue;
-    }
-
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectMarkdownFiles(absolutePath, root)));
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-      files.push(toRepoPath(path.relative(root, absolutePath)));
-    }
-  }
-
-  return files.sort();
+  return (
+    await collectFiles(
+      directory,
+      root,
+      (relative, name) =>
+        ignoredDirectories.has(name) ||
+        ignoredRootDirectories.has(relative) ||
+        generatedSiteDirectories.has(relative),
+    )
+  )
+    .filter((file) => file.toLowerCase().endsWith(".md"))
+    .sort();
 }
 
 function extractLocalLinkTargets(contents) {
@@ -264,7 +259,11 @@ function resolveTarget(root, sourceFile, target) {
     ? path.resolve(root, decoded.slice(1))
     : path.resolve(root, path.dirname(sourceFile), decoded);
   const relativeTarget = path.relative(root, absoluteTarget);
-  if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) {
+  if (
+    relativeTarget === ".." ||
+    relativeTarget.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativeTarget)
+  ) {
     return null;
   }
 

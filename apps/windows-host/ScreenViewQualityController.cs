@@ -7,7 +7,7 @@ internal readonly record struct ScreenViewQualityProfile(
     int RequiredBitrate,
     int TargetBitrate)
 {
-    public ScreenViewCaptureProfile CaptureProfile => new(Width, Height, true, FramesPerSecond);
+    public ScreenViewCaptureProfile CaptureProfile => new(Width, Height, FramesPerSecond);
 }
 
 internal readonly record struct ScreenViewReceiverQuality(
@@ -241,7 +241,11 @@ internal sealed class ScreenViewQualityController
     private int FindNextAvailableBetter(DateTimeOffset now)
     {
         int candidate = _index - 1;
-        return candidate >= 0 && now >= _unsupportedUntil[candidate] ? candidate : -1;
+        return candidate >= 0 &&
+            now >= _unsupportedUntil[candidate] &&
+            (!_isBitrateConstrained || _profiles[candidate].RequiredBitrate <= _maximumBitrate)
+            ? candidate
+            : -1;
     }
 
     private bool MoveWorse()
@@ -285,7 +289,7 @@ internal sealed class ScreenViewQualityController
 
     private static (int Width, int Height) FitWithinFrameLimit(int width, int height, int maximumMacroblocksPerFrame)
     {
-        if (MacroblocksPerFrame(width, height) <= maximumMacroblocksPerFrame) return (width, height);
+        if (MacroblocksPerFrame(width, height) <= maximumMacroblocksPerFrame) return (Even(width), Even(height));
         double lower = 0;
         double upper = 1;
         for (int iteration = 0; iteration < 48; iteration++)

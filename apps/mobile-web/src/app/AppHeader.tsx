@@ -102,6 +102,7 @@ export function AppHeader({
 
       {canShowModeNavigation && isModeSelectorOpen && (
         <ModeSelector
+          triggerRef={compactModeButtonRef}
           modeTabs={modeTabs}
           remoteMode={remoteMode}
           tab={tab}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { themeSurfaceColors } from "./themeColors.g";
 import {
   applyAccentColor,
@@ -9,9 +9,10 @@ import {
 import { contrastRatio, createAccentPalette } from "./accentPalette";
 
 describe("accent color", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     window.localStorage.clear();
     document.documentElement.removeAttribute("style");
+    await applyAccentColor(null, "dark");
   });
 
   it("accepts only canonical uppercase wire colors", () => {
@@ -37,14 +38,12 @@ describe("accent color", () => {
   );
 
   it("persists the effective palette and removes it on reset", async () => {
-    applyAccentColor("#5FC8B4", "dark");
-    await import("./accentPalette");
-    await Promise.resolve();
+    await applyAccentColor("#5FC8B4", "dark");
 
     expect(loadCachedAccentColor()).toBe("#5FC8B4");
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("#5FC8B4");
 
-    applyAccentColor(null, "dark");
+    await applyAccentColor(null, "dark");
     expect(loadCachedAccentColor()).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("");
   });
@@ -56,12 +55,49 @@ describe("accent color", () => {
   });
 
   it("does not let a pending host palette override a newer cache fallback", async () => {
-    applyAccentColor("#000000", "dark");
+    const pending = applyAccentColor("#000000", "dark");
     applyCachedAccentColor("dark");
-    await import("./accentPalette");
-    await Promise.resolve();
+    await pending;
 
     expect(loadCachedAccentColor()).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("");
+  });
+
+  it("uses the existing palette without rewriting it when the same seed changes theme", async () => {
+    await applyAccentColor("#000000", "light");
+    const darkPalette = createAccentPalette("#000000", "dark");
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      await applyAccentColor("#000000", "dark");
+      expect(setItem).not.toHaveBeenCalled();
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe(darkPalette.accent);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("regenerates a stored prior-build palette when its host seed is confirmed", async () => {
+    const palette = { ...createAccentPalette("#5FC8B4", "dark"), accent: "#000000" };
+    window.localStorage.setItem(
+      "voltura-air.accentPalette.v1",
+      JSON.stringify({ seed: "#5FC8B4", light: palette, dark: palette }),
+    );
+    expect(applyCachedAccentColor("dark")).toBe("#5FC8B4");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#000000");
+
+    await applyAccentColor("#5FC8B4", "dark");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
+      createAccentPalette("#5FC8B4", "dark").accent,
+    );
+  });
+
+  it("discards a generated palette if its app effect was canceled while it loaded", async () => {
+    const controller = new AbortController();
+    const pending = applyAccentColor("#000000", "dark", controller.signal);
+    controller.abort();
+    await pending;
+
+    expect(loadCachedAccentColor()).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
   });
 });

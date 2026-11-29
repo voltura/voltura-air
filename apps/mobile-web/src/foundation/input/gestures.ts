@@ -146,6 +146,7 @@ export class GestureRecognizer {
   private startPoints: TouchPoint[] = [];
   private lastPoints: TouchPoint[] = [];
   private maxDistance = 0;
+  private startSpan = 0;
   private maxTwoFingerSpanChange = 0;
   private twoFingerGestureActive = false;
   private smoothedPointerDelta: { dx: number; dy: number } | null = null;
@@ -160,7 +161,8 @@ export class GestureRecognizer {
     this.twoFingerGestureActive = false;
     this.smoothedPointerDelta = null;
     this.mode = points.length === 1 ? "pointer" : points.length === 2 ? "twoFinger" : "cancelled";
-    this.zoomSpan = points.length === 2 ? span(points) : 0;
+    this.startSpan = points.length === 2 ? span(points) : 0;
+    this.zoomSpan = this.startSpan;
   }
 
   cancel(): void {
@@ -191,12 +193,11 @@ export class GestureRecognizer {
 
       const current = points[0];
       const previous = this.lastPoints[0];
-      const start = this.startPoints[0];
-      if (!current || !previous || !start) {
+      if (!current || !previous) {
         this.mode = "cancelled";
         return [];
       }
-      this.maxDistance = Math.max(this.maxDistance, distance(current, start));
+      this.recordTravel(points);
       this.lastPoints = clonePoints(points);
 
       let dx = current.x - previous.x;
@@ -235,14 +236,8 @@ export class GestureRecognizer {
 
       const currentCenter = center(points);
       const previousCenter = center(this.lastPoints);
-      const startCenter = center(this.startPoints);
       const currentSpan = span(points);
-      const startSpan = span(this.startPoints);
-      this.maxDistance = Math.max(this.maxDistance, distance(currentCenter, startCenter));
-      this.maxTwoFingerSpanChange = Math.max(
-        this.maxTwoFingerSpanChange,
-        Math.abs(currentSpan - startSpan),
-      );
+      this.recordTravel(points, currentSpan);
 
       let dx = currentCenter.x - previousCenter.x;
       let dy = currentCenter.y - previousCenter.y;
@@ -283,7 +278,17 @@ export class GestureRecognizer {
     return [];
   }
 
-  end(time: number, settings: TrackpadSettings = defaultTrackpadSettings): GestureOutput[] {
+  end(
+    time: number,
+    settings: TrackpadSettings = defaultTrackpadSettings,
+    releasedPoints: TouchPoint[] = [],
+  ): GestureOutput[] {
+    if (releasedPoints.length > 0 && (this.mode === "pointer" || this.mode === "twoFinger")) {
+      const finalPoints = this.lastPoints.map(
+        (point) => releasedPoints.find((released) => released.id === point.id) ?? point,
+      );
+      this.recordTravel(finalPoints, finalPoints.length === 2 ? span(finalPoints) : undefined);
+    }
     const duration = time - this.startTime;
     const mode = this.mode;
     const maxDistance = this.maxDistance;
@@ -313,6 +318,21 @@ export class GestureRecognizer {
     }
 
     return [];
+  }
+
+  private recordTravel(points: TouchPoint[], currentSpan?: number): void {
+    for (const point of points) {
+      const start = this.startPoints.find((candidate) => candidate.id === point.id);
+      if (start) {
+        this.maxDistance = Math.max(this.maxDistance, distance(point, start));
+      }
+    }
+    if (currentSpan !== undefined) {
+      this.maxTwoFingerSpanChange = Math.max(
+        this.maxTwoFingerSpanChange,
+        Math.abs(currentSpan - this.startSpan),
+      );
+    }
   }
 }
 

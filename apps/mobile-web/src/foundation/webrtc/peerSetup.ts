@@ -29,7 +29,11 @@ export function runWebRtcSetupStep<T>(
       void step().then((result) => {
         cleanup();
         if (signal.aborted) {
-          releaseLateResult?.(result);
+          try {
+            releaseLateResult?.(result);
+          } catch {
+            // The caller already received the cancellation.
+          }
         } else {
           resolve(result);
         }

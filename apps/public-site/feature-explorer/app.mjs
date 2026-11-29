@@ -23,22 +23,37 @@ const icon = (name, cls = "") =>
 function hydrate(root = document) {
   root.querySelectorAll("i[data-icon]").forEach((e) => (e.outerHTML = icon(e.dataset.icon)));
 }
-let state = cleanState(Object.fromEntries(new URLSearchParams(location.search)));
-let selected = null,
-  toastTimer;
+let state;
+let selected = null;
+let featureOpenerId;
+let featureBackPending = false;
+let activeToast;
+let toastTimer;
+const copyRequests = new WeakMap();
 const params = new URLSearchParams(location.search);
-$("#search").value = (params.get("q") || "").slice(0, 200);
-$("#hide-blocked").checked = params.get("ready") === "1";
-function setUrl(push = false) {
+function restoreSelection(p) {
+  state = cleanState(Object.fromEntries(p));
+  const search = $("#search");
+  search.value = (p.get("q") || "").slice(0, search.maxLength);
+  $("#hide-blocked").checked = p.get("ready") === "1";
+  const feature = p.get("feature");
+  selected = features.some((item) => item.id === feature) ? feature : null;
+}
+function selectionUrl(feature = selected) {
   const u = new URL(location.href);
   u.search = "";
-  u.hash = "";
   for (const [k, v] of Object.entries(state)) u.searchParams.set(k, v);
   const q = $("#search").value.trim();
   if (q) u.searchParams.set("q", q);
   if ($("#hide-blocked").checked) u.searchParams.set("ready", "1");
-  if (selected) u.searchParams.set("feature", selected);
-  history[push ? "pushState" : "replaceState"](null, "", u);
+  if (feature) u.searchParams.set("feature", feature);
+  return u;
+}
+function setUrl(push = false, featureOrigin = selected ? history.state?.featureOrigin : null) {
+  const url = selectionUrl();
+  if (url.href !== location.href) {
+    history[push ? "pushState" : "replaceState"](featureOrigin ? { featureOrigin } : null, "", url);
+  }
 }
 function profileLabel() {
   return state.profile === "my"
@@ -47,18 +62,26 @@ function profileLabel() {
       ? "Remote controls"
       : "Custom";
 }
-function notify(message) {
-  const t = $("#feature-dialog").open ? $("#feature-toast") : $("#toast");
-  $(".toast.show")?.classList.remove("show");
-  t.textContent = message;
-  t.classList.add("show");
+function clearToast() {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 4000);
+  if (!activeToast) return;
+  activeToast.classList.remove("show");
+  activeToast.textContent = "";
+  activeToast = null;
+}
+function notify(message) {
+  clearToast();
+  activeToast = $("#feature-dialog").open ? $("#feature-toast") : $("#toast");
+  activeToast.textContent = message;
+  activeToast.classList.add("show");
+  toastTimer = setTimeout(clearToast, 4000);
 }
 function update(patch, focusId) {
-  state = cleanState({ ...state, ...patch });
+  const next = cleanState({ ...state, ...patch });
+  if (Object.keys(next).every((key) => next[key] === state[key])) return;
+  state = next;
   render();
-  setUrl(true);
+  setUrl(!selected);
   if (focusId) document.querySelector(focusId)?.focus();
 }
 function renderConfig() {
@@ -106,10 +129,12 @@ function statusMarkup(r) {
   return `<span class="feature-status ${r.status}-text">${icon(r.status === "available" ? "check" : r.status === "conditional" ? "circle-help" : "circle-minus")}${r.label}</span>`;
 }
 function renderResults() {
-  let list = getFeatures(state, $("#search").value);
+  let list = getFeatures(state, $("#search").value).map((feature) => ({
+    feature,
+    result: evaluate(feature, state),
+  }));
   const total = list.length;
-  if ($("#hide-blocked").checked)
-    list = list.filter((f) => evaluate(f, state).status !== "blocked");
+  if ($("#hide-blocked").checked) list = list.filter(({ result }) => result.status !== "blocked");
   $("#result-count").textContent = list.length;
   const heading =
     state.goal === "all"
@@ -120,8 +145,7 @@ function renderResults() {
     `${list.length} capabilities for ${devices[state.device].label}, ${modes[state.mode].label}, ${profileLabel()} profile.`;
   $("#feature-grid").innerHTML = list.length
     ? list
-        .map((f) => {
-          const r = evaluate(f, state);
+        .map(({ feature: f, result: r }) => {
           return `<article class="feature-card" data-feature-card="${f.id}"><div class="card-main"><div class="card-top"><span class="feature-icon">${icon(f.icon)}</span>${statusMarkup(r)}</div><h3>${f.title}</h3><p>${f.summary}</p><div class="card-permissions">${
             f.permissions.length
               ? f.permissions
@@ -174,13 +198,32 @@ function renderDetail() {
   $("#feature-detail").innerHTML =
     `<div class="detail-title-row"><span class="feature-icon">${icon(f.icon)}</span><h2 id="feature-title" tabindex="-1">${f.title}</h2></div><div class="detail-context"><span>${devices[state.device].label}</span><span>${modes[state.mode].label}</span><span>${profileLabel()}</span></div><p class="lead">${f.summary}</p><div class="status-notice ${r.status}-notice"><strong>${icon(r.status === "available" ? "check" : "info")}${r.label}${r.status === "available" ? " with this setup" : ""}</strong>${notices.length ? notices.map((n) => `<p>${esc(n)}</p>`).join("") : "<p>Supported by the documented product rules with the selected access profile.</p>"}${r.blockers.length ? `<div class="notice-actions">${r.blockers.some((b) => b.code === "https") ? '<button class="primary-button" data-fix="https">Use Enhanced Direct</button>' : ""}${r.blockers.some((b) => b.code === "device") ? '<button class="primary-button" data-fix="device">Explore with iPhone</button>' : ""}${r.blockers.some((b) => ["profile", "permission"].includes(b.code)) ? '<button class="primary-button" data-fix="profile">Explore with My device</button>' : ""}</div>` : ""}</div><section class="detail-section"><h3>${icon("check-check")} What you can do</h3>${listHtml(f.capabilities)}</section><section class="detail-section"><h3>${icon("shield-check")} Permissions on the PC</h3>${permissionRows(f)}<p class="permission-help">Change access in Windows host → Devices → this device. The explorer does not change these settings.</p></section><section class="detail-section"><h3>${icon("info")} Before you use it</h3>${listHtml([...f.limits, ...(relayLimit(f) ? [relayLimit(f)] : [])], "minus")}</section><section class="setup-section"><div class="setup-heading"><h3>Your setup path</h3><button class="subtle-button" id="copy-guide">${icon("copy")} Copy guide</button></div>${r.blockers.length ? '<p class="permission-help">Resolve the requirements above to use this feature. The steps below describe the currently selected connection.</p>' : ""}<ol class="setup-steps">${steps.map((s, i) => `<li class="setup-step"><span class="setup-step-num">${i + 1}</span><div><strong>${s.title}</strong><p>${esc(s.text)}</p></div></li>`).join("")}</ol><div class="guide-actions"><a class="primary-button" href="${SOURCE.base}/releases/latest" target="_blank" rel="noopener noreferrer">Get Voltura Air for Windows ${icon("arrow-up-right")}</a><a class="secondary-button" href="${SOURCE.base}/blob/${SOURCE.sha}/README.md#connect" target="_blank" rel="noopener noreferrer">Connection guide ${icon("arrow-up-right")}</a></div></section><details class="technical-details"><summary>Device & connection notes</summary><p>${devices[state.device].note}</p><p>${modes[state.mode].note}</p><p>Pairings are remembered until removed or browser data is cleared. Changing between the local HTTP controller and the hosted HTTPS controller uses separate browser storage; pair again if prompted. If an identity check asks for fresh pairing, scan a new QR from your PC.</p><p>This guide follows repository main at ${SOURCE.sha.slice(0, 7)}, checked ${SOURCE.date}. Installed release builds may differ. Browser-specific features are checked by the actual controller, not by your selection here.</p></details><div class="detail-source"><a href="${SOURCE.base}/blob/${SOURCE.sha}/docs/features.md#${f.source}" target="_blank" rel="noopener noreferrer">Read feature documentation ${icon("arrow-up-right")}</a><span>Source: ${SOURCE.sha.slice(0, 7)}</span></div>`;
 }
+function showSelectedFeature() {
+  const dialog = $("#feature-dialog");
+  if (!dialog.open) {
+    dialog.showModal();
+    dialog.querySelector(".close-dialog").focus();
+  }
+}
 function openFeature(id) {
   if (!features.some((f) => f.id === id)) return;
+  const origin = location.href;
+  featureOpenerId = id;
   selected = id;
   renderDetail();
-  if (!$("#feature-dialog").open) $("#feature-dialog").showModal();
-  setUrl(true);
-  $("#feature-dialog .close-dialog").focus();
+  showSelectedFeature();
+  setUrl(true, origin);
+}
+function dismissFeature() {
+  if (featureBackPending) return;
+  if (history.state?.featureOrigin === selectionUrl(null).href) {
+    featureBackPending = true;
+    history.back();
+    return;
+  }
+  selected = null;
+  setUrl();
+  $("#feature-dialog").close();
 }
 function renderComparison() {
   const rows = [
@@ -216,12 +259,18 @@ function renderComparison() {
       "",
     )}</tbody></table></div><p class="comparison-note">All three routes require a running Windows 11 host and pairing. Enhanced Direct still needs LAN reachability. For Relay, check the PC’s Connection page for current service-wide media usage. Nothing switches automatically if a route fails.</p>`;
 }
-async function copy(text, container) {
+async function copy(text, container, trigger) {
   container.querySelector(".copy-fallback")?.remove();
+  const request = {};
+  copyRequests.set(container, request);
+  const dialog = container.closest("dialog");
+  const isCurrent = () =>
+    copyRequests.get(container) === request && trigger.isConnected && (!dialog || dialog.open);
   try {
     await navigator.clipboard.writeText(text);
-    notify("Copied to clipboard");
+    if (isCurrent()) notify("Copied to clipboard");
   } catch {
+    if (!isCurrent()) return;
     const box = document.createElement("textarea");
     box.className = "copy-fallback";
     box.setAttribute("aria-label", "Copy this text");
@@ -252,7 +301,7 @@ function guideText() {
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("button");
   if (!btn) return;
-  if (btn.dataset.family) {
+  if (btn.dataset.family && btn.dataset.family !== devices[state.device].family) {
     const d =
       btn.dataset.family === "Phone"
         ? "iphone"
@@ -280,11 +329,9 @@ document.addEventListener("click", (e) => {
     notify("Explorer selection updated. Apply the matching change on your PC.");
   }
   if (btn.classList.contains("close-dialog")) {
-    if (btn.closest("dialog").id === "feature-dialog") {
-      selected = null;
-      setUrl();
-    }
-    btn.closest("dialog").close();
+    const dialog = btn.closest("dialog");
+    if (dialog.id === "feature-dialog") dismissFeature();
+    else dialog.close();
   }
   if (btn.id === "clear-filters") {
     const noMatches = getFeatures(state, $("#search").value).length === 0;
@@ -297,7 +344,7 @@ document.addEventListener("click", (e) => {
     setUrl();
     $("#search").focus();
   }
-  if (btn.id === "copy-guide") copy(guideText(), $("#feature-detail"));
+  if (btn.id === "copy-guide") copy(guideText(), $("#feature-detail"), btn);
 });
 $("#device-detail").addEventListener("change", (e) =>
   update({ device: e.target.value }, "#device-detail"),
@@ -334,42 +381,46 @@ $("#compare").addEventListener("click", () => {
 });
 $("#copy-config").addEventListener("click", () => {
   setUrl();
-  copy(location.href, $("#results"));
+  copy(location.href, $("#results"), $("#copy-config"));
 });
-$("#feature-dialog").addEventListener("cancel", () => {
-  selected = null;
-  setUrl();
+$("#feature-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  dismissFeature();
 });
 $("#feature-dialog").addEventListener("close", () => {
-  const toast = $("#feature-toast");
-  toast.classList.remove("show");
-  toast.textContent = "";
+  if ($("#feature-dialog").open) return;
+  copyRequests.delete($("#feature-detail"));
+  if (activeToast === $("#feature-toast")) clearToast();
   if (selected) {
     selected = null;
     setUrl();
   }
+  if (document.activeElement === document.body) {
+    ($(`[data-feature="${featureOpenerId}"]`) ?? $("#results")).focus();
+  }
+  featureOpenerId = undefined;
 });
 for (const d of document.querySelectorAll("dialog"))
   d.addEventListener("click", (e) => {
     if (e.target === d) {
       const r = d.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
-        d.close();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+        if (d.id === "feature-dialog") dismissFeature();
+        else d.close();
+      }
     }
   });
 window.addEventListener("popstate", () => {
-  const p = new URLSearchParams(location.search);
-  state = cleanState(Object.fromEntries(p));
-  $("#search").value = (p.get("q") || "").slice(0, 200);
-  $("#hide-blocked").checked = p.get("ready") === "1";
-  const f = p.get("feature");
-  if (f && features.some((x) => x.id === f)) {
-    selected = f;
+  featureBackPending = false;
+  restoreSelection(new URLSearchParams(location.search));
+  if (selected) {
     render();
-    renderDetail();
-    if (!$("#feature-dialog").open) $("#feature-dialog").showModal();
+    if ($("#feature-dialog").open) $("#feature-dialog .close-dialog").focus();
+    else {
+      renderDetail();
+      showSelectedFeature();
+    }
   } else {
-    selected = null;
     if ($("#feature-dialog").open) $("#feature-dialog").close();
     render();
   }
@@ -396,11 +447,10 @@ try {
   if (["dark", "light"].includes(t)) setTheme(t);
 } catch {}
 hydrate();
+restoreSelection(params);
 render();
-const initialFeature = params.get("feature");
-if (initialFeature && features.some((f) => f.id === initialFeature)) {
-  selected = initialFeature;
+if (selected) {
   renderDetail();
-  $("#feature-dialog").showModal();
+  showSelectedFeature();
 }
 setUrl();

@@ -85,7 +85,7 @@ export function ConnectionSettingsSection({
     setCopyPending(true);
     setCopyDiagnosticsStatus("");
     setManualDiagnostics("");
-    const result = await copyTextToClipboard(diagnostics);
+    const result = await copyTextToClipboard(diagnostics).catch(() => "manual" as const);
     if (!owner.mounted) {
       return;
     }
@@ -226,6 +226,8 @@ export function ConnectionSettingsSection({
           className="visually-hidden"
           type="file"
           accept="image/*"
+          tabIndex={-1}
+          aria-hidden="true"
           capture="environment"
           disabled={isPairingQrReading}
           onChange={(event) => {
@@ -266,7 +268,11 @@ export function ConnectionSettingsSection({
           <Clipboard aria-hidden="true" />
           <span>Copy diagnostics</span>
         </button>
-        {copyDiagnosticsStatus && <p className="pairing-inline-status">{copyDiagnosticsStatus}</p>}
+        {copyDiagnosticsStatus && (
+          <p className="pairing-inline-status" role="status">
+            {copyDiagnosticsStatus}
+          </p>
+        )}
         {manualDiagnostics && (
           <textarea
             aria-label="Diagnostics text"

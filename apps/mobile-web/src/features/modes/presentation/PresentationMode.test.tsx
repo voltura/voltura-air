@@ -1074,6 +1074,17 @@ describe("PresentationMode", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("returns statistics focus immediately when restoring the timer", () => {
+    render(<PresentationMode {...defaultProps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const expand = screen.getByRole("button", { name: "Expand presentation statistics" });
+    fireEvent.click(expand);
+    const restore = screen.getByRole("button", { name: "Restore presentation timer" });
+    expect(document.activeElement).toBe(restore);
+    fireEvent.click(restore);
+    expect(document.activeElement).toBe(expand);
+  });
+
   it("uses feature-detected vibration with visible milestone alternatives", async () => {
     vi.useFakeTimers();
     const vibrate = vi.fn(() => true);

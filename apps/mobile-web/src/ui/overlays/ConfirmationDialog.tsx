@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { ModalDialog } from "./ModalDialog";
 
 interface ConfirmationDialogProps {
@@ -26,6 +26,7 @@ export function ConfirmationDialog({
 }: ConfirmationDialogProps) {
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const descriptionId = useId();
 
   return (
     <ModalDialog
@@ -50,6 +51,7 @@ export function ConfirmationDialog({
         </>
       }
       actionsClassName="confirmation-dialog-actions"
+      ariaDescribedBy={descriptionId}
       className="confirmation-dialog"
       dismissLabel={cancelLabel}
       initialFocusRef={
@@ -61,7 +63,7 @@ export function ConfirmationDialog({
       onClose={onCancel}
       title={title}
     >
-      <p>{description}</p>
+      <p id={descriptionId}>{description}</p>
     </ModalDialog>
   );
 }

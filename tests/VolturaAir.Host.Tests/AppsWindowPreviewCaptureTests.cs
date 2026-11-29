@@ -26,6 +26,32 @@ public sealed partial class AppsWindowPreviewCaptureTests
     }
 
     [Fact]
+    public void PreviewAcceptsAUniformWindowWhenItDiffersFromTheClearedCaptureSurface()
+    {
+        var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
+            TestContext.Current.CancellationToken,
+            (_, target, _) => PatBlt(target, 0, 0, WindowSize.Width, WindowSize.Height, Whiteness));
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
+    public void UnsupportedWindowSizeCanStillUseABoundedClientArea()
+    {
+        var flags = new List<uint>();
+        var result = AppsWindowPreviewCapture.Capture(nint.Zero, new Size(8192, 8192), ClientSize,
+            TestContext.Current.CancellationToken,
+            (_, target, flag) =>
+            {
+                flags.Add(flag);
+                return PatBlt(target, 0, 0, ClientSize.Width, ClientSize.Height, Whiteness);
+            });
+
+        Assert.True(result.Succeeded);
+        Assert.Equal([3u], flags);
+    }
+
+    [Fact]
     public void PreviewUsesClientAreaWhenBothWholeWindowAttemptsAreBlank()
     {
         var flags = new List<uint>();

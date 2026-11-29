@@ -60,10 +60,20 @@ internal static class Nv12FrameComposer
         }
 
         if (sourceWidth == targetWidth && sourceHeight == targetHeight &&
-            sourceStride == targetWidth && sourceLeft == 0 && sourceTop == 0 &&
-            sourceBufferHeight == targetHeight)
+            sourceStride == targetWidth)
         {
-            source[..targetBytes].CopyTo(target);
+            if (sourceBufferHeight == targetHeight)
+            {
+                source[..targetBytes].CopyTo(target);
+            }
+            else
+            {
+                // A tightly packed coded frame can have extra rows, such as 1088 lines for 1080p.
+                int lumaBytes = targetWidth * targetHeight;
+                source.Slice(sourceTop * sourceStride, lumaBytes).CopyTo(target);
+                source.Slice((sourceBufferHeight + sourceTop / 2) * sourceStride, lumaBytes / 2)
+                    .CopyTo(target[lumaBytes..]);
+            }
             return;
         }
 

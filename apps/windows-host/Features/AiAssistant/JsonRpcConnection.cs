@@ -17,6 +17,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task _reader;
     private long _nextId;
+    private int _readerClosed;
     private int _disposed;
 
     internal JsonRpcConnection(IJsonLineTransport transport)
@@ -32,6 +33,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     internal async Task<JsonElement> RequestAsync(string method, object? parameters, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfReaderClosed();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         long id = Interlocked.Increment(ref _nextId);
@@ -55,7 +57,11 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     private async Task WriteAsync(string payload, CancellationToken cancellationToken)
     {
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await _transport.WriteLineAsync(payload, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            ThrowIfReaderClosed();
+            await _transport.WriteLineAsync(payload, cancellationToken).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
             throw new CodexCompatibilityException("The Codex app-server connection closed.", exception);
@@ -84,10 +90,17 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         catch (Exception) { }
         finally
         {
+            Volatile.Write(ref _readerClosed, 1);
             var closed = new CodexCompatibilityException("The Codex app-server connection closed.");
             foreach (PendingRequest request in _pending.Values) request.Completion.TrySetException(closed);
             ConnectionClosed?.Invoke();
         }
+    }
+
+    private void ThrowIfReaderClosed()
+    {
+        if (Volatile.Read(ref _readerClosed) != 0)
+            throw new CodexCompatibilityException("The Codex app-server connection closed.");
     }
 
     private async Task HandleAsync(JsonElement root)
@@ -132,7 +145,7 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
         try
         {
             object? result = await handler(method, parameters, _lifetime.Token).ConfigureAwait(false);
-            await WriteAsync(JsonSerializer.Serialize(new { id, result }, JsonOptions), _lifetime.Token).ConfigureAwait(false);
+            await WriteAsync(JsonSerializer.Serialize(new RpcServerResult(id, result), JsonOptions), _lifetime.Token).ConfigureAwait(false);
         }
         catch (NotSupportedException)
         {
@@ -166,4 +179,5 @@ internal sealed class JsonRpcConnection : IAsyncDisposable
     private sealed record PendingRequest(string Method, TaskCompletionSource<JsonElement> Completion);
     private sealed record RpcRequest(long Id, string Method, object? Params);
     private sealed record RpcNotification(string Method, object? Params);
+    private sealed record RpcServerResult(JsonElement Id, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] object? Result);
 }

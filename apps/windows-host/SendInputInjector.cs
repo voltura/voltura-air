@@ -26,6 +26,7 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
     private readonly Lock _sendGate = new();
     private readonly ISendInputNative _native;
     private readonly Input[] _singleInput = new Input[1];
+    private readonly Input[] _twoInputs = new Input[2];
     private readonly Input[] _activityPulseInput;
 
     public SendInputInjector()
@@ -65,10 +66,18 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
         }
         else
         {
-            SendInputs(
-                "mouse.button",
-                MouseInput(0, 0, 0, downFlag),
-                MouseInput(0, 0, 0, upFlag));
+            var release = MouseInput(0, 0, 0, upFlag);
+            lock (_sendGate)
+            {
+                try
+                {
+                    SendTwoInputsCore("mouse.button", MouseInput(0, 0, 0, downFlag), release);
+                }
+                catch (InputDispatchException ex) when (ex.AcceptedCount == 1)
+                {
+                    throw ex.WithCleanup(cleanupAttempted: true, TryReleaseInput("mouse.button.cleanup", release));
+                }
+            }
         }
     }
 
@@ -86,80 +95,79 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
 
     public void Scroll(int dx, int dy)
     {
-        if (dy != 0)
-        {
-            SendMouse(0, 0, Math.Clamp(dy * WheelScale, -1200, 1200), MouseEventFWheel);
-        }
-
-        if (dx != 0)
-        {
-            SendMouse(0, 0, Math.Clamp(dx * WheelScale, -1200, 1200), MouseEventFHWheel);
-        }
+        ScrollCore(0, 0, dx, dy, absolute: false);
     }
 
     public void ScrollAt(int absoluteX, int absoluteY, int dx, int dy)
     {
-        List<Input> inputs = [];
-        if (dy != 0)
+        ScrollCore(absoluteX, absoluteY, dx, dy, absolute: true);
+    }
+
+    private void ScrollCore(int x, int y, int dx, int dy, bool absolute)
+    {
+        var operation = absolute ? "screen.pointer.wheel" : "mouse";
+        if (dx != 0 && dy != 0)
         {
-            inputs.Add(AbsoluteMouseInput(absoluteX, absoluteY, Math.Clamp(dy * WheelScale, -1200, 1200), MouseEventFWheel));
+            var vertical = CreateWheelInput(x, y, dy, MouseEventFWheel, absolute);
+            var horizontal = CreateWheelInput(x, y, dx, MouseEventFHWheel, absolute);
+            lock (_sendGate)
+            {
+                SendTwoInputsCore(operation, vertical, horizontal);
+            }
         }
-        if (dx != 0)
+        else if (dy != 0)
         {
-            inputs.Add(AbsoluteMouseInput(absoluteX, absoluteY, Math.Clamp(dx * WheelScale, -1200, 1200), MouseEventFHWheel));
+            SendSingleInput(operation, CreateWheelInput(x, y, dy, MouseEventFWheel, absolute));
         }
-        if (inputs.Count > 0)
+        else if (dx != 0)
         {
-            SendInputs("screen.pointer.wheel", [.. inputs]);
+            SendSingleInput(operation, CreateWheelInput(x, y, dx, MouseEventFHWheel, absolute));
         }
+    }
+
+    private static Input CreateWheelInput(int x, int y, int delta, uint flags, bool absolute)
+    {
+        var mouseData = (int)Math.Clamp((long)delta * WheelScale, -1200, 1200);
+        return absolute ? AbsoluteMouseInput(x, y, mouseData, flags) : MouseInput(0, 0, mouseData, flags);
     }
 
     public void ReleaseMouseButtons()
     {
-        Input[] releases =
-        [
-            MouseInput(0, 0, 0, MouseEventFLeftUp),
-            MouseInput(0, 0, 0, MouseEventFRightUp)
-        ];
-        try
+        lock (_sendGate)
         {
-            SendInputs("screen.pointer.cleanup", releases);
-        }
-        catch (InputDispatchException ex)
-        {
-            bool cleanupSucceeded;
             try
             {
-                SendInputs("screen.pointer.cleanup.retry", releases);
-                cleanupSucceeded = true;
+                SendTwoInputsCore("screen.pointer.cleanup", MouseInput(0, 0, 0, MouseEventFLeftUp), MouseInput(0, 0, 0, MouseEventFRightUp));
             }
-            catch (InputDispatchException)
+            catch (InputDispatchException ex)
             {
-                cleanupSucceeded = false;
+                throw ex.WithCleanup(cleanupAttempted: true, TrySendCleanup("screen.pointer.cleanup.retry", _twoInputs));
             }
-            throw ex.WithCleanup(cleanupAttempted: true, cleanupSucceeded);
         }
     }
 
     public void Zoom(string direction)
     {
-        var wheelDelta = direction.ToLowerInvariant() switch
-        {
-            "in" => ZoomWheelDelta,
-            "out" => -ZoomWheelDelta,
-            _ => 0
-        };
+        var wheelDelta = direction.Equals("in", StringComparison.OrdinalIgnoreCase) ? ZoomWheelDelta
+            : direction.Equals("out", StringComparison.OrdinalIgnoreCase) ? -ZoomWheelDelta : 0;
 
         if (wheelDelta == 0)
         {
             return;
         }
 
-        SendInputs(
-            "pointer.zoom",
-            KeyboardInput(ControlKey, 0, 0),
-            MouseInput(0, 0, wheelDelta, MouseEventFWheel),
-            KeyboardInput(ControlKey, 0, KeyEventFKeyUp));
+        var release = KeyboardInput(ControlKey, 0, KeyEventFKeyUp);
+        lock (_sendGate)
+        {
+            try
+            {
+                SendInputsCore("pointer.zoom", [KeyboardInput(ControlKey, 0, 0), MouseInput(0, 0, wheelDelta, MouseEventFWheel), release]);
+            }
+            catch (InputDispatchException ex) when (ex.AcceptedCount > 0)
+            {
+                throw ex.WithCleanup(cleanupAttempted: true, TryReleaseInput("pointer.zoom.cleanup", release));
+            }
+        }
     }
 
     public void TypeText(string text)
@@ -176,15 +184,16 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
                 inputs[inputOffset + 1] = KeyboardInput(0, codeUnit, KeyEventFUnicode | KeyEventFKeyUp);
             }
 
-            try
+            lock (_sendGate)
             {
-                SendInputs("keyboard.text", inputs);
-            }
-            catch (InputDispatchException ex) when (ex.AcceptedCount > 0 && ex.AcceptedCount % 2 != 0)
-            {
-                var acceptedDown = inputs[ex.AcceptedCount - 1].Data.Keyboard.ScanCode;
-                var cleanupSucceeded = TryReleaseUnicodeKey(acceptedDown);
-                throw ex.WithCleanup(cleanupAttempted: true, cleanupSucceeded);
+                try
+                {
+                    SendInputsCore("keyboard.text", inputs);
+                }
+                catch (InputDispatchException ex) when (ex.AcceptedCount > 0 && ex.AcceptedCount % 2 != 0)
+                {
+                    throw ex.WithCleanup(cleanupAttempted: true, TryReleaseInput("keyboard.text.cleanup", inputs[ex.AcceptedCount]));
+                }
             }
 
             start += length;
@@ -215,20 +224,28 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
             throw new ArgumentException("The special key is unsupported.", nameof(key));
         }
 
-        var modifierKeys = modifiers.Select(GetModifierVirtualKey).Where(value => value != 0).ToArray();
-        var inputs = new List<Input>();
-        inputs.AddRange(modifierKeys.Select(modifier => KeyboardInput((ushort)modifier, 0, 0)));
-        inputs.Add(KeyboardInput((ushort)virtualKey, 0, 0));
-        inputs.Add(KeyboardInput((ushort)virtualKey, 0, KeyEventFKeyUp));
-        inputs.AddRange(modifierKeys.Reverse().Select(modifier => KeyboardInput((ushort)modifier, 0, KeyEventFKeyUp)));
-        try
+        var modifierKeys = modifiers.Select(GetModifierVirtualKey).Where(value => value != 0 && value != virtualKey).Distinct().ToArray();
+        var inputs = new Input[(modifierKeys.Length + 1) * 2];
+        for (var index = 0; index < modifierKeys.Length; index++)
         {
-            SendInputs("keyboard.special", [.. inputs]);
+            inputs[index] = KeyboardInput((ushort)modifierKeys[index], 0, 0);
+            inputs[^(index + 1)] = KeyboardInput((ushort)modifierKeys[index], 0, KeyEventFKeyUp);
         }
-        catch (InputDispatchException ex)
+        inputs[modifierKeys.Length] = KeyboardInput((ushort)virtualKey, 0, 0);
+        inputs[modifierKeys.Length + 1] = KeyboardInput((ushort)virtualKey, 0, KeyEventFKeyUp);
+
+        lock (_sendGate)
         {
-            var cleanupSucceeded = TryReleaseKeyboardChord((ushort)virtualKey, modifierKeys);
-            throw ex.WithCleanup(cleanupAttempted: true, cleanupSucceeded);
+            try
+            {
+                SendInputsCore("keyboard.special", inputs);
+            }
+            catch (InputDispatchException ex) when (ex.AcceptedCount > 0)
+            {
+                // The release half mirrors the press half. Only keys still down need cleanup.
+                var stillPressed = Math.Min(ex.AcceptedCount, inputs.Length - ex.AcceptedCount);
+                throw ex.WithCleanup(cleanupAttempted: true, TrySendCleanup("keyboard.cleanup", inputs[^stillPressed..]));
+            }
         }
     }
 
@@ -254,14 +271,6 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
         SendSingleInput("mouse", MouseInput(dx, dy, mouseData, flags));
     }
 
-    private void SendInputs(string operation, params Input[] inputs)
-    {
-        lock (_sendGate)
-        {
-            SendInputsCore(operation, inputs);
-        }
-    }
-
     private void SendSingleInput(string operation, Input input)
     {
         lock (_sendGate)
@@ -269,6 +278,13 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
             _singleInput[0] = input;
             SendInputsCore(operation, _singleInput);
         }
+    }
+
+    private void SendTwoInputsCore(string operation, Input first, Input second)
+    {
+        _twoInputs[0] = first;
+        _twoInputs[1] = second;
+        SendInputsCore(operation, _twoInputs);
     }
 
     private void SendInputsCore(string operation, Input[] inputs)
@@ -285,33 +301,17 @@ public sealed class SendInputInjector : IInputInjector, IActivityPulseSender
         }
     }
 
-    private bool TryReleaseUnicodeKey(ushort scanCode)
+    private bool TryReleaseInput(string operation, Input release)
     {
-        try
-        {
-            SendSingleInput("keyboard.text.cleanup", KeyboardInput(0, scanCode, KeyEventFUnicode | KeyEventFKeyUp));
-            return true;
-        }
-        catch (InputDispatchException)
-        {
-            return false;
-        }
+        _singleInput[0] = release;
+        return TrySendCleanup(operation, _singleInput);
     }
 
-    private bool TryReleaseKeyboardChord(ushort virtualKey, IReadOnlyList<int> modifierKeys)
+    private bool TrySendCleanup(string operation, Input[] releases)
     {
-        var releaseKeys = modifierKeys
-            .Reverse()
-            .Select(key => (ushort)key)
-            .Concat([virtualKey, ControlKey, (ushort)0x10, (ushort)0x12, (ushort)0x5B])
-            .Where(key => key != 0)
-            .Distinct()
-            .Select(key => KeyboardInput(key, 0, KeyEventFKeyUp))
-            .ToArray();
-
         try
         {
-            SendInputs("keyboard.cleanup", releaseKeys);
+            SendInputsCore(operation, releases);
             return true;
         }
         catch (InputDispatchException)

@@ -66,6 +66,33 @@ public sealed class ConnectionPageStateTests
     }
 
     [Fact]
+    public void TogglingPortBackToAutomaticClearsThePendingManualValue()
+    {
+        var automatic = AutomaticConfiguration();
+        var state = CreateState(automatic, automatic);
+        state.ManualPortText = "51396";
+        state.SetUseCustomPort(true);
+        state.SetManualPort(51396);
+
+        state.SetUseCustomPort(false);
+        state.SetManualPort(51396);
+
+        Assert.Null(state.PendingConfiguration.ManualPort);
+        Assert.False(state.HasPendingChanges);
+        Assert.Equal("51396", state.ManualPortText);
+    }
+
+    [Theory]
+    [InlineData("51396", true)]
+    [InlineData("513961", false)]
+    [InlineData("5139٦", false)]
+    [InlineData("5139\n", false)]
+    public void PortEditingAcceptsOnlyAtMostFiveAsciiDigits(string text, bool expected)
+    {
+        Assert.Equal(expected, ConnectionPortController.IsAllowedPortText(text));
+    }
+
+    [Fact]
     public void RefreshPreservesMissingPendingAdapterAndPreventsSavingIt()
     {
         var automatic = AutomaticConfiguration();
@@ -78,6 +105,94 @@ public sealed class ConnectionPageStateTests
         Assert.True(state.HasPendingChanges);
         Assert.False(state.IsPendingAdapterAvailable);
         Assert.Null(state.PendingAdapter);
+    }
+
+    [Fact]
+    public void MissingManualAdapterDoesNotMatchAnotherAdapterWithItsOldAddress()
+    {
+        var automatic = AutomaticConfiguration();
+        var candidate = CreateCandidate();
+        var replacement = candidate with { AdapterId = "different adapter" };
+        var state = CreateState(automatic, automatic, [candidate]);
+        state.SelectAdapter(candidate);
+
+        state.SetCandidates([replacement]);
+
+        Assert.False(state.IsPendingAdapterAvailable);
+        Assert.Null(state.PendingAdapter);
+    }
+
+    [Fact]
+    public void ChooserSelectsOnlyTheChosenAdapterWhenAddressesMatch()
+    {
+        var candidate = CreateCandidate();
+        var second = candidate with { AdapterId = "second adapter" };
+
+        var rows = ConnectionCandidateItem.Create([candidate, second], second);
+
+        Assert.Equal(second, Assert.Single(rows, row => row.IsSelected).Candidate);
+    }
+
+    [Fact]
+    public void ChooserKeepsTheSelectedAddressOnAnAdapterWithMultipleAddresses()
+    {
+        var automatic = AutomaticConfiguration();
+        var primary = CreateCandidate();
+        var secondary = primary with { Address = IPAddress.Parse("192.168.1.85") };
+        var state = CreateState(automatic, automatic, [primary, secondary]);
+
+        state.SelectAdapter(secondary);
+
+        Assert.Equal(secondary, state.PendingAdapter);
+        Assert.Equal(secondary.Address.ToString(), state.PendingConfiguration.ManualHostAddress);
+    }
+
+    [Fact]
+    public void ClearingRelayEndpointRevertsToSavedOfficialEndpoint()
+    {
+        var relay = AutomaticConfiguration() with { TransportMode = ConnectionTransportMode.Relay };
+        var state = CreateState(relay, relay);
+        state.SetCustomRelayEndpoint("https://relay.example");
+        Assert.True(state.HasPendingChanges);
+
+        state.SetCustomRelayEndpoint("");
+
+        Assert.False(state.HasPendingChanges);
+        Assert.Null(state.EffectiveRelayEndpoint);
+    }
+
+    [Fact]
+    public void EquivalentRelayEndpointDoesNotPromptForRestart()
+    {
+        var relay = AutomaticConfiguration() with
+        {
+            TransportMode = ConnectionTransportMode.Relay,
+            CustomRelayEndpoint = "https://relay.example"
+        };
+        var state = CreateState(relay, relay);
+
+        state.SetCustomRelayEndpoint("https://relay.example/");
+
+        Assert.False(state.HasPendingChanges);
+        Assert.Equal("https://relay.example", state.EffectiveRelayEndpoint);
+    }
+
+    [Fact]
+    public void SavingDirectSettingsDoesNotEraseAPreviouslySavedRelayEndpointDuringAnIncompleteEdit()
+    {
+        var relay = AutomaticConfiguration() with
+        {
+            TransportMode = ConnectionTransportMode.Relay,
+            CustomRelayEndpoint = "https://relay.example"
+        };
+        var state = CreateState(relay, relay);
+        state.SetCustomRelayEndpoint("https://");
+        Assert.False(state.IsRelayEndpointValid);
+
+        state.SetTransportMode(ConnectionTransportMode.DirectLan);
+
+        Assert.True(state.IsRelayEndpointValid);
+        Assert.Equal("https://relay.example", state.EffectiveRelayEndpoint);
     }
 
     [Fact]

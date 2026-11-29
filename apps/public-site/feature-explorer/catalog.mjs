@@ -759,22 +759,30 @@ export function permissionState(key, profile) {
       ? "Allowed"
       : "Blocked";
 }
+const normalizeSearch = (value) => value.normalize().toLowerCase();
+const featureSearchText = new Map(
+  features.map((feature) => [
+    feature,
+    normalizeSearch(
+      [
+        feature.title,
+        feature.summary,
+        ...feature.capabilities,
+        ...feature.limits,
+        ...feature.permissions.map((key) => permissions[key]),
+        ...Object.keys(feature.optional ?? {}).map((key) => permissions[key]),
+        ...Object.values(feature.optional ?? {}),
+      ].join(" "),
+    ),
+  ]),
+);
+
 export function getFeatures(state, query = "") {
-  const q = query.trim().toLocaleLowerCase();
+  const q = normalizeSearch(query.trim());
   return features.filter(
     (f) =>
       (state.goal === "all" || f.goals.includes(state.goal)) &&
-      (!q ||
-        [
-          f.title,
-          f.summary,
-          ...f.capabilities,
-          ...f.limits,
-          ...f.permissions.map((p) => permissions[p]),
-        ]
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(q)),
+      (!q || featureSearchText.get(f).includes(q)),
   );
 }
 export function cleanState(input = {}) {

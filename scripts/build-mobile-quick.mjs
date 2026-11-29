@@ -103,20 +103,19 @@ export function createFileFingerprint(filePaths, baseDirectory) {
     hash.update(relativePath);
     hash.update("\0");
 
-    if (!existsSync(filePath)) {
+    try {
+      const stats = statSync(filePath);
+      if (stats.isFile()) {
+        const contents = readFileSync(filePath);
+        hash.update(`file:${contents.length}\0`);
+        hash.update(contents);
+      } else {
+        hash.update("not-a-file");
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
       hash.update("missing");
-      hash.update("\0");
-      continue;
     }
-
-    const stats = statSync(filePath);
-    if (!stats.isFile()) {
-      hash.update("not-a-file");
-      hash.update("\0");
-      continue;
-    }
-
-    hash.update(readFileSync(filePath));
     hash.update("\0");
   }
 
@@ -137,6 +136,13 @@ export function createMobileQuickInputFingerprint(repositoryRoot, environment = 
   hash.update(`VOLTURA_AIR_HOSTED=${hostedValue}`);
   hash.update("\0");
   hash.update(`VOLTURA_AIR_HOSTED_CHANNEL=${hostedChannel}`);
+  hash.update("\0");
+  hash.update(`NODE_ENV=${environment.NODE_ENV ?? "production"}`);
+  hash.update("\0");
+  const viteVariables = Object.keys(environment)
+    .filter((name) => name.startsWith("VITE_"))
+    .sort();
+  hash.update(JSON.stringify(viteVariables.map((name) => [name, environment[name]])));
   return hash.digest("hex");
 }
 
@@ -212,6 +218,11 @@ function runViteBuild(
   }
 
   const generatedWebBuildId = readGeneratedWebBuildId(outputDirectory);
+  if (generatedWebBuildId !== webBuildId) {
+    throw new Error(
+      `The mobile build did not publish the expected web build ID in ${outputDirectory}.`,
+    );
+  }
   const outputFingerprint = createOutputFingerprint(outputDirectory);
   if (outputFingerprint === null) {
     throw new Error(`The mobile build produced no files in ${outputDirectory}.`);

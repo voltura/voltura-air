@@ -29,8 +29,9 @@ Wire shape: [protocol](protocol.md). Failure UX:
 
 - Default: rank active private IPv4 LAN adapters above VPN/tunnel/virtual
   adapters.
-- **Choose another adapter** saves adapter identity plus current IP, so DHCP
-  address changes keep the selection.
+- **Choose another adapter** saves adapter identity and the selected IP. The
+  host keeps that address while available and selects another address on the
+  same adapter if DHCP changes it.
 - Missing saved adapter: use the recommended adapter and warn.
 - Multiple adapters: neutral summary; chooser explains same-LAN requirement.
 - VPN/virtual selection: reachability warning.

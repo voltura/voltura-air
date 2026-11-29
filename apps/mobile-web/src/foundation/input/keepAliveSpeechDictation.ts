@@ -119,6 +119,13 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
       discardThrough: -1,
     };
     shared = current;
+    const markCaptureReady = () => {
+      if (!current.capturing) {
+        clearStartupTimer(current);
+        current.capturing = true;
+        current.destination?.state("listening");
+      }
+    };
     current.startupTimer = setTimeout(() => {
       if (shared !== current || current.capturing || current.ending) {
         return;
@@ -132,18 +139,14 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
       if (shared !== current || current.ending) {
         return;
       }
-      clearStartupTimer(current);
       session.record("audio-start");
-      current.capturing = true;
-      current.destination?.state("listening");
+      markCaptureReady();
     };
     recognition.onresult = (event) => {
       if (shared !== current || current.ending) {
         return;
       }
-      clearStartupTimer(current);
-      current.capturing = true;
-      current.destination?.state("listening");
+      markCaptureReady();
       const target = current.destination;
       const accepting = target?.enabled() && document.visibilityState !== "hidden";
       if (!accepting && target) {
@@ -173,7 +176,6 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
         }
         const text = result[0]?.transcript?.trim();
         if (text && current.destination === target && target?.enabled()) {
-          target.state("listening");
           target.text(`${text} `);
         }
       }

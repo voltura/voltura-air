@@ -8,7 +8,8 @@ internal static class UpdateProcessLauncher
     {
         try
         {
-            if (launch() is not null) return true;
+            using var process = launch();
+            if (process is not null) return true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException or UnauthorizedAccessException)
         {

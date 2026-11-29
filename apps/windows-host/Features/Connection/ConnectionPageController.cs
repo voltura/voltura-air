@@ -91,6 +91,7 @@ internal sealed class ConnectionPageController : IDisposable
         if (_disposed) return;
         _disposed = true;
         _webHost.RelayStatusChanged -= OnRelayStatusChanged;
+        _portInput.Detach();
     }
 
     public ConnectionPageView CreateView(bool preserveState = false)
@@ -136,6 +137,7 @@ internal sealed class ConnectionPageController : IDisposable
             return false;
         }
 
+        _portInput.Detach();
         _state = null;
         _page = null;
         return true;
@@ -430,13 +432,7 @@ internal sealed class ConnectionPageController : IDisposable
 
     private ConnectionConfiguration NormalizePendingConfiguration(ConnectionConfiguration pending)
     {
-        if (pending.TransportMode == ConnectionTransportMode.Relay)
-        {
-            pending = pending with
-            {
-                CustomRelayEndpoint = AppNetworkSettings.NormalizeRelayEndpoint(pending.CustomRelayEndpoint)
-            };
-        }
+        pending = pending with { CustomRelayEndpoint = _state?.EffectiveRelayEndpoint };
 
         if (pending.NetworkMode == NetworkSelectionMode.Manual && _state?.PendingAdapter is { } adapter)
         {

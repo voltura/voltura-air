@@ -54,6 +54,25 @@ test("reports a maintained Markdown document missing from the catalog", async ()
   );
 });
 
+test("ignores scratch and generated hosted files but finds local paths beginning with dots", async () => {
+  await withFixture(
+    {
+      "README.md": "See [missing](..guide.md).\n",
+      "docs/README.md": "[Root](../README.md)\n",
+      ".codex-temp/audit.md": "Temporary notes\n",
+      ".site-dev/setup.md": "Local setup\n",
+      "TestResults/crash.md": "Test output\n",
+      "apps/public-site/app/build.md": "Build output\n",
+      "apps/public-site/dev-app/index.html": "Build output\n",
+    },
+    async (root) => {
+      const result = await checkDocumentationMap({ root });
+      assert.deepEqual(result.errors, ["README.md links to missing local target: ..guide.md"]);
+      assert.deepEqual(result.requiredFiles, ["README.md"]);
+    },
+  );
+});
+
 test("reports broken local documentation links", async () => {
   await withFixture(
     {

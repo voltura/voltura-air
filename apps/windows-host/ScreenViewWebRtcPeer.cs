@@ -10,6 +10,7 @@ internal interface IScreenViewWebRtcPeer : IDisposable
     event EventHandler? KeyFrameRequested;
     Task Connected { get; }
     bool TransportStopped => false;
+    bool AudioTrackStopped => false;
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
     void ApplyAnswer(string answerSdp);
     bool TryAddRemoteCandidate(string candidate, string mid) => false;
@@ -118,6 +119,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     private bool _transportConnected;
     private bool _disposed;
     private int _transportStopped;
+    private int _audioTrackStopped;
 
     public ScreenViewWebRtcPeer(ScreenViewPeerConfiguration? peerConfiguration = null)
         : this(peerConfiguration, static endpoint => new TurnTlsBridge(endpoint))
@@ -269,6 +271,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
 
     public Task Connected => _connected.Task;
     public bool TransportStopped => Volatile.Read(ref _transportStopped) != 0;
+    public bool AudioTrackStopped => Volatile.Read(ref _audioTrackStopped) != 0;
 
     public async Task<string> CreateOfferAsync(CancellationToken cancellationToken)
     {
@@ -323,6 +326,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         lock (_gate)
         {
             return !_disposed &&
+                !TransportStopped &&
                 _eventsChannel > 0 &&
                 _eventsOpen &&
                 LibDataChannelNative.rtcGetBufferedAmount(_eventsChannel) <= 128 * 1024 &&
@@ -336,7 +340,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         if (packet.Length == 0 || packet.Length > 1275) return false;
         lock (_gate)
         {
-            if (_disposed || !_audioTrackOpen || LibDataChannelNative.rtcGetBufferedAmount(_audioTrack) > 64 * 1024) return false;
+            if (_disposed || TransportStopped || !_audioTrackOpen ||
+                LibDataChannelNative.rtcGetBufferedAmount(_audioTrack) > 64 * 1024) return false;
             EnsureSuccess(LibDataChannelNative.rtcSetTrackRtpTimestamp(_audioTrack, rtpTimestamp), "set the screen audio timestamp");
             return LibDataChannelNative.rtcSendMessage(_audioTrack, packet, packet.Length) >= 0;
         }
@@ -466,7 +471,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         lock (owner._gate)
         {
             if (id == owner._track) owner._trackOpen = true;
-            if (id == owner._audioTrack) owner._audioTrackOpen = true;
+            if (id == owner._audioTrack && !owner.AudioTrackStopped) owner._audioTrackOpen = true;
             if (id == owner._eventsChannel) owner._eventsOpen = true;
             owner.TryCompleteConnected();
         }
@@ -490,7 +495,12 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         {
             if (_disposed) return;
             audioStopped = id == _audioTrack;
-            if (audioStopped) _audioTrackOpen = false;
+            if (audioStopped)
+            {
+                if (_audioTrackStopped != 0) return;
+                Volatile.Write(ref _audioTrackStopped, 1);
+                _audioTrackOpen = false;
+            }
             else if (id == _track) _trackOpen = false;
             else if (id == _eventsChannel) _eventsOpen = false;
             else return;

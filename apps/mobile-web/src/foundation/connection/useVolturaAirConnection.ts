@@ -210,7 +210,7 @@ export function useVolturaAirConnection() {
     pending: pendingDiagnostics,
     requestDiagnostics,
     snapshot: diagnosticsSnapshot,
-  } = useDiagnostics(state, connectionEpoch, send);
+  } = useDiagnostics(state, connectionEpoch, diagnosticsPermission, send);
   useConnectionPersistence({
     activePcId,
     clientId,

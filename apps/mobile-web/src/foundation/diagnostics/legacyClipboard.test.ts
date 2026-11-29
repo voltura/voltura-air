@@ -57,4 +57,23 @@ describe("legacy clipboard ownership", () => {
     expect(document.activeElement).toBe(button);
     expect(dialog.querySelector("textarea")).toBeNull();
   });
+
+  it("keeps a successful copy when the previous field changes to a non-selectable input", async () => {
+    vi.stubGlobal("navigator", {});
+    const input = document.createElement("input");
+    input.value = "123";
+    document.body.append(input);
+    input.focus();
+    input.setSelectionRange(0, 2);
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: () => {
+        input.type = "number";
+        return true;
+      },
+    });
+    await expect(copyTextToClipboard("sample")).resolves.toBe("copied");
+    expect(document.activeElement).toBe(input);
+    expect(document.querySelector("textarea")).toBeNull();
+  });
 });

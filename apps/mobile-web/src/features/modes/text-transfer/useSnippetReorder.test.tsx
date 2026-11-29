@@ -1,18 +1,26 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SavedTextSnippet } from "../../../foundation/settings/textSnippets";
+import {
+  saveTextSnippets,
+  textSnippetsKey,
+  type SavedTextSnippet,
+} from "../../../foundation/settings/textSnippets";
+import { SavedTextSnippets } from "./SavedTextSnippets";
 import { useSnippetReorder } from "./useSnippetReorder";
 
 const initial = [
   { id: "a", name: "Alpha", text: "First" },
   { id: "b", name: "Beta", text: "Second" },
 ];
-function Harness() {
+function Harness({
+  mode = "text-transfer-mode",
+  onLoad,
+}: { mode?: string; onLoad?: (id: string) => void } = {}) {
   const [snippets, setSnippets] = useState<SavedTextSnippet[]>(initial);
   const reorder = useSnippetReorder({ clientId: "reorder-regression", snippets, setSnippets });
   return (
-    <div className="text-transfer-mode">
+    <div className={mode}>
       <ul className="saved-snippets">
         {snippets.map((snippet) => (
           <li
@@ -24,7 +32,7 @@ function Harness() {
             onTouchCancel={reorder.cancelSnippetDrag}
             onClickCapture={reorder.suppressSnippetClick}
           >
-            <button>{snippet.name}</button>
+            <button onClick={() => onLoad?.(snippet.id)}>{snippet.name}</button>
           </li>
         ))}
       </ul>
@@ -138,3 +146,85 @@ it.each(["Rename", "Add", "Delete"])(
     expect(screen.getByText("idle")).toBeTruthy();
   },
 );
+
+it("scrolls the Get text workspace when its snippets pane has no scroll of its own", () => {
+  vi.useFakeTimers();
+  render(<Harness mode="clipboard-read-mode" />);
+  const card = screen.getByRole("button", { name: "Alpha" }).closest("li")!;
+  const workspace = card.closest<HTMLElement>(".clipboard-read-mode")!;
+  workspace.scrollTop = 20;
+  fireEvent.touchStart(card, { touches: [touch()] });
+  fireEvent.touchMove(card, { touches: [{ ...touch(), clientY: 70 }] });
+  expect(workspace.scrollTop).toBe(50);
+});
+
+it("ignores a drop target from another snippet list", () => {
+  vi.useFakeTimers();
+  render(
+    <>
+      <Harness />
+      <ul className="saved-snippets">
+        <li data-snippet-id="b">Unrelated list</li>
+      </ul>
+    </>,
+  );
+  const card = screen.getByRole("button", { name: "Alpha" }).closest("li")!;
+  const pane = card.closest("ul")!;
+  vi.spyOn(pane.lastElementChild!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 120, 100, 60),
+  );
+  const elementFromPoint = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => screen.getByText("Unrelated list"),
+  });
+  try {
+    fireEvent.touchStart(card, { touches: [touch()] });
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    fireEvent.touchMove(card, { touches: [{ ...touch(), clientY: 130 }] });
+    expect(pane.firstElementChild).toBe(card);
+  } finally {
+    if (elementFromPoint) {
+      Object.defineProperty(document, "elementFromPoint", elementFromPoint);
+    } else {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  }
+});
+
+it("suppresses a delayed touch click while allowing keyboard or assistive activation", () => {
+  vi.useFakeTimers();
+  const onLoad = vi.fn();
+  render(<Harness onLoad={onLoad} />);
+  const button = screen.getByRole("button", { name: "Alpha" });
+  const card = button.closest("li")!;
+  fireEvent.touchStart(card, { touches: [touch()] });
+  fireEvent.touchMove(card, { touches: [{ ...touch(), clientY: 70 }] });
+  fireEvent.touchEnd(card, { changedTouches: [touch()] });
+  fireEvent.click(button, { detail: 1 });
+  expect(onLoad).not.toHaveBeenCalled();
+  fireEvent.click(button, { detail: 0 });
+  expect(onLoad).toHaveBeenCalledExactlyOnceWith("a");
+});
+
+it("cancels a snippet long press when the user collapses its list", () => {
+  vi.useFakeTimers();
+  const clientId = "collapse-reorder-regression";
+  saveTextSnippets(clientId, initial);
+  try {
+    render(<SavedTextSnippets clientId={clientId} draft="" initiallyOpen onLoadSnippet={vi.fn()} />);
+    const card = screen.getByRole("button", { name: "Alpha" }).closest("li")!;
+    const details = card.closest("details")!;
+    fireEvent.touchStart(card, { touches: [touch()] });
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(card.classList.contains("snippet-dragging")).toBe(false);
+  } finally {
+    localStorage.removeItem(textSnippetsKey(clientId));
+  }
+});

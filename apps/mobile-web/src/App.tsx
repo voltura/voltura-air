@@ -1291,7 +1291,7 @@ export function App() {
                 : 0
             }
             onRemoteUtilityPanelOpenChange={setIsRemoteUtilityPanelOpen}
-            onTextTransferBack={() => selectModeTabWithPresentationGuard("trackpad", "selector")}
+            onBackToTrackpad={() => selectModeTabWithPresentationGuard("trackpad", "selector")}
             remoteSettings={remoteSettings}
             shouldShowSplitMode={shouldShowSplitMode}
             showTrackpadCompactModeSelector={showTrackpadCompactModeSelector}
@@ -1309,6 +1309,7 @@ export function App() {
                   />
                   {isModeSelectorOpen && modeSelectorAnchor === "trackpad" && (
                     <ModeSelector
+                      triggerRef={trackpadCompactModeButtonRef}
                       modeTabs={modeTabs}
                       remoteMode={remoteSettings.mode}
                       tab={tab}

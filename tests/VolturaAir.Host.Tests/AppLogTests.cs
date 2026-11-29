@@ -101,6 +101,43 @@ public sealed class AppLogTests
     }
 
     [Fact]
+    public void ReadKeepsNewestTimestampedEntriesWhenWritesArriveOutOfOrder()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new AppLogFileStore(folder.Path, () => 30, () => TestNow);
+        store.Append(TestNow, new AppLogEntry("host_action", "windows_host", Action: "newest-first"));
+        store.Append(TestNow.AddMinutes(-2), new AppLogEntry("host_action", "windows_host", Action: "late-older"));
+        store.Append(TestNow, new AppLogEntry("host_action", "windows_host", Action: "newest-second"));
+
+        var result = store.Read(new AppLogQuery(DateOnly.MinValue, DateOnly.MaxValue, MaxEntries: 2));
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.Truncated);
+        Assert.Equal(["newest-first", "newest-second"], result.Entries.Select(entry => entry.Action));
+    }
+
+    [Fact]
+    public void ReadSkipsIncompleteRecordsWithoutDroppingValidNeighbors()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new AppLogFileStore(folder.Path, () => 30, () => TestNow);
+        var path = Path.Combine(folder.Path, "app-log-2026-07-13.jsonl");
+        File.WriteAllLines(path,
+        [
+            "{}",
+            "{\"event\":\"host_action\",\"source\":\"windows_host\"}",
+            "{\"timestampUtc\":\"2026-07-13T10:00:00Z\",\"event\":\"host_action\",\"source\":\" \"}",
+            "{\"timestampUtc\":\"2026-07-13T10:00:00Z\",\"source\":\"windows_host\"}"
+        ]);
+        store.Append(TestNow, new AppLogEntry("host_action", "windows_host", Action: "valid"));
+
+        var result = store.Read(new AppLogQuery(DateOnly.MinValue, DateOnly.MaxValue));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("valid", Assert.Single(result.Entries).Action);
+    }
+
+    [Fact]
     public void WritesUtcFileNamesAndReadsLegacyLocalizedNames()
     {
         using var folder = new TemporaryFolder();
@@ -255,6 +292,30 @@ public sealed class AppLogTests
     }
 
     [Fact]
+    public async Task FailedDiagnosticsSinkDoesNotBreakCallersOrStopTheWriter()
+    {
+        using var folder = new TemporaryFolder();
+        var writes = 0;
+        await using var log = new AppLog(
+            () => true,
+            () => 30,
+            () => TestNow,
+            folder.Path,
+            appendLine: (path, line) =>
+            {
+                if (Interlocked.Increment(ref writes) == 1) throw new IOException("First append failed.");
+                File.AppendAllText(path, line + Environment.NewLine);
+            },
+            reportWriteFailure: _ => throw new IOException("Diagnostics sink failed."));
+
+        log.Write(new AppLogEntry("host_action", "windows_host", Action: "first"));
+        log.Write(new AppLogEntry("host_action", "windows_host", Action: "second"));
+        await log.FlushAsync();
+
+        Assert.Equal("second", Assert.Single(log.Read(new AppLogQuery(DateOnly.MinValue, DateOnly.MaxValue)).Entries).Action);
+    }
+
+    [Fact]
     public async Task FullWriteQueueDropsWithoutBlockingAndRecordsBackpressure()
     {
         using var folder = new TemporaryFolder();
@@ -327,6 +388,21 @@ public sealed class AppLogTests
         var result = await observed.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
         Assert.Equal("event-read", Assert.Single(result.Entries).Action);
+    }
+
+    [Fact]
+    public async Task FailedChangedSubscriberDoesNotPreventOtherSubscribersFromRefreshing()
+    {
+        using var folder = new TemporaryFolder();
+        await using var log = new AppLog(() => true, () => 30, () => TestNow, folder.Path, reportWriteFailure: _ => { });
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.Changed += (_, _) => throw new InvalidOperationException("Subscriber failed.");
+        log.Changed += (_, _) => observed.TrySetResult();
+
+        log.Write(new AppLogEntry("host_action", "windows_host", Action: "notify"));
+        await log.FlushAsync();
+
+        Assert.True(observed.Task.IsCompletedSuccessfully);
     }
 
     private static AppLog CreateLog(TemporaryFolder folder, bool enabled = true, int maxAgeDays = 30)

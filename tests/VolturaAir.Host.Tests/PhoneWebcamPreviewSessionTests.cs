@@ -5,6 +5,17 @@ namespace VolturaAir.Host.Tests;
 
 public sealed class PhoneWebcamPreviewSessionTests
 {
+    [Fact]
+    public void PreviewValidatesNegotiatedFormatEvenWhenTheBufferSizeWouldMatch()
+    {
+        const ulong landscape = (1920UL << 32) | 1080;
+        const ulong portrait = (1080UL << 32) | 1920;
+
+        PhoneWebcamPreviewSession.ValidateCaptureType(VideoFormatGuids.NV12, landscape);
+        Assert.Throws<InvalidOperationException>(() => PhoneWebcamPreviewSession.ValidateCaptureType(VideoFormatGuids.NV12, portrait));
+        Assert.Throws<InvalidOperationException>(() => PhoneWebcamPreviewSession.ValidateCaptureType(Guid.Empty, landscape));
+    }
+
     [Theory]
     [InlineData("Voltura Air Webcam", 3)]
     [InlineData("Voltura Air Webcam (Windows Virtual Camera)", 2)]

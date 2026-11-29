@@ -6,7 +6,11 @@ import {
   type SpeechDestination,
 } from "./keepAliveSpeechDictation";
 
-export function useSpeechDictation(sendText: (text: string) => void, enabled = true) {
+export function useSpeechDictation(
+  sendText: (text: string) => void,
+  enabled = true,
+  sessionKey?: number,
+) {
   const [dictationText, setDictationText] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -16,6 +20,7 @@ export function useSpeechDictation(sendText: (text: string) => void, enabled = t
   const [requested, setRequested] = useState(false);
   const activeRef = useRef(false);
   const enabledRef = useRef(enabled);
+  const sessionKeyRef = useRef(sessionKey);
   const sendTextRef = useRef(sendText);
   const canUseSpeech = Boolean(window.SpeechRecognition ?? window.webkitSpeechRecognition);
 
@@ -47,10 +52,11 @@ export function useSpeechDictation(sendText: (text: string) => void, enabled = t
   useLayoutEffect(() => {
     enabledRef.current = enabled;
     sendTextRef.current = sendText;
-    if (!enabled) {
+    if (!enabled || sessionKeyRef.current !== sessionKey) {
       pauseSpeechDestination(destination);
     }
-  }, [enabled, sendText, destination]);
+    sessionKeyRef.current = sessionKey;
+  }, [enabled, sendText, destination, sessionKey]);
 
   useLayoutEffect(
     () => () => {

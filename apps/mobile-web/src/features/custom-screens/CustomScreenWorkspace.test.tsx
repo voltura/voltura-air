@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import type { ClientMessage, CustomScreenDefinition } from "../../foundation/protocol/messages";
@@ -151,7 +151,7 @@ describe("CustomScreenWorkspace", () => {
     },
   );
 
-  it.each(["revoked", "collapse", "pagehide"])(
+  it.each(["revoked", "collapse", "pagehide", "fullscreen"])(
     "releases a custom trackpad button on %s",
     (reason) => {
       const send = vi.fn();
@@ -167,6 +167,8 @@ describe("CustomScreenWorkspace", () => {
         fireEvent.click(screen.getByRole("button", { name: "Gyro pointer" }));
       } else if (reason === "pagehide") {
         fireEvent(window, new Event("pagehide"));
+      } else if (reason === "fullscreen") {
+        fireEvent.click(screen.getByRole("button", { name: "Expand Gyro pointer" }));
       } else {
         const next = structuredClone(initial);
         next.sections[0]!.trackpadEnabled = false;
@@ -177,6 +179,24 @@ describe("CustomScreenWorkspace", () => {
       );
     },
   );
+
+  it("keeps confirmation for a repeat-configured custom action", () => {
+    vi.useFakeTimers();
+    const invoke = vi.fn();
+    const protectedScreen = structuredClone(definition);
+    protectedScreen.sections[0]!.buttons[1]!.confirmation = "confirm";
+    render(workspace(invoke, { definition: protectedScreen }));
+    const button = screen.getByRole("button", { name: "Volume up" });
+    fireEvent.pointerDown(button, { button: 0, pointerId: 8 });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    fireEvent.pointerUp(button, { pointerId: 8 });
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Volume up" }));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("screen.media", "revision.one", "button.volume");
+  });
 
   it("preserves a repeating custom action when another pointer presses it", () => {
     vi.useFakeTimers();

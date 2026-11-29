@@ -6,6 +6,16 @@ namespace VolturaAir.Host.Tests;
 public sealed class JsonRpcConnectionLifetimeTests
 {
     [Fact]
+    public async Task StdioRecordMayFillTheEntireLimitBeforeCrLfDelimiter()
+    {
+        string record = new('x', StdioJsonLineTransport.MaximumRecordCharacters);
+        await using var transport = new StdioJsonLineTransport(new StringReader(record + "\r\nnext\n"), new StringWriter());
+
+        Assert.Equal(record, await transport.ReadLineAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("next", await transport.ReadLineAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task RequestDeadlineIncludesABlockedTransportWrite()
     {
         await using var transport = new BlockedTransport();

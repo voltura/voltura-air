@@ -1655,7 +1655,7 @@ describe("App header and mode navigation", () => {
     ).toBe("true");
   });
 
-  it("opens the configured mode from the main Remote quick-menu choice", () => {
+  it("opens the configured mode from the main Remote quick-menu choice", async () => {
     localStorage.setItem(
       "voltura-air.remoteSettings.client-a.pc-a",
       JSON.stringify({ mode: "kodi" }),
@@ -1667,7 +1667,7 @@ describe("App header and mode navigation", () => {
     fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Remote" }));
 
     expect(document.querySelector(".app-shell")?.classList).toContain("remote-active");
-    expect(screen.getByRole("button", { name: "Power menu" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Power menu" })).toBeTruthy();
     expect(
       JSON.parse(localStorage.getItem("voltura-air.remoteSettings.client-a.pc-a") ?? "{}"),
     ).toMatchObject({ mode: "kodi" });
@@ -1754,13 +1754,13 @@ describe("App header and mode navigation", () => {
     });
   });
 
-  it("omits feature context for ambiguous non-media Remote shortcuts", () => {
+  it("omits feature context for ambiguous non-media Remote shortcuts", async () => {
     const send = vi.fn();
     mockConnection({ send });
     render(<App />);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remote" }).at(-1)!);
-    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browser back" }));
 
     expect(send).toHaveBeenCalledExactlyOnceWith({
       type: "keyboard.special",
@@ -1769,13 +1769,15 @@ describe("App header and mode navigation", () => {
     });
   });
 
-  it("labels the Remote mini trackpad as trackpad input", () => {
+  it("labels the Remote mini trackpad as trackpad input", async () => {
     const send = vi.fn();
     mockConnection({ send });
     render(<App />);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remote" }).at(-1)!);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Mini trackpad" }), { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Mini trackpad" }), {
+      key: "Enter",
+    });
 
     expect(send).toHaveBeenCalledExactlyOnceWith({
       type: "pointer.button",
@@ -1911,13 +1913,13 @@ describe("App header and mode navigation", () => {
     expect(screen.getByRole("button", { name: "Change mode" })).toBeTruthy();
   });
 
-  it("hides the bottom mode row and keeps the header selector available while remote Functions is open", () => {
+  it("hides the bottom mode row and keeps the header selector available while remote Functions is open", async () => {
     render(<App />);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remote" }).at(-1)!);
     expect(document.querySelector(".bottom-mode-tabs")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Fn" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fn" }));
 
     const appShell = document.querySelector(".app-shell");
     expect(appShell?.classList.contains("remote-utility-open")).toBe(true);
@@ -2307,7 +2309,7 @@ describe("Text transfer feedback", () => {
         "First",
       ]);
       expect(screen.getByText("First moved to position 2.")).toBeTruthy();
-      fireEvent.click(firstButton);
+      fireEvent.click(firstButton, { detail: 1 });
       expect((editor as HTMLTextAreaElement).value).toBe("Second text");
 
       fireEvent.touchStart(firstButton, { touches: [{ identifier: 7, clientX: 20, clientY: 20 }] });

@@ -29,12 +29,11 @@ internal sealed class WindowsClipboardTextReader : IClipboardTextReader
 
     private static ClipboardTextReadResult ReadTextOnDispatcher()
     {
-        if (!System.Windows.Clipboard.ContainsText())
+        if (!System.Windows.Clipboard.TryGetData<string>(System.Windows.DataFormats.UnicodeText, out var text))
         {
             return Failed("VAIR-CLIPBOARD-NO-TEXT", "The PC clipboard does not contain text.");
         }
 
-        var text = System.Windows.Clipboard.GetText();
         if (text.Length > TextTransferLimits.MaxTextLength)
         {
             return Failed("VAIR-CLIPBOARD-TEXT-TOO-LONG", $"PC clipboard text is too long. Get text from PC supports up to {TextTransferLimits.MaxTextLength:N0} characters.");

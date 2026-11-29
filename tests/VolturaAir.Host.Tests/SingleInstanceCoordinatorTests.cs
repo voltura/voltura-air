@@ -37,4 +37,29 @@ public sealed class SingleInstanceCoordinatorTests
         using var replacement = SingleInstanceCoordinator.TryAcquire(mutexName, activationEventName, () => { });
         Assert.NotNull(replacement);
     }
+
+    [Fact]
+    public void ActivationEventCreationFailureReleasesTheOwnedMutex()
+    {
+        var uniqueId = Guid.NewGuid().ToString("N");
+        var mutexName = $@"Local\VolturaAir.Host.Tests.Instance.{uniqueId}";
+        var eventName = $@"Local\VolturaAir.Host.Tests.Activate.{uniqueId}";
+        using var keepMutexAlive = new Mutex(initiallyOwned: false, mutexName);
+        using (var incompatibleActivationEvent = new Mutex(initiallyOwned: false, eventName))
+        {
+            Assert.Throws<WaitHandleCannotBeOpenedException>(
+                () => SingleInstanceCoordinator.TryAcquire(mutexName, eventName, static () => { }));
+        }
+
+        var acquired = false;
+        var replacement = new Thread(() =>
+        {
+            using var instance = SingleInstanceCoordinator.TryAcquire(mutexName, eventName, static () => { });
+            acquired = instance is not null;
+        });
+        replacement.Start();
+
+        Assert.True(replacement.Join(TimeSpan.FromSeconds(3)));
+        Assert.True(acquired);
+    }
 }

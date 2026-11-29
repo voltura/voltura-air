@@ -358,6 +358,24 @@ public sealed partial class HostUiLayoutTests
     }
 
     [Fact]
+    public void WrapMeasuresTheGapAfterAZeroHeightRow()
+    {
+        RunOnStaThread(() =>
+        {
+            var panel = new SpacingWrapPanel { VerticalSpacing = 12 };
+            panel.Children.Add(new Border { Width = 60, Height = 0 });
+            var second = new Border { Width = 60, Height = 20 };
+            panel.Children.Add(second);
+
+            panel.Measure(new WpfSize(100, double.PositiveInfinity));
+            panel.Arrange(new WpfRect(0, 0, 100, panel.DesiredSize.Height));
+
+            Assert.Equal(32, panel.DesiredSize.Height);
+            Assert.Equal(12, second.TranslatePoint(new WpfPoint(), panel).Y);
+        });
+    }
+
+    [Fact]
     public void SettingsCheckBoxFactoryDefaultsToContentWidthAndSupportsSizingOverrides()
     {
         RunOnStaThread(() =>

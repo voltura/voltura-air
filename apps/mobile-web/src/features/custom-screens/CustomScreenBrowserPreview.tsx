@@ -38,6 +38,10 @@ export function CustomScreenBrowserPreview({
   controlDepth: boolean;
   screenId: string;
 }) {
+  return <SavedScreenPreview key={screenId} controlDepth={controlDepth} screenId={screenId} />;
+}
+
+function SavedScreenPreview({ controlDepth, screenId }: { controlDepth: boolean; screenId: string }) {
   const [definition, setDefinition] = useState<CustomScreenDefinition | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,11 +57,17 @@ export function CustomScreenBrowserPreview({
         }
 
         const message = parseServerMessage(await response.text());
-        if (message?.type !== "custom.screen.get.result" || !message.succeeded || !message.screen) {
+        if (
+          message?.type !== "custom.screen.get.result" ||
+          !message.succeeded ||
+          message.screen?.id !== screenId
+        ) {
           throw new Error("The custom-screen preview response was invalid.");
         }
 
-        setDefinition(message.screen);
+        if (!abort.signal.aborted) {
+          setDefinition(message.screen);
+        }
       })
       .catch((reason: unknown) => {
         if (!abort.signal.aborted) {

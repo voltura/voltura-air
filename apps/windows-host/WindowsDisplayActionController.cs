@@ -162,7 +162,7 @@ internal sealed partial class WindowsDisplayActionController(
             return new SystemPowerExecutionResult(false);
         }
 
-        var succeeded = SendNotifyMessage(HwndBroadcast, WmSysCommand, new nint(ScScreenSave), nint.Zero);
+        var succeeded = WindowNativeMethods.SendNotifyMessage(HwndBroadcast, WmSysCommand, new nint(ScScreenSave), nint.Zero);
         return succeeded
             ? SystemPowerExecutionResult.Success
             : new SystemPowerExecutionResult(false, Marshal.GetLastWin32Error());
@@ -553,10 +553,6 @@ internal sealed partial class WindowsDisplayActionController(
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
-
-    [LibraryImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SendNotifyMessage(nint hWnd, uint message, nint wParam, nint lParam);
 
     [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

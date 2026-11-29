@@ -10,6 +10,7 @@ internal sealed class TrayNotificationPresenter(
 {
     private TrayNotification? _current;
     private TrayNotification? _deferred;
+    private DispatcherOperation? _pendingClick;
     private bool _completingClick;
     private bool _disposed;
 
@@ -63,8 +64,9 @@ internal sealed class TrayNotificationPresenter(
 
         _current = null;
         _completingClick = true;
-        _ = dispatcher.BeginInvoke(() =>
+        _pendingClick = dispatcher.BeginInvoke(() =>
         {
+            _pendingClick = null;
             try
             {
                 notification.Action?.Invoke();
@@ -96,6 +98,8 @@ internal sealed class TrayNotificationPresenter(
         }
 
         _disposed = true;
+        _ = _pendingClick?.Abort();
+        _pendingClick = null;
         _current = null;
         _deferred = null;
         Available = null;

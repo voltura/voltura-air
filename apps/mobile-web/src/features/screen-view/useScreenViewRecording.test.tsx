@@ -162,6 +162,27 @@ describe("useScreenViewRecording", () => {
     await waitFor(() => expect(hook.result.current.presentation.phase).toBe("ready"));
     return { ...hook, source };
   }
+
+  it("retires recorder callbacks once its stored file is ready", async () => {
+    const { result } = await readyRecording();
+    act(() => FakeMediaRecorder.instances.at(-1)!.emitError());
+    expect(result.current.presentation.phase).toBe("ready");
+    expect(storage.remove).not.toHaveBeenCalled();
+  });
+
+  it("advances elapsed time before the browser emits its first recording chunk", async () => {
+    vi.useFakeTimers();
+    const source = sourceStream();
+    const { result } = renderHook(() => useScreenViewRecording());
+    await act(async () => {
+      await result.current.start(source.stream, false);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(storage.writable.write).not.toHaveBeenCalled();
+    expect(result.current.presentation.elapsedMs).toBe(4_000);
+    await act(() => result.current.discard());
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it.each(["write", "close", "commit"])(
     "bounds a stalled final %s and rejects its late completion",
     async (boundary) => {

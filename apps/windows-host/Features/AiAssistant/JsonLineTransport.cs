@@ -14,7 +14,8 @@ internal sealed class StdioJsonLineTransport : IJsonLineTransport
     private readonly TextReader _reader;
     private readonly TextWriter _writer;
     private readonly char[] _readBuffer = new char[4096];
-    private readonly StringBuilder _pending = new();
+    private const int MaximumRetainedRecordCapacity = 64 * 1024;
+    private StringBuilder _pending = new();
     private int _readOffset;
     private int _readCount;
 
@@ -31,8 +32,14 @@ internal sealed class StdioJsonLineTransport : IJsonLineTransport
             for (int index = _readOffset; index < _readCount; index++)
             {
                 if (_readBuffer[index] != '\n') continue;
-                AppendBounded(_readBuffer.AsSpan(_readOffset, index - _readOffset));
+                var segment = _readBuffer.AsSpan(_readOffset, index - _readOffset);
                 _readOffset = index + 1;
+                if (_pending.Length == 0)
+                {
+                    return new string(segment is [.., '\r'] ? segment[..^1] : segment);
+                }
+
+                AppendBounded(segment);
                 return TakePendingLine();
             }
 
@@ -55,8 +62,14 @@ internal sealed class StdioJsonLineTransport : IJsonLineTransport
 
     private void AppendBounded(ReadOnlySpan<char> value)
     {
-        if (_pending.Length > MaximumRecordCharacters - value.Length)
+        if (value.IsEmpty) return;
+
+        var remaining = MaximumRecordCharacters - _pending.Length;
+        if (value.Length > remaining && (value.Length != remaining + 1 || value[^1] != '\r'))
+        {
+            _pending = new StringBuilder();
             throw new CodexCompatibilityException("A Codex app-server response exceeded Voltura Air's record limit.");
+        }
         _pending.Append(value);
     }
 
@@ -64,7 +77,14 @@ internal sealed class StdioJsonLineTransport : IJsonLineTransport
     {
         if (_pending.Length > 0 && _pending[^1] == '\r') _pending.Length--;
         string line = _pending.ToString();
-        _pending.Clear();
+        if (_pending.Capacity > MaximumRetainedRecordCapacity)
+        {
+            _pending = new StringBuilder();
+        }
+        else
+        {
+            _pending.Clear();
+        }
         return line;
     }
 

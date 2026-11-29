@@ -35,10 +35,19 @@ const runtimeProperties = [
   "--app-gradient-primary",
 ] as const;
 let applyRevision = 0;
+let generatedPalette: CachedAccentPalette | null = null;
 
-export function applyAccentColor(seed: string | null, theme: ResolvedTheme): void {
+export async function applyAccentColor(
+  seed: string | null,
+  theme: ResolvedTheme,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) {
+    return;
+  }
   const revision = ++applyRevision;
   if (!seed) {
+    generatedPalette = null;
     clearRuntimePalette();
     removeLocalStorage(accentCacheKey);
     return;
@@ -48,19 +57,23 @@ export function applyAccentColor(seed: string | null, theme: ResolvedTheme): voi
   if (!normalized) {
     return;
   }
+  if (generatedPalette?.seed === normalized) {
+    applyPalette(generatedPalette[theme]);
+    return;
+  }
 
-  void import("./accentPalette").then(({ createAccentPalette }) => {
-    if (revision !== applyRevision) {
-      return;
-    }
-    const cache: CachedAccentPalette = {
-      seed: normalized,
-      dark: createAccentPalette(normalized, "dark"),
-      light: createAccentPalette(normalized, "light"),
-    };
-    writeLocalStorage(accentCacheKey, JSON.stringify(cache));
-    applyPalette(cache[theme]);
-  });
+  const { createAccentPalette } = await import("./accentPalette");
+  if (signal?.aborted || revision !== applyRevision) {
+    return;
+  }
+  const cache: CachedAccentPalette = {
+    seed: normalized,
+    dark: createAccentPalette(normalized, "dark"),
+    light: createAccentPalette(normalized, "light"),
+  };
+  generatedPalette = cache;
+  writeLocalStorage(accentCacheKey, JSON.stringify(cache));
+  applyPalette(cache[theme]);
 }
 
 export function loadCachedAccentColor(): string | null {

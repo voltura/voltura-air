@@ -12,8 +12,8 @@
     if (!input || !value || !pills) return;
 
     let tags = [];
-    const addTags = (candidate) => {
-      splitTags(candidate).forEach((tag) => {
+    const addTags = (candidates) => {
+      candidates.forEach((tag) => {
         if (!tags.some((existing) => existing.toLocaleLowerCase() === tag.toLocaleLowerCase())) {
           tags.push(tag);
         }
@@ -43,12 +43,18 @@
     };
 
     const commit = () => {
-      addTags(input.value);
+      const countBefore = tags.length;
+      addTags(splitTags(input.value));
       input.value = "";
-      render();
+      if (tags.length !== countBefore) render();
     };
 
-    addTags(value.value);
+    addTags(
+      value.value
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    );
     render();
     input.addEventListener("keydown", (event) => {
       if (event.isComposing || event.keyCode === 229) return;

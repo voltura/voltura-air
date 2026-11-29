@@ -45,6 +45,7 @@ export function SavedTextSnippets({
     cancelSnippetDrag,
     finishSnippetDrag,
     moveSnippet,
+    resetDrag,
     snippetDragOffsetY,
     snippetReorderFeedback,
     startSnippetLongPress,
@@ -112,7 +113,11 @@ export function SavedTextSnippets({
         className="saved-snippets"
         open={snippetsOpen}
         onToggle={(event) => {
-          setSnippetsOpen(event.currentTarget.open);
+          const open = event.currentTarget.open;
+          if (!open) {
+            resetDrag();
+          }
+          setSnippetsOpen(open);
         }}
       >
         <summary className="saved-snippets-heading">

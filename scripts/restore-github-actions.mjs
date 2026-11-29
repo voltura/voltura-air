@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,9 +16,11 @@ export async function restoreGithubActions({
   read = readFile,
   readDirectory = readdir,
   remove = rm,
-  inspect = stat,
+  inspect: inspectPath = lstat,
   createId = randomUUID,
 } = {}) {
+  // NTFS file IDs can be wider than the integer precision of a Number.
+  const inspect = (filePath) => inspectPath(filePath, { bigint: true });
   const workflowNames = (await readDirectory(sourceDirectory))
     .filter((name) => /\.ya?ml$/u.test(name))
     .sort();
@@ -173,9 +175,10 @@ async function removeOwnedPath(
   let removalAttempted = false;
   try {
     const quarantinedIdentity = await inspect(quarantinePath);
-    const contentsMatch =
-      expectedContents === undefined || (await read(quarantinePath)).equals(expectedContents);
-    if (!sameFileIdentity(quarantinedIdentity, identity) || !contentsMatch) {
+    if (
+      !sameFileIdentity(quarantinedIdentity, identity) ||
+      (expectedContents !== undefined && !(await read(quarantinePath)).equals(expectedContents))
+    ) {
       throw new Error(`Refusing to remove concurrently changed ${label}.`);
     }
     removalAttempted = true;

@@ -475,7 +475,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         {
             AppPermissionSettings.Save(originalPermissions with { AllowScreenViewing = true });
             var capture = new AdaptiveCaptureSource();
-            var peer = new AdaptivePeer(true);
+            var peer = new AdaptivePeer(true) { RejectFirstUnavailableAudio = true };
             var audio = new FailingAudioCaptureFactory();
             await using var fixture = await WebHostFixture.StartAsync(
                 screenViewCapture: capture,
@@ -488,6 +488,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
             await StartAndAnswerAsync(control, reconnectKey, "screen-audio-failure");
             await audio.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
             await peer.AudioUnavailable.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(2, Volatile.Read(ref peer.UnavailableAudioAttempts));
             await peer.AcceptedFrame.Task.WaitAsync(TimeSpan.FromSeconds(2));
             await AssertControlHealthyAsync(control);
 
@@ -1065,6 +1066,8 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
     {
         public TimeSpan OfferDelay { get; init; }
         public bool TrackVideoSends { get; init; }
+        public bool RejectFirstUnavailableAudio { get; init; }
+        public int UnavailableAudioAttempts;
         private readonly Queue<bool> _sendResults = new(sendResults);
         public event EventHandler? Stopped;
         public event EventHandler? AudioStopped;
@@ -1092,7 +1095,11 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         public bool TrySendOpus(byte[] packet, uint rtpTimestamp) => packet.Length > 0 && rtpTimestamp > 0;
         public bool TrySendEvent(byte[] eventBytes)
         {
-            if (eventBytes is [7, 0, ..]) AudioUnavailable.TrySetResult();
+            if (eventBytes is [7, 0, ..])
+            {
+                if (Interlocked.Increment(ref UnavailableAudioAttempts) == 1 && RejectFirstUnavailableAudio) return false;
+                AudioUnavailable.TrySetResult();
+            }
             if (eventBytes is [4, ..])
             {
                 CursorRecords.Add(eventBytes);

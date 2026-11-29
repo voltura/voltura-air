@@ -982,12 +982,12 @@ test("workflow restoration rolls back a published file when post-publication ins
         restoreGithubActions({
           sourceDirectory,
           targetDirectory,
-          inspect: async (target) => {
+          inspect: async (target, options) => {
             inspections += 1;
             if (inspections === 2) {
               throw new Error("injected published-file inspection failure");
             }
-            return stat(target);
+            return stat(target, options);
           },
         }),
       /injected published-file inspection failure/u,
@@ -1055,6 +1055,41 @@ test("workflow restoration does not overwrite a workflow created after its prefl
       await readFile(path.join(targetDirectory, "quality.yaml"), "utf8"),
       "name: Concurrent\n",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("workflow rollback distinguishes file IDs that round to the same Number", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "voltura-air-actions-file-id-"));
+  const sourceDirectory = path.join(root, "legacy");
+  const targetDirectory = path.join(root, "workflows");
+  const target = path.join(targetDirectory, "quality.yaml");
+  const archived = "name: Archived\n";
+  const fileId = 1n << 55n;
+  assert.equal(Number(fileId), Number(fileId + 1n));
+  try {
+    await mkdir(sourceDirectory);
+    await writeFile(path.join(sourceDirectory, "quality.yaml"), archived);
+    await assert.rejects(
+      () =>
+        restoreGithubActions({
+          sourceDirectory,
+          targetDirectory,
+          publish: async (_stagedPath, destination) => {
+            if (destination === target) await writeFile(target, archived, { flag: "wx" });
+            throw new Error("injected ambiguous publication");
+          },
+          inspect: async (file, options) => {
+            const status = await stat(file, options);
+            const id = path.basename(file).startsWith("quality.yaml") ? fileId + 1n : fileId;
+            return { ...status, ino: options?.bigint ? id : Number(id) };
+          },
+        }),
+      /injected ambiguous publication/u,
+    );
+    assert.equal(await readFile(target, "utf8"), archived);
+    assert.deepEqual(await readdir(targetDirectory), ["quality.yaml"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

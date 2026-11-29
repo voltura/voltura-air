@@ -156,7 +156,7 @@ export function CustomScreenButtonGrid({
                 disabled={!connected || !button.enabled || laserDisabled}
                 key={button.id}
                 onClick={(event) => {
-                  if (button.repeat && event.detail > 0) {
+                  if (button.repeat && !button.confirmation && event.detail > 0) {
                     return;
                   }
                   if (button.confirmation) {

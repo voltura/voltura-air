@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   createFileFingerprint,
+  createMobileQuickInputFingerprint,
   createOutputFingerprint,
   isCurrentMobileQuickBuild,
   MOBILE_QUICK_BUILD_STATE_SCHEMA_VERSION,
@@ -69,4 +70,29 @@ test("mobile quick build state is stale when the output directory is missing", (
   };
 
   assert.equal(isCurrentMobileQuickBuild(state, inputFingerprint, null, ""), false);
+});
+
+test("mobile quick builds invalidate cached assets when the JavaScript build environment changes", () => {
+  const root = mkdtempSync(join(tmpdir(), "voltura-air-mobile-mode-"));
+  temporaryDirectories.push(root);
+  const normal = createMobileQuickInputFingerprint(root, {});
+  assert.equal(normal, createMobileQuickInputFingerprint(root, { NODE_ENV: "production" }));
+  assert.notEqual(normal, createMobileQuickInputFingerprint(root, { NODE_ENV: "development" }));
+  assert.notEqual(
+    normal,
+    createMobileQuickInputFingerprint(root, { VITE_PRESENTATION_TIMER_SPEED: "10" }),
+  );
+  assert.equal(
+    createMobileQuickInputFingerprint(root, { VITE_FIRST: "1", VITE_SECOND: "2" }),
+    createMobileQuickInputFingerprint(root, { VITE_SECOND: "2", VITE_FIRST: "1" }),
+  );
+});
+
+test("an input with sentinel-like text still invalidates a missing-file fingerprint", () => {
+  const root = mkdtempSync(join(tmpdir(), "voltura-air-mobile-input-"));
+  temporaryDirectories.push(root);
+  const file = join(root, "input.mjs");
+  const missing = createFileFingerprint([file], root);
+  writeFileSync(file, "missing");
+  assert.notEqual(createFileFingerprint([file], root), missing);
 });

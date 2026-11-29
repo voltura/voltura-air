@@ -8,7 +8,7 @@ import {
   Play,
   Timer,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModalDialog } from "../../../ui/overlays/ModalDialog";
 import type { PresentationTarget } from "../../../foundation/protocol/messages";
 import {
@@ -55,13 +55,6 @@ interface TimelineEntry {
 interface PresentationLogRow {
   breakEntry: PresentationBreak;
   presentationSeconds: number;
-}
-
-function formatRecordedDate(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "medium",
-  }).format(new Date(value));
 }
 
 function formatSlideDuration(value: number | null): string {
@@ -169,9 +162,14 @@ export function PresentationStatistics({
   totalBreakSeconds,
 }: PresentationStatisticsProps) {
   const [selectedBreakNumber, setSelectedBreakNumber] = useState<number | null>(null);
+  const [recordedDateFormatter] = useState(
+    () => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }),
+  );
   const expandButtonRef = useRef<HTMLButtonElement | null>(null);
   const minimizeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreExpandFocusRef = useRef(false);
   const selectedBreak = breaks.find((entry) => entry.breakNumber === selectedBreakNumber) ?? null;
+  const formatRecordedDate = (value: string) => recordedDateFormatter.format(new Date(value));
   const presentationLogRows = useMemo(() => buildPresentationLogRows(breaks), [breaks]);
   const compactRows = presentationLogRows.slice(-10).reverse();
   const timeline = useMemo(
@@ -186,17 +184,18 @@ export function PresentationStatistics({
   const totalElapsedSeconds = elapsedSeconds + totalBreakSeconds;
   const currentSessionSeconds = getCurrentSessionSeconds(breaks, elapsedSeconds);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isExpanded) {
-      minimizeButtonRef.current?.focus();
+      minimizeButtonRef.current?.focus({ preventScroll: true });
+    } else if (restoreExpandFocusRef.current) {
+      restoreExpandFocusRef.current = false;
+      expandButtonRef.current?.focus({ preventScroll: true });
     }
   }, [isExpanded]);
 
   const closeExpanded = () => {
+    restoreExpandFocusRef.current = true;
     onExpandedChange(false);
-    window.requestAnimationFrame(() => {
-      expandButtonRef.current?.focus();
-    });
   };
 
   const currentStatus = isResetPending

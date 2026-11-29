@@ -83,7 +83,7 @@ interface ModeWorkspaceProps {
   onPresentationActivationRequestHandled: () => void;
   presentationActivationRequestId: number;
   onRemoteUtilityPanelOpenChange: (isOpen: boolean) => void;
-  onTextTransferBack: () => void;
+  onBackToTrackpad: () => void;
   remoteSettings: RemoteSettings;
   shouldShowSplitMode: boolean;
   showVolumeControl: boolean;
@@ -107,7 +107,7 @@ export function ModeWorkspace({
   onPresentationActivationRequestHandled,
   presentationActivationRequestId,
   onRemoteUtilityPanelOpenChange,
-  onTextTransferBack,
+  onBackToTrackpad,
   remoteSettings,
   shouldShowSplitMode,
   showTrackpadCompactModeSelector,
@@ -192,7 +192,11 @@ export function ModeWorkspace({
     speechNotice,
     startSpeech,
     stopSpeech,
-  } = useSpeechDictation(sendText, tab === "dictation" && connection.state === "paired");
+  } = useSpeechDictation(
+    sendText,
+    tab === "dictation" && connection.state === "paired",
+    connectionEpoch,
+  );
   const { requestAudioState, state: connectionState, supportsVolumeControl } = connection;
 
   useEffect(() => {
@@ -235,7 +239,7 @@ export function ModeWorkspace({
   return (
     <AppModeContent
       tab={tab}
-      onTextTransferBack={onTextTransferBack}
+      onBackToTrackpad={onBackToTrackpad}
       shouldShowSplitMode={shouldShowSplitMode}
       supportsGestureDebug={connection.supportsGestureDebug}
       trackpadMode={{
@@ -284,6 +288,7 @@ export function ModeWorkspace({
         sendEmptyDelete,
         sendSpecial,
         sendText,
+        sessionKey: connectionEpoch,
         setKeyboardText,
         setLiveTyping,
         showArrowKeys: keyboardSettings.showArrowKeys,

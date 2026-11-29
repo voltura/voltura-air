@@ -19,7 +19,7 @@ export function useScreenWakeLock(enabled: boolean): void {
       generation += 1;
       const owned = sentinel;
       sentinel = null;
-      if (owned) {
+      if (owned && !owned.released) {
         void owned.release().catch(() => {
           // The browser may already have released the lock.
         });
@@ -30,7 +30,9 @@ export function useScreenWakeLock(enabled: boolean): void {
       try {
         const lock = await navigator.wakeLock.request("screen");
         if (disposed || attempt !== generation || document.visibilityState !== "visible") {
-          await lock.release();
+          if (!lock.released) {
+            await lock.release();
+          }
         } else {
           sentinel = lock;
         }

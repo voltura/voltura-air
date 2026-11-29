@@ -65,5 +65,5 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $message = $generic;
 }
 $body = ($message !== '' ? '<p>' . air_screen_h($message) . '</p>' : '')
-    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" required placeholder="Email"><input name="name" required maxlength="80" placeholder="Display name"><input name="password" type="password" required minlength="12" placeholder="Password"><button>Create account</button></form>';
+    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" autocomplete="username" aria-label="Email" required placeholder="Email"><input name="name" autocomplete="nickname" aria-label="Display name" required maxlength="80" placeholder="Display name"><input name="password" type="password" autocomplete="new-password" aria-label="Password" required minlength="12" placeholder="Password"><button>Create account</button></form>';
 air_screen_layout('Create catalog account', $body);

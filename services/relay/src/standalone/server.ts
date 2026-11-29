@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
 import { WebSocket as NodeWebSocket, WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
   decodeEnvelope,
@@ -16,16 +15,14 @@ import {
   maximumPendingHostCandidates,
   maximumPendingHostCandidatesPerSource,
   maximumRelayPayloadBytes,
-  isTurnRequestTimestampFresh,
   processHostAuthentication,
   relayClose,
   relayEnvelopeKind,
   routeIdPattern,
-  turnRequestNonceRetentionMs,
   type RelayRateState,
 } from "../core/index";
-import { verifySignature } from "../core/routing";
 import { parsePort, validateOptionalTurnPublicIp } from "./configuration";
+import { createStandaloneRequestListener } from "./http";
 
 interface HostState {
   socket: WebSocket;
@@ -53,31 +50,15 @@ interface RoomState {
 const rooms = new Map<string, RoomState>();
 const port = parsePort(process.env.RELAY_PORT);
 const allowedOrigin = process.env.RELAY_ALLOWED_ORIGIN ?? "https://voltura.se";
-const turnSharedSecret = process.env.TURN_SHARED_SECRET;
-const turnUrls = (process.env.TURN_URLS ?? "")
-  .split(",")
-  .map((value) => value.trim())
-  .filter(isTurnUrl);
+const frameTextDecoder = new TextDecoder("utf-8", { fatal: true });
 validateOptionalTurnPublicIp(process.env.TURN_PUBLIC_IP);
-const usedTurnNonces = new Map<string, number>();
-const server = createServer(async (request, response) => {
-  const url = URL.parse(request.url ?? "/", "http://relay.local");
-  if (!url) {
-    response.writeHead(400).end();
-    return;
-  }
-  if (request.method === "GET" && url.pathname === "/v1/health") {
-    response.writeHead(200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify({ service: "standalone", protocol: 1, status: "ok" }));
-    return;
-  }
-  const turnMatch = /^\/v1\/turn\/([A-Za-z0-9_-]{22})$/u.exec(url.pathname);
-  if (request.method === "POST" && turnMatch) {
-    await issueTurn(request, response, turnMatch[1]!);
-    return;
-  }
-  response.writeHead(404).end();
-});
+const server = createServer(
+  createStandaloneRequestListener(
+    (routeId) => activeHost(rooms.get(routeId)),
+    process.env.TURN_SHARED_SECRET,
+    process.env.TURN_URLS,
+  ),
+);
 const sockets = new WebSocketServer({ noServer: true, maxPayload: maximumRelayPayloadBytes + 18 });
 const awaitingPong = new WeakSet<WebSocket>();
 const heartbeat = setInterval(() => {
@@ -88,7 +69,11 @@ const heartbeat = setInterval(() => {
       continue;
     }
     awaitingPong.add(socket);
-    socket.ping();
+    try {
+      socket.ping();
+    } catch {
+      socket.terminate();
+    }
   }
 }, 30_000).unref();
 
@@ -124,7 +109,7 @@ async function handleUpgrade(
   };
   if (
     role === "host" &&
-    (pendingHostCount(room) >= maximumPendingHostCandidates ||
+    (room.pendingHosts.size >= maximumPendingHostCandidates ||
       pendingHostCount(room, source) >= maximumPendingHostCandidatesPerSource)
   ) {
     socket.destroy();
@@ -220,10 +205,7 @@ function attach(
           device.socket.close(1000, "Host closed session");
         } else if (envelope.kind === relayEnvelopeKind.text) {
           try {
-            sendBounded(
-              device.socket,
-              new TextDecoder("utf-8", { fatal: true }).decode(envelope.payload),
-            );
+            sendBounded(device.socket, frameTextDecoder.decode(envelope.payload));
           } catch {
             socket.close(relayClose.invalid, "Invalid relay text");
           }
@@ -348,19 +330,23 @@ function canUseHostCandidate(room: RoomState, host: HostState): boolean {
 }
 
 function pendingDeviceCount(room: RoomState, sourceKey?: Uint8Array): number {
-  return [...room.devices.values()].filter((device) => {
-    if (device.authenticated) return false;
-    if (!sourceKey) return true;
-    return (
-      device.sourceKey.length === sourceKey.length &&
-      device.sourceKey.every((value, index) => value === sourceKey[index])
-    );
-  }).length;
+  let count = 0;
+  for (const device of room.devices.values()) {
+    if (
+      !device.authenticated &&
+      (!sourceKey ||
+        (device.sourceKey.length === sourceKey.length &&
+          device.sourceKey.every((value, index) => value === sourceKey[index])))
+    )
+      count++;
+  }
+  return count;
 }
 
-function pendingHostCount(room: RoomState, source?: string): number {
-  return [...room.pendingHosts].filter((host) => source === undefined || host.source === source)
-    .length;
+function pendingHostCount(room: RoomState, source: string): number {
+  let count = 0;
+  for (const host of room.pendingHosts) if (host.source === source) count++;
+  return count;
 }
 
 function removeEmptyRoom(routeId: string, room: RoomState): void {
@@ -375,106 +361,11 @@ function removeEmptyRoom(routeId: string, room: RoomState): void {
 
 function toBytes(data: RawData): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (Array.isArray(data)) return Uint8Array.from(Buffer.concat(data));
-  return Uint8Array.from(data);
+  const buffer = Array.isArray(data) ? Buffer.concat(data) : data;
+  return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 }
 function key(value: Uint8Array): string {
-  return Buffer.from(value).toString("hex");
-}
-async function issueTurn(
-  request: import("node:http").IncomingMessage,
-  response: import("node:http").ServerResponse,
-  routeId: string,
-): Promise<void> {
-  const host = activeHost(rooms.get(routeId));
-  if (!host?.publicKey || !turnSharedSecret || turnUrls.length === 0)
-    return json(response, 503, { code: "turn-unavailable" });
-  let payload: unknown;
-  try {
-    payload = JSON.parse(await readBody(request));
-  } catch {
-    return json(response, 400, { code: "invalid-request" });
-  }
-  if (
-    !isRecord(payload) ||
-    typeof payload.timestamp !== "string" ||
-    typeof payload.nonce !== "string" ||
-    typeof payload.signature !== "string" ||
-    !(
-      (Object.keys(payload).length === 3 && payload.purpose === undefined) ||
-      (Object.keys(payload).length === 4 &&
-        (payload.purpose === "file-transfer" || payload.purpose === "terminal"))
-    ) ||
-    !isTurnRequestTimestampFresh(payload.timestamp) ||
-    !/^[A-Za-z0-9_-]{43}$/u.test(payload.nonce) ||
-    !/^[A-Za-z0-9_-]{86}$/u.test(payload.signature)
-  )
-    return json(response, 401, { code: "unauthorized" });
-  const replayKey = `${routeId}:${payload.nonce}`;
-  const now = Date.now();
-  for (const [nonce, createdAt] of usedTurnNonces)
-    if (createdAt < now - turnRequestNonceRetentionMs) usedTurnNonces.delete(nonce);
-  if (usedTurnNonces.has(replayKey)) return json(response, 401, { code: "unauthorized" });
-  const purpose =
-    payload.purpose === "file-transfer" || payload.purpose === "terminal"
-      ? payload.purpose
-      : undefined;
-  const transcript = new TextEncoder().encode(
-    purpose
-      ? `voltura-air-relay-turn-v2\n${routeId}\n${payload.timestamp}\n${payload.nonce}\n${purpose}`
-      : `voltura-air-relay-turn-v1\n${routeId}\n${payload.timestamp}\n${payload.nonce}`,
-  );
-  if (
-    !(await verifySignature(host.publicKey, transcript, payload.signature, routeId)) ||
-    usedTurnNonces.has(replayKey)
-  )
-    return json(response, 401, { code: "unauthorized" });
-  if (activeHost(rooms.get(routeId)) !== host)
-    return json(response, 503, { code: "turn-unavailable" });
-  usedTurnNonces.set(replayKey, now);
-  const credentialTtlSeconds =
-    (purpose === "file-transfer" || purpose === "terminal" ? 60 : 15) * 60;
-  const expirySeconds = Math.floor(now / 1000) + credentialTtlSeconds;
-  const expiresAt = new Date(expirySeconds * 1000);
-  const username = `${expirySeconds}:${routeId}`;
-  // Coturn's shared-secret TURN REST credentials require this exact HMAC-SHA1 derivation.
-  // This is protocol interoperability, not a general-purpose hash or signature choice.
-  // codeql[js/weak-cryptographic-algorithm]
-  const credential = createHmac("sha1", turnSharedSecret).update(username).digest("base64");
-  json(response, 200, {
-    allowed: true,
-    forcedQuality: null,
-    usageBytes: 0,
-    checkedAt: new Date(now).toISOString(),
-    usageWarningBytes: null,
-    usageCutoffBytes: null,
-    expiresAt: expiresAt.toISOString(),
-    iceServers: [{ urls: turnUrls, username, credential }],
-  });
-}
-
-async function readBody(request: import("node:http").IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.from(chunk);
-    length += bytes.length;
-    if (length > maximumControlMessageBytes) throw new Error("Request too large.");
-    chunks.push(bytes);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-function json(response: import("node:http").ServerResponse, status: number, payload: object): void {
-  response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  response.end(JSON.stringify(payload));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isTurnUrl(value: string): boolean {
-  return /^turns?:[^\s,]{1,500}$/u.test(value);
+  return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex");
 }
 function sendBounded(socket: WebSocket, value: Uint8Array | string): boolean {
   if (socket.readyState !== NodeWebSocket.OPEN) return false;

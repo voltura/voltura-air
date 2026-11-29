@@ -140,6 +140,8 @@ describe("AnchoredHint", () => {
 
     render(<Harness />);
 
-    expect(screen.getByRole("status").style.maxWidth).toBe("156px");
+    const style = screen.getByRole("status").style;
+    expect(style.getPropertyValue("--anchored-hint-viewport-max-width")).toBe("156px");
+    expect(style.maxWidth).toBe("");
   });
 });

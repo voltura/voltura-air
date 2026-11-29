@@ -11,23 +11,26 @@ public partial class DiagnosticsPageView : WpfUserControl
         Func<System.Windows.UIElement> showUsageStatistics)
     {
         InitializeComponent();
-        var segments = new[] { ApplicationLogButton, SystemDetailsButton, UsageStatisticsButton };
-        WireSegments(segments);
-        ApplicationLogButton.Click += (_, _) => ViewContent.Content = showApplicationLog();
-        SystemDetailsButton.Click += (_, _) => ViewContent.Content = showSystemDetails();
-        UsageStatisticsButton.Click += (_, _) => ViewContent.Content = showUsageStatistics();
-        ViewContent.Content = showApplicationLog();
-    }
-
-    private static void WireSegments(IReadOnlyList<WpfToggleButton> segments)
-    {
-        foreach (var segment in segments)
+        var segments = new (WpfToggleButton Button, Func<System.Windows.UIElement> CreateView)[]
         {
-            segment.Click += (_, _) =>
+            (ApplicationLogButton, showApplicationLog),
+            (SystemDetailsButton, showSystemDetails),
+            (UsageStatisticsButton, showUsageStatistics)
+        };
+        var active = ApplicationLogButton;
+        ViewContent.Content = showApplicationLog();
+
+        foreach (var (button, createView) in segments)
+        {
+            button.Click += (_, _) =>
             {
-                foreach (var candidate in segments)
+                button.IsChecked = true;
+                if (!ReferenceEquals(active, button))
                 {
-                    candidate.IsChecked = ReferenceEquals(candidate, segment);
+                    var view = createView();
+                    active.IsChecked = false;
+                    active = button;
+                    ViewContent.Content = view;
                 }
             };
         }

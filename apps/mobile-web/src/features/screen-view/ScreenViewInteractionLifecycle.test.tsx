@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { publishScreenViewResult } from "../../foundation/connection/screenViewResultBus";
 import type { ClientMessage } from "../../foundation/protocol/messages";
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 function setup() {
   const send = vi.fn<(message: ClientMessage) => void>();
-  const view = render(
+  const workspace = (overrides: Partial<ComponentProps<typeof ScreenViewWorkspace>> = {}) => (
     <ScreenViewWorkspace
       activePc={{ customName: false, id: "preview", name: "PC", url: "http://127.0.0.1" }}
       browserPreviewState="active"
@@ -46,8 +47,10 @@ function setup() {
       send={send}
       state="paired"
       trackpadSettings={defaultTrackpadSettings}
-    />,
+      {...overrides}
+    />
   );
+  const view = render(workspace());
   const request = send.mock.calls.find(([m]) => m.type === "screen.view.sources.get")?.[0];
   if (request?.type !== "screen.view.sources.get") {
     throw new Error("Missing sources request");
@@ -68,8 +71,23 @@ function setup() {
     width: 100,
     height: 100,
   } as DOMRect);
-  return { ...view, send, surface };
+  return { ...view, send, surface, workspace };
 }
+
+it("drops queued and new direct input before the next frame after unpairing", () => {
+  const { rerender, send, surface, workspace } = setup();
+  vi.useFakeTimers();
+  fireEvent.mouseMove(surface, { clientX: 25, clientY: 25 });
+  rerender(workspace({ state: "connecting" }));
+  send.mockClear();
+  fireEvent.mouseDown(surface, { button: 0, clientX: 25, clientY: 25 });
+  fireEvent.wheel(surface, { deltaY: 120, clientX: 25, clientY: 25 });
+  fireEvent.keyDown(surface, { key: "a", code: "KeyA" });
+  act(() => {
+    vi.advanceTimersByTime(25);
+  });
+  expect(send).not.toHaveBeenCalled();
+});
 it.each(["blur", "pagehide"])("releases held direct mouse buttons on %s", (event) => {
   const { surface, send } = setup();
   fireEvent.mouseDown(surface, { button: 0, clientX: 25, clientY: 25 });

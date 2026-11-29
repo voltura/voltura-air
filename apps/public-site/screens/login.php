@@ -59,6 +59,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $error = 'The email or password was not accepted.';
 }
-$body = (!empty($error) ? '<p>' . air_screen_h($error) . '</p>' : '')
-    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" required placeholder="Email"><input name="password" type="password" required placeholder="Password"><button>Sign in</button></form>';
+$body = (!empty($error) ? '<p role="alert">' . air_screen_h($error) . '</p>' : '')
+    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" autocomplete="username" aria-label="Email" required placeholder="Email" value="' . air_screen_h($email ?? '') . '"><input name="password" type="password" autocomplete="current-password" aria-label="Password" required placeholder="Password"><button>Sign in</button></form>';
 air_screen_layout('Sign in', $body);

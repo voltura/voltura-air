@@ -9,6 +9,7 @@ namespace VolturaAir.Host;
 
 internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
 {
+    private const int MaximumParameterSetBytes = 128 * 1024;
     private static readonly Guid H264VideoFormat = new(0x34363248, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
     private readonly IMFTransform _transform;
     private readonly IMFMediaEventGenerator _events;
@@ -23,7 +24,7 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
     public ScreenViewHardwareH264Encoder(ID3D11Device device, int width, int height, int framesPerSecond, int bitrate, bool enableOptionalControls = true)
     {
         ArgumentNullException.ThrowIfNull(device);
-        if (width <= 0 || height <= 0 || framesPerSecond is < 1 or > 60 || bitrate <= 0)
+        if (width < 2 || height < 2 || framesPerSecond is < 1 or > 60 || bitrate <= 0)
             throw new ArgumentOutOfRangeException(nameof(width));
         Width = width & ~1;
         Height = height & ~1;
@@ -115,37 +116,28 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
 
             var output = new OutputDataBuffer { StreamID = 0 };
             Result result = _transform.ProcessOutput(ProcessOutputFlags.None, 1, ref output, out _);
-            try
+            using IMFCollection? events = output.Events;
+            using IMFSample? encodedSample = output.Sample;
+            if (result == Vortice.MediaFoundation.ResultCode.TransformStreamChange)
             {
-                if (result == Vortice.MediaFoundation.ResultCode.TransformStreamChange)
-                {
-                    using IMFMediaType changedType = _transform.GetOutputAvailableType(0, 0);
-                    _transform.SetOutputType(0, changedType, 0);
-                    RefreshParameterSets();
-                    continue;
-                }
-                result.CheckError();
-                using IMFSample encodedSample = output.Sample
-                    ?? throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder returned no video sample.");
-                byte[] bytes = ReadSample(encodedSample);
-                if (ContainsNalType(bytes, 7)) bytes = ScreenViewH264ColorMetadata.Apply(bytes);
-                if (_parameterSets.Length == 0) RefreshParameterSets();
-                bool keyFrame = ContainsNalType(bytes, 5);
-                if (keyFrame && _parameterSets.Length > 0 && !ContainsNalType(bytes, 7))
-                {
-                    byte[] complete = new byte[_parameterSets.Length + bytes.Length];
-                    _parameterSets.CopyTo(complete, 0);
-                    bytes.CopyTo(complete, _parameterSets.Length);
-                    bytes = complete;
-                }
-                ScreenViewDevelopmentTrace.Encoded(keyFrame);
-                return new ScreenViewEncodedFrame(bytes, Width, Height, FramesPerSecond, keyFrame);
+                using IMFMediaType changedType = _transform.GetOutputAvailableType(0, 0);
+                _transform.SetOutputType(0, changedType, 0);
+                RefreshParameterSets();
+                continue;
             }
-            finally
-            {
-                output.Events?.Dispose();
-                if (result == Vortice.MediaFoundation.ResultCode.TransformStreamChange) output.Sample?.Dispose();
-            }
+            result.CheckError();
+            if (encodedSample is null)
+                throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder returned no video sample.");
+            byte[] bytes = ReadSample(encodedSample);
+            bool hasSequence = ContainsNalType(bytes, 7);
+            if (hasSequence) bytes = ScreenViewH264ColorMetadata.Apply(bytes);
+            bool keyFrame = ContainsNalType(bytes, 5);
+            bool hasPicture = (hasSequence || keyFrame) && ContainsNalType(bytes, 8);
+            if (keyFrame && !(hasSequence && hasPicture) && _parameterSets.Length == 0)
+                RefreshParameterSets();
+            bytes = ApplyKeyFrameParameters(bytes, hasSequence, hasPicture, keyFrame, ref _parameterSets);
+            ScreenViewDevelopmentTrace.Encoded(keyFrame);
+            return new ScreenViewEncodedFrame(bytes, Width, Height, FramesPerSecond, keyFrame);
         }
     }
 
@@ -178,6 +170,7 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
 
     private void RefreshParameterSets()
     {
+        _parameterSets = [];
         using IMFMediaType currentType = _transform.GetOutputCurrentType(0);
         byte[] configuration;
         try
@@ -188,8 +181,8 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
         {
             return;
         }
-        byte[] parameterSets = ConvertAvcConfiguration(configuration);
-        _parameterSets = parameterSets.Length == 0 ? [] : ScreenViewH264ColorMetadata.Apply(parameterSets);
+        byte[] parameterSets = ReadParameterSets(configuration);
+        if (parameterSets.Length > 0) _parameterSets = ScreenViewH264ColorMetadata.Apply(parameterSets);
     }
 
     private static IMFTransform CreateTransform(
@@ -235,11 +228,16 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
             {
                 candidate = activate();
                 configure(candidate);
-                return candidate;
+                T configured = candidate;
+                candidate = null;
+                return configured;
             }
             catch (Exception ex) when (ex is SharpGenException or InvalidOperationException)
             {
                 lastFailure = ex;
+            }
+            finally
+            {
                 candidate?.Dispose();
             }
         }
@@ -266,32 +264,40 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
     private static IMFMediaType CreateVideoType(Guid subtype, int width, int height, int framesPerSecond, int bitrate)
     {
         IMFMediaType type = MFCreateMediaType();
-        type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
-        type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
-        MFSetAttributeSize(type, MediaTypeAttributeKeys.FrameSize, (uint)width, (uint)height).CheckError();
-        MFSetAttributeRatio(type, MediaTypeAttributeKeys.FrameRate, (uint)framesPerSecond, 1).CheckError();
-        MFSetAttributeRatio(type, MediaTypeAttributeKeys.PixelAspectRatio, 1, 1).CheckError();
-        type.SetEnumValue(MediaTypeAttributeKeys.InterlaceMode, VideoInterlaceMode.Progressive).CheckError();
-        type.SetEnumValue(MediaTypeAttributeKeys.VideoPrimaries, VideoPrimaries.Bt709).CheckError();
-        type.SetEnumValue(MediaTypeAttributeKeys.TransferFunction, VideoTransferFunction.FuncSRGB).CheckError();
-        type.SetEnumValue(MediaTypeAttributeKeys.YuvMatrix, VideoTransferMatrix.Bt709).CheckError();
-        type.SetEnumValue(MediaTypeAttributeKeys.VideoNominalRange, NominalRange.Range16_235).CheckError();
-        if (bitrate > 0)
+        try
         {
-            type.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)bitrate).CheckError();
-            type.Set(MediaTypeAttributeKeys.Mpeg2Profile, 66u).CheckError();
-            type.Set(MediaTypeAttributeKeys.MaxKeyframeSpacing, (uint)(framesPerSecond * 2)).CheckError();
+            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
+            type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
+            MFSetAttributeSize(type, MediaTypeAttributeKeys.FrameSize, (uint)width, (uint)height).CheckError();
+            MFSetAttributeRatio(type, MediaTypeAttributeKeys.FrameRate, (uint)framesPerSecond, 1).CheckError();
+            MFSetAttributeRatio(type, MediaTypeAttributeKeys.PixelAspectRatio, 1, 1).CheckError();
+            type.SetEnumValue(MediaTypeAttributeKeys.InterlaceMode, VideoInterlaceMode.Progressive).CheckError();
+            type.SetEnumValue(MediaTypeAttributeKeys.VideoPrimaries, VideoPrimaries.Bt709).CheckError();
+            type.SetEnumValue(MediaTypeAttributeKeys.TransferFunction, VideoTransferFunction.FuncSRGB).CheckError();
+            type.SetEnumValue(MediaTypeAttributeKeys.YuvMatrix, VideoTransferMatrix.Bt709).CheckError();
+            type.SetEnumValue(MediaTypeAttributeKeys.VideoNominalRange, NominalRange.Range16_235).CheckError();
+            if (bitrate > 0)
+            {
+                type.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)bitrate).CheckError();
+                type.Set(MediaTypeAttributeKeys.Mpeg2Profile, 66u).CheckError();
+                type.Set(MediaTypeAttributeKeys.MaxKeyframeSpacing, (uint)(framesPerSecond * 2)).CheckError();
+            }
+            return type;
         }
-        return type;
+        catch
+        {
+            type.Dispose();
+            throw;
+        }
     }
 
     private static byte[] ReadSample(IMFSample sample)
     {
         using IMFMediaBuffer buffer = sample.ConvertToContiguousBuffer();
-        buffer.Lock(out nint pointer, out _, out int length);
+        buffer.Lock(out nint pointer, out int capacity, out int length);
         try
         {
-            if (length <= 0 || length > 16 * 1024 * 1024)
+            if (pointer == 0 || length <= 0 || length > capacity || length > 16 * 1024 * 1024)
                 throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder returned an invalid video sample.");
             unsafe { return NormalizeToAnnexB(new ReadOnlySpan<byte>(pointer.ToPointer(), length)); }
         }
@@ -303,9 +309,7 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
 
     internal static bool ContainsNalType(ReadOnlySpan<byte> accessUnit, byte nalType)
     {
-        bool startsWithAnnexB = accessUnit.Length >= 4 && accessUnit[0] == 0 && accessUnit[1] == 0 &&
-            (accessUnit[2] == 1 || (accessUnit[2] == 0 && accessUnit[3] == 1));
-        if (startsWithAnnexB)
+        if (StartsWithAnnexB(accessUnit))
         {
             ReadOnlySpan<byte> startCode = [0, 0, 1];
             while (accessUnit.Length >= 4)
@@ -331,7 +335,51 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
         return false;
     }
 
-    internal static byte[] ConvertAvcConfiguration(ReadOnlySpan<byte> configuration)
+    internal static byte[] ReadParameterSets(ReadOnlySpan<byte> configuration)
+    {
+        if (configuration.Length > MaximumParameterSetBytes) return [];
+        byte[] annexB = StartsWithAnnexB(configuration) ? configuration.ToArray() : ConvertAvcConfiguration(configuration);
+        return ContainsNalType(annexB, 7) && ContainsNalType(annexB, 8) ? annexB : [];
+    }
+
+    internal static byte[] ApplyKeyFrameParameters(byte[] accessUnit, bool hasSequence, bool hasPicture,
+        bool isKeyFrame, ref byte[] cachedParameterSets)
+    {
+        if (hasSequence && hasPicture)
+        {
+            // These are the parameter sets actually emitted by the active media type.
+            cachedParameterSets = ExtractInBandParameterSets(accessUnit);
+            return accessUnit;
+        }
+        if (!isKeyFrame || cachedParameterSets.Length == 0) return accessUnit;
+
+        byte[] configured = new byte[cachedParameterSets.Length + accessUnit.Length];
+        cachedParameterSets.CopyTo(configured, 0);
+        accessUnit.CopyTo(configured, cachedParameterSets.Length);
+        return configured;
+    }
+
+    private static byte[] ExtractInBandParameterSets(ReadOnlySpan<byte> accessUnit)
+    {
+        using var parameterSets = new MemoryStream();
+        ReadOnlySpan<byte> startCodeSuffix = [0, 0, 1];
+        while (StartsWithAnnexB(accessUnit))
+        {
+            int prefixLength = accessUnit[2] == 1 ? 3 : 4;
+            int relativeNext = accessUnit[prefixLength..].IndexOf(startCodeSuffix);
+            int end = relativeNext < 0 ? accessUnit.Length : prefixLength + relativeNext;
+            if (relativeNext > 0 && accessUnit[end - 1] == 0) end--;
+            if (end > prefixLength && (accessUnit[prefixLength] & 0x1f) is 7 or 8)
+            {
+                if (end > MaximumParameterSetBytes - parameterSets.Length) return [];
+                parameterSets.Write(accessUnit[..end]);
+            }
+            accessUnit = accessUnit[end..];
+        }
+        return parameterSets.ToArray();
+    }
+
+    private static byte[] ConvertAvcConfiguration(ReadOnlySpan<byte> configuration)
     {
         if (configuration.Length < 7 || configuration[0] != 1) return [];
         int offset = 5;
@@ -352,9 +400,7 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
 
     internal static byte[] NormalizeToAnnexB(ReadOnlySpan<byte> accessUnit)
     {
-        bool startsWithAnnexB = accessUnit.Length >= 4 && accessUnit[0] == 0 && accessUnit[1] == 0 &&
-            (accessUnit[2] == 1 || (accessUnit[2] == 0 && accessUnit[3] == 1));
-        if (startsWithAnnexB) return accessUnit.ToArray();
+        if (StartsWithAnnexB(accessUnit)) return accessUnit.ToArray();
 
         // Four-byte NAL lengths become four-byte start codes, so the size is unchanged.
         byte[] output = accessUnit.ToArray();
@@ -371,6 +417,9 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
             throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder returned invalid NAL units.");
         return output;
     }
+
+    private static bool StartsWithAnnexB(ReadOnlySpan<byte> accessUnit) =>
+        accessUnit is [0, 0, 1, _, ..] or [0, 0, 0, 1, _, ..];
 
     private static bool CopyNal(ReadOnlySpan<byte> source, ref int offset, MemoryStream output)
     {

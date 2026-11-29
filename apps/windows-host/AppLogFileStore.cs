@@ -74,11 +74,12 @@ internal sealed class AppLogFileStore(
             }
 
             var limit = Math.Clamp(query.MaxEntries, 1, 5000);
-            var entries = new Queue<AppLogRecord>(limit);
+            var entries = new PriorityQueue<AppLogRecord, (DateTimeOffset Timestamp, long Sequence)>(limit);
             var selectedEvents = query.Events is { Count: > 0 }
                 ? query.Events.ToHashSet(StringComparer.OrdinalIgnoreCase)
                 : null;
             var truncated = false;
+            long sequence = 0;
             foreach (var file in files)
             {
                 foreach (var line in ReadLinesShared(file))
@@ -93,22 +94,32 @@ internal sealed class AppLogFileStore(
                         continue;
                     }
 
-                    if (entry is null || !Matches(entry, query, selectedEvents))
+                    if (entry is null || entry.TimestampUtc == default ||
+                        string.IsNullOrWhiteSpace(entry.Event) || string.IsNullOrWhiteSpace(entry.Source) ||
+                        !Matches(entry, query, selectedEvents))
                     {
                         continue;
                     }
 
+                    var priority = (entry.TimestampUtc, sequence++);
                     if (entries.Count == limit)
                     {
-                        entries.Dequeue();
+                        entries.EnqueueDequeue(entry, priority);
                         truncated = true;
                     }
-
-                    entries.Enqueue(entry);
+                    else
+                    {
+                        entries.Enqueue(entry, priority);
+                    }
                 }
             }
 
-            return new AppLogReadResult(true, [.. entries], truncated);
+            var orderedEntries = new AppLogRecord[entries.Count];
+            for (var index = 0; index < orderedEntries.Length; index++)
+            {
+                orderedEntries[index] = entries.Dequeue();
+            }
+            return new AppLogReadResult(true, orderedEntries, truncated);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -181,14 +192,9 @@ internal sealed class AppLogFileStore(
 
     private static IEnumerable<string> ReadLinesShared(string path)
     {
-        using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            bufferSize: 4096,
-            FileOptions.SequentialScan);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var stream = TryOpenRead(path);
+        if (stream is null) yield break;
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var line = new StringBuilder(Math.Min(MaximumLineCharacters, 4096));
         var oversized = false;
         var buffer = new char[4096];
@@ -227,6 +233,25 @@ internal sealed class AppLogFileStore(
         {
             if (line[^1] == '\r') line.Length -= 1;
             yield return line.ToString();
+        }
+    }
+
+    private static FileStream? TryOpenRead(string path)
+    {
+        try
+        {
+            return new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                FileOptions.SequentialScan);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Log deletion or pruning may remove a file after the read snapshot was taken.
+            return null;
         }
     }
 

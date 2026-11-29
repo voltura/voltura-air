@@ -209,6 +209,11 @@ export function CustomScreenNavigationRing({
           aria-disabled={!enabled}
           aria-label="Mini trackpad"
           className="custom-screen-mini-trackpad"
+          onClick={(event) => {
+            if (enabled && event.detail === 0) {
+              onCenterKey();
+            }
+          }}
           onKeyDown={(event) => {
             if (!enabled || (event.key !== "Enter" && event.key !== " ")) {
               return;

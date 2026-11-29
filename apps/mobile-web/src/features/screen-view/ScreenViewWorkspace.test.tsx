@@ -146,6 +146,44 @@ describe("ScreenViewWorkspace", () => {
     expect(selector.disabled).toBe(false);
     expect(selector.value).toBe("b");
   });
+
+  it("does not issue a live display switch before the new mirror becomes ready", () => {
+    const send = vi.fn<(message: ClientMessage) => void>();
+    const pcId = "http://192.168.1.10:51396";
+    const key = createPairingKeyMaterial()!;
+    localStorage.setItem(`voltura-air.reconnect-key.client-test.${pcId}`, key.privateKey);
+    render(
+      <ScreenViewWorkspace
+        activePc={{ customName: false, id: pcId, name: "PC", url: pcId, hostIdentityPublicKey: key.reconnectPublicKey }}
+        capability={capability}
+        clientId="client-test"
+        onBack={vi.fn()}
+        onOpenKeyboard={vi.fn()}
+        send={send}
+        state="paired"
+        trackpadSettings={defaultTrackpadSettings}
+      />,
+    );
+    act(() => {
+      publishScreenViewResult({
+        type: "screen.view.sources.result",
+        operationId: sourceRequestId(send),
+        succeeded: true,
+        message: "Displays are available.",
+        sources: [
+          { id: "display-1", label: "Main", width: 1920, height: 1080, isPrimary: true },
+          { id: "display-2", label: "Second", width: 1080, height: 1920, isPrimary: false },
+        ],
+      });
+    });
+    const selector = screen.getByRole<HTMLSelectElement>("combobox", { name: "Display" });
+    expect(selector.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "screen.view.start" }));
+    expect(selector.disabled).toBe(true);
+    fireEvent.change(selector, { target: { value: "display-2" } });
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "screen.view.source.set" }));
+  });
   it("stops an unconfirmed display switch at its response deadline", () => {
     vi.useFakeTimers();
     const { send, selector, unmount } = sourcePreview();

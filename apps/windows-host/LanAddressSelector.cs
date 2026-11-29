@@ -227,6 +227,22 @@ internal static class LanAddressSelector
         return $"{candidate.AdapterName} ({description})";
     }
 
+    internal static LanAddressCandidate? FindManualAdapter(
+        IEnumerable<LanAddressCandidate> orderedCandidates,
+        string adapterId,
+        IPAddress? savedAddress)
+    {
+        LanAddressCandidate? sameAdapter = null;
+        foreach (var candidate in orderedCandidates)
+        {
+            if (!string.Equals(candidate.AdapterId, adapterId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (candidate.Address.Equals(savedAddress)) return candidate;
+            sameAdapter ??= candidate;
+        }
+
+        return sameAdapter;
+    }
+
     private static LanAddressSelectionResult? SelectManual(
         LanAddressCandidate[] ordered,
         NetworkSettingsSnapshot settings)
@@ -234,10 +250,11 @@ internal static class LanAddressSelector
         var savedAdapterId = settings.ManualAdapterId?.Trim();
         if (!string.IsNullOrWhiteSpace(savedAdapterId))
         {
-            var adapterMatch = ordered.FirstOrDefault(candidate => string.Equals(candidate.AdapterId, savedAdapterId, StringComparison.OrdinalIgnoreCase));
+            var manualAddress = IPAddress.TryParse(settings.ManualHostAddress, out var savedAddress) ? savedAddress : null;
+            var adapterMatch = FindManualAdapter(ordered, savedAdapterId, manualAddress);
             if (adapterMatch is not null)
             {
-                var addressChanged = IPAddress.TryParse(settings.ManualHostAddress, out var manualAddress) && !adapterMatch.Address.Equals(manualAddress);
+                var addressChanged = manualAddress is not null && !adapterMatch.Address.Equals(manualAddress);
                 var warning = addressChanged
                     ? "Saved network adapter now uses a different IP address. Using the current adapter address."
                     : BuildAdapterWarning(adapterMatch, ordered.Length);

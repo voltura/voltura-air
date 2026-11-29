@@ -145,6 +145,63 @@ describe("usePresentationTimer", () => {
     expect(result.current.elapsedSeconds).toBe(15);
   });
 
+  it.each(["presentation", "break"])(
+    "keeps the %s duration frozen if an interval runs before React commits completion",
+    (mode) => {
+      const { result } = renderHook(() => usePresentationTimer());
+      act(() => result.current.start("powerpoint"));
+      if (mode === "break") {
+        act(() => result.current.pause());
+      }
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      act(() => {
+        result.current.requestReset();
+        vi.advanceTimersByTime(1000);
+      });
+      expect(result.current.isResetPending).toBe(true);
+      expect(
+        mode === "break" ? result.current.breakElapsedSeconds : result.current.elapsedSeconds,
+      ).toBe(2);
+    },
+  );
+
+  it("records the break's start and end when requested, before deferred React updates", () => {
+    const { result } = renderHook(() => usePresentationTimer());
+    act(() => result.current.startSlideshow("powerpoint"));
+    act(() => {
+      result.current.pause();
+      vi.setSystemTime(new Date("2026-07-23T08:00:10.000Z"));
+    });
+    act(() => {
+      result.current.start("powerpoint");
+      vi.setSystemTime(new Date("2026-07-23T08:00:20.000Z"));
+    });
+    expect(result.current.breaks[0]).toMatchObject({
+      slideNumberAtStart: 1,
+      slideNumberAtEnd: 1,
+      startedAt: "2026-07-23T08:00:00.000Z",
+      endedAt: "2026-07-23T08:00:10.000Z",
+    });
+  });
+
+  it("reuses completed break history as presentation time advances", () => {
+    const { result } = renderHook(() => usePresentationTimer());
+    act(() => result.current.start("powerpoint"));
+    act(() => result.current.pause());
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    act(() => result.current.start("powerpoint"));
+    const history = result.current.breaks;
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(result.current.breaks).toBe(history);
+    expect(result.current.totalBreakSeconds).toBe(2);
+  });
+
   it("prevents another break after the bounded break limit", () => {
     const { result } = renderHook(() => usePresentationTimer());
 

@@ -17,6 +17,7 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
     private const int MaximumDecodedStride = 8192;
     private const int MaximumDecodedBytes = MaximumDecodedStride * MaximumDecodedDimension * 3 / 2;
     private const int MaximumConsecutiveFormatChanges = 8;
+    private const int MaximumConsecutiveEmptyOutputs = 8;
     private const int SampleDuration = 10_000_000 / 30;
     private const uint ClsctxInprocServer = 1;
     private static readonly Guid MicrosoftH264Decoder = new("62CE7E72-4C71-4D20-B15D-452831A87D9D");
@@ -81,9 +82,11 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
         try
         {
             using IMFMediaBuffer inputBuffer = MFCreateMemoryBuffer(Math.Max(annexBAccessUnit.Length, _minimumInputBytes));
-            inputBuffer.Lock(out nint inputPointer, out _, out _);
+            inputBuffer.Lock(out nint inputPointer, out int inputCapacity, out _);
             try
             {
+                if (inputPointer == 0 || inputCapacity < annexBAccessUnit.Length)
+                    throw new InvalidOperationException("The H.264 decoder input buffer cannot hold the access unit.");
                 unsafe { annexBAccessUnit.CopyTo(new Span<byte>(inputPointer.ToPointer(), annexBAccessUnit.Length)); }
             }
             finally { inputBuffer.Unlock(); }
@@ -127,6 +130,7 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
     {
         byte[]? latestFrame = null;
         int consecutiveFormatChanges = 0;
+        int consecutiveEmptyOutputs = 0;
         try
         {
             while (true)
@@ -151,8 +155,14 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
                 if (result == ResultCode.TransformNeedMoreInput) return latestFrame;
                 result.CheckError();
                 const int noSample = (int)OutputDataBufferFlags.OutputDataBufferNoSample;
-                if ((output.Status & noSample) == noSample) continue;
+                if ((output.Status & noSample) == noSample)
+                {
+                    if (++consecutiveEmptyOutputs > MaximumConsecutiveEmptyOutputs)
+                        throw new InvalidOperationException("The H.264 decoder stopped producing output samples.");
+                    continue;
+                }
                 consecutiveFormatChanges = 0;
+                consecutiveEmptyOutputs = 0;
 
                 using IMFMediaBuffer? contiguous = ownedSample?.ConvertToContiguousBuffer();
                 // The caller sample already has exactly one contiguous buffer.
@@ -175,12 +185,12 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
         byte[] frame = ArrayPool<byte>.Shared.Rent(FrameBytes);
         try
         {
-            buffer.Lock(out nint pointer, out _, out int currentLength);
+            buffer.Lock(out nint pointer, out int capacity, out int currentLength);
             try
             {
                 int required = checked(_decodedStride * _decodedHeight * 3 / 2);
-                if (currentLength < required)
-                    throw new InvalidOperationException($"The H.264 decoder returned a truncated NV12 frame ({currentLength} bytes; expected at least {required}).");
+                if (pointer == 0 || currentLength < required || currentLength > capacity)
+                    throw new InvalidOperationException($"The H.264 decoder returned an invalid NV12 frame ({currentLength} bytes; expected at least {required}).");
                 if (!_decodedLayoutReported)
                 {
                     string aperture = _visibleWidth == _decodedWidth && _visibleHeight == _decodedHeight

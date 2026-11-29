@@ -12,6 +12,7 @@ interface PermissionConstructor {
 type RotationRateConvention = "current" | "legacy";
 
 const POINTER_PIXELS_PER_DEGREE = 24;
+const maximumSensorGapMs = 1000;
 
 export function requestGyroPermission(): Promise<boolean> {
   if (!window.isSecureContext) {
@@ -120,6 +121,9 @@ export class GyroMotionProcessor {
     if (!rate || !Number.isFinite(event.timeStamp)) {
       return null;
     }
+    if (this.lastTime !== null && event.timeStamp <= this.lastTime) {
+      return null;
+    }
     // Current Device Motion uses x/y/z; older WebKit exposes z/x/y. Nearby
     // orientation deltas calibrate the convention without user-agent sniffing.
     const deviceX = this.rotationConvention === "current" ? rate.alpha : rate.beta;
@@ -159,6 +163,9 @@ export class GyroMotionProcessor {
     ) {
       return null;
     }
+    if (this.lastOrientationTime !== null && event.timeStamp <= this.lastOrientationTime) {
+      return null;
+    }
     const current = orientationQuaternion(event.alpha ?? 0, event.beta ?? 0, event.gamma ?? 0);
     const previous = this.lastOrientation;
     const previousTime = this.lastOrientationTime;
@@ -168,7 +175,7 @@ export class GyroMotionProcessor {
       return { dx: 0, dy: 0 };
     }
     const elapsedMs = previousTime === null ? 0 : event.timeStamp - previousTime;
-    if (elapsedMs <= 0 || elapsedMs > 1000) {
+    if (elapsedMs <= 0 || elapsedMs > maximumSensorGapMs) {
       this.recentOrientationRate = null;
       return { dx: 0, dy: 0 };
     }
@@ -209,8 +216,13 @@ export class GyroMotionProcessor {
     sensitivity: number,
     bias: { x: number; y: number },
   ): GyroDelta {
-    const elapsed = this.lastTime === null ? 0 : Math.min(50, Math.max(0, time - this.lastTime));
+    const gap = this.lastTime === null ? 0 : time - this.lastTime;
     this.lastTime = time;
+    if (gap > maximumSensorGapMs) {
+      this.motionSmoothed = { x: 0, y: 0 };
+      return { dx: 0, dy: 0 };
+    }
+    const elapsed = Math.min(50, gap);
     return this.filterDelta(
       ((x - bias.x) * elapsed) / 1000,
       ((y - bias.y) * elapsed) / 1000,

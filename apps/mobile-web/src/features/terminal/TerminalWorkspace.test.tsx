@@ -309,6 +309,13 @@ describe("TerminalWorkspace", () => {
     return render(<TerminalWorkspace {...terminalProps} send={send} />);
   }
 
+  it("opens when ResizeObserver is unavailable and exposes its status to assistive technology", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    renderTerminal(vi.fn());
+    expect(screen.getByRole("button", { name: "Start Terminal" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Ready to start Windows PowerShell.");
+  });
+
   async function startTerminalNegotiation(
     send = vi.fn<(message: ClientMessage) => boolean | void>(),
     turnExpiresAt?: string,
@@ -1064,6 +1071,33 @@ describe("TerminalWorkspace", () => {
     expect(copyTextToClipboard).toHaveBeenCalledWith("selected terminal text");
     expect(xtermClearSelection).toHaveBeenCalledOnce();
     vi.useRealTimers();
+  });
+
+  it("serializes selection copy attempts and clears a failure when the selection changes", async () => {
+    let rejectCopy!: (reason: Error) => void;
+    copyTextToClipboard.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectCopy = reject;
+      }),
+    );
+    renderTerminal(vi.fn());
+    xtermSelection.text = "first selection";
+    act(() => xtermSelection.callback?.());
+    const copy = screen.getByRole<HTMLButtonElement>("button", { name: "Copy" });
+    fireEvent.click(copy);
+    expect(copy.disabled).toBe(true);
+    fireEvent.click(copy);
+    expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("first selection");
+    await act(async () => {
+      rejectCopy(new Error("Clipboard interrupted"));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Retry copy" })).toBeTruthy();
+
+    xtermSelection.text = "different selection";
+    act(() => xtermSelection.callback?.());
+    expect(screen.queryByRole("button", { name: "Retry copy" })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Copy" }).disabled).toBe(false);
   });
 
   it("clears selected text and ignores a stale copy result when the terminal ends", async () => {

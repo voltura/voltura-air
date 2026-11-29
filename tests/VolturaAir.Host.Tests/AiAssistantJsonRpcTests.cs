@@ -81,6 +81,11 @@ public sealed class AiAssistantJsonRpcTests
         Assert.Equal("item/tool/call", handled.RootElement.GetProperty("result").GetProperty("method").GetString());
         Assert.Equal("safe", handled.RootElement.GetProperty("result").GetProperty("value").GetString());
 
+        connection.ServerRequestReceived = (_, _, _) => Task.FromResult<object?>(null);
+        await transport.ReceiveAsync("""{"id":43,"method":"item/tool/call","params":{}}""");
+        using JsonDocument empty = JsonDocument.Parse(await transport.ReadWriteAsync());
+        Assert.Equal(JsonValueKind.Null, empty.RootElement.GetProperty("result").ValueKind);
+
         connection.ServerRequestReceived = (_, _, _) => throw new NotSupportedException();
         await transport.ReceiveAsync("""{"id":42,"method":"approval/request","params":{}}""");
         using JsonDocument unsupported = JsonDocument.Parse(await transport.ReadWriteAsync());
@@ -106,6 +111,11 @@ public sealed class AiAssistantJsonRpcTests
         exitTransport.CompleteReads();
         CodexCompatibilityException closed = await Assert.ThrowsAsync<CodexCompatibilityException>(() => pending);
         Assert.Contains("connection closed", closed.Message, StringComparison.Ordinal);
+
+        Task<JsonElement> late = exitConnection.RequestAsync("late", null, Timeout.InfiniteTimeSpan, TestContext.Current.CancellationToken);
+        CodexCompatibilityException lateFailure = await Assert.ThrowsAsync<CodexCompatibilityException>(
+            () => late.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Contains("connection closed", lateFailure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

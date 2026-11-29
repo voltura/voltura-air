@@ -49,7 +49,7 @@ internal sealed class ApplicationLogController(
 
         // The view's Unloaded handler owns this per-view session and releases its dispatcher callback.
 #pragma warning disable CA2000
-        var refreshSession = new ApplicationLogRefreshSession<LogRefreshRequest, AppLogReadResult>(
+        var refreshSession = new ApplicationLogRefreshSession<LogRefreshRequest, LogRefreshResult>(
             owner.Dispatcher,
             () => new LogRefreshRequest(
                 new AppLogQuery(
@@ -65,18 +65,27 @@ internal sealed class ApplicationLogController(
             {
                 try
                 {
-                    return appLog.Read(request.Query);
+                    var all = appLog.Read(request.Query);
+                    // The unfiltered scan is bounded. Look up an explicitly selected action
+                    // before older matches are discarded by other kinds of activity.
+                    var selected = all.Succeeded && all.Truncated && request.SelectedAction is not null &&
+                        all.Entries.Count(entry => string.Equals(entry.Action, request.SelectedAction, StringComparison.OrdinalIgnoreCase)) < 251
+                        ? appLog.Read(request.Query with { Action = request.SelectedAction, MaxEntries = 251 })
+                        : null;
+                    return new LogRefreshResult(all, selected);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
-                    return new AppLogReadResult(false, [], Error: exception.Message);
+                    return new LogRefreshResult(new AppLogReadResult(false, [], Error: exception.Message), null);
                 }
             },
-            (request, result) =>
+            (request, refreshResult) =>
             {
-                if (!result.Succeeded)
+                var result = refreshResult.All;
+                var selected = refreshResult.SelectedAction;
+                if (!result.Succeeded || selected is { Succeeded: false })
                 {
-                    var errorMessage = $"The application log could not be read: {result.Error}";
+                    var errorMessage = $"The application log could not be read: {result.Error ?? selected?.Error}";
                     var errorSignature = $"error\0{errorMessage}";
                     if (!string.Equals(lastRenderSignature, errorSignature, StringComparison.Ordinal))
                     {
@@ -89,21 +98,23 @@ internal sealed class ApplicationLogController(
                 }
 
                 updatingFilters = true;
-                PopulateActionFilter(actionFilter, result.Entries, request.SelectedAction);
+                PopulateActionFilter(actionFilter, result.Entries.Concat(selected?.Entries ?? []), request.SelectedAction);
                 updatingFilters = false;
                 var effectiveAction = GetLogFilterValue(actionFilter);
-                var filtered = result.Entries
+                var matching = effectiveAction is null ? result : selected ?? result;
+                var filtered = matching.Entries
                     .Where(entry => string.IsNullOrWhiteSpace(effectiveAction) || string.Equals(entry.Action, effectiveAction, StringComparison.OrdinalIgnoreCase))
                     .Reverse()
-                    .Take(250)
+                    .Take(251)
                     .ToArray();
-                visibleText = string.Join(Environment.NewLine, filtered.Select(FormatAppLogEntry));
+                var visible = filtered.Take(250).ToArray();
+                visibleText = string.Join(Environment.NewLine, visible.Select(FormatAppLogEntry));
                 var loggingEnabled = AppLoggingSettings.IsEnabled();
-                var renderSignature = $"success\0{loggingEnabled}\0{result.Truncated}\0{visibleText}";
+                var renderSignature = $"success\0{loggingEnabled}\0{visibleText}";
                 if (!string.Equals(lastRenderSignature, renderSignature, StringComparison.Ordinal))
                 {
                     logRows.Children.Clear();
-                    if (filtered.Length == 0)
+                    if (visible.Length == 0)
                     {
                         logRows.Children.Add(logVisuals.CreateEmptyState(
                             loggingEnabled
@@ -112,7 +123,7 @@ internal sealed class ApplicationLogController(
                     }
                     else
                     {
-                        foreach (var entry in filtered)
+                        foreach (var entry in visible)
                         {
                             logRows.Children.Add(logVisuals.CreateRow(entry));
                         }
@@ -126,12 +137,13 @@ internal sealed class ApplicationLogController(
                 var state = loggingEnabled
                     ? "Logging is enabled."
                     : "Logging is off. No new activity is being written; existing entries remain available.";
-                var limitNote = result.Truncated || filtered.Length == 250 ? " Only the newest matching entries are shown." : string.Empty;
-                status.Text = $"{state} Showing {filtered.Length.ToString(CultureInfo.InvariantCulture)} entries.{limitNote}";
+                var limitNote = matching.Truncated || filtered.Length > visible.Length ? " Only the newest matching entries are shown." : string.Empty;
+                status.Text = $"{state} Showing {visible.Length.ToString(CultureInfo.InvariantCulture)} entries.{limitNote}";
             },
             exception =>
             {
                 logVisuals.SetError(status, logRows, $"The application log could not be refreshed: {exception.Message}");
+                lastRenderSignature = null;
                 visibleText = string.Empty;
             });
 #pragma warning restore CA2000
@@ -240,6 +252,8 @@ internal sealed class ApplicationLogController(
     private sealed record LogRefreshRequest(
         AppLogQuery Query,
         string? SelectedAction);
+
+    private sealed record LogRefreshResult(AppLogReadResult All, AppLogReadResult? SelectedAction);
 
     private static ComboBox CreateLogFilter(params (string Label, string? Value)[] options)
     {

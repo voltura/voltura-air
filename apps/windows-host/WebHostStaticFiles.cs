@@ -5,6 +5,7 @@ namespace VolturaAir.Host;
 internal static class WebHostStaticFiles
 {
     private const string WebBuildIdFileName = "web-build-id.txt";
+    private const int MaximumBuildIdFileCharacters = 1024;
 
     public static async Task<bool> TryServeCompressedJavaScriptAsync(HttpContext context, string staticRoot)
     {
@@ -25,15 +26,30 @@ internal static class WebHostStaticFiles
             return false;
         }
 
-        if (AcceptsEncoding(context.Request, "br") && File.Exists($"{filePath}.br"))
+        var brotliPath = $"{filePath}.br";
+        var gzipPath = $"{filePath}.gz";
+        var hasBrotli = File.Exists(brotliPath);
+        var hasGzip = File.Exists(gzipPath);
+        if (!hasBrotli && !hasGzip) return false;
+
+        if (!context.Response.Headers.GetCommaSeparatedValues("Vary").Any(
+                value => value.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase) || value == "*"))
         {
-            await ServeCompressedJavaScriptAsync(context, $"{filePath}.br", "br", path);
+            context.Response.Headers.AppendCommaSeparatedValues("Vary", "Accept-Encoding");
+        }
+
+        var encodings = context.Request.GetTypedHeaders().AcceptEncoding;
+        var brotliQuality = hasBrotli ? GetEncodingQuality(encodings, "br") : 0;
+        var gzipQuality = hasGzip ? GetEncodingQuality(encodings, "gzip") : 0;
+        if (brotliQuality > 0 && brotliQuality >= gzipQuality)
+        {
+            await ServeCompressedJavaScriptAsync(context, brotliPath, "br", path);
             return true;
         }
 
-        if (AcceptsEncoding(context.Request, "gzip") && File.Exists($"{filePath}.gz"))
+        if (gzipQuality > 0)
         {
-            await ServeCompressedJavaScriptAsync(context, $"{filePath}.gz", "gzip", path);
+            await ServeCompressedJavaScriptAsync(context, gzipPath, "gzip", path);
             return true;
         }
 
@@ -89,13 +105,14 @@ internal static class WebHostStaticFiles
         try
         {
             var buildIdPath = Path.Combine(staticRoot, WebBuildIdFileName);
-            if (!File.Exists(buildIdPath))
-            {
-                return null;
-            }
+            using var stream = new FileStream(buildIdPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            Span<char> buffer = stackalloc char[MaximumBuildIdFileCharacters + 1];
+            var length = reader.ReadBlock(buffer);
+            if (length > MaximumBuildIdFileCharacters) return null;
 
-            var buildId = File.ReadAllText(buildIdPath).Trim();
-            return buildId.Length > 0 ? buildId : null;
+            var buildId = buffer[..length].Trim();
+            return buildId.IsEmpty ? null : buildId.ToString();
         }
         catch (IOException)
         {
@@ -115,18 +132,23 @@ internal static class WebHostStaticFiles
         }
 
         var rootPath = Path.GetFullPath(staticRoot);
+        var rootPrefix = Path.EndsInDirectorySeparator(rootPath) ? rootPath : rootPath + Path.DirectorySeparatorChar;
         var relativePath = requestPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-        var fullPath = Path.GetFullPath(Path.Combine(rootPath, relativePath));
-        return fullPath.StartsWith(rootPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-            ? fullPath
-            : null;
+        try
+        {
+            var fullPath = Path.GetFullPath(Path.Combine(rootPath, relativePath));
+            return fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) ? fullPath : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static async Task ServeCompressedJavaScriptAsync(HttpContext context, string filePath, string encoding, string requestPath)
     {
         context.Response.ContentType = "application/javascript";
         context.Response.Headers.ContentEncoding = encoding;
-        context.Response.Headers.Vary = "Accept-Encoding";
         SetStaticCacheHeaders(context.Response, requestPath);
         context.Response.ContentLength = new FileInfo(filePath).Length;
 
@@ -138,42 +160,25 @@ internal static class WebHostStaticFiles
         await context.Response.SendFileAsync(filePath);
     }
 
-    private static bool AcceptsEncoding(HttpRequest request, string expectedEncoding)
+    private static double GetEncodingQuality(
+        IList<Microsoft.Net.Http.Headers.StringWithQualityHeaderValue> encodings,
+        string expectedEncoding)
     {
-        var acceptEncoding = request.Headers.AcceptEncoding.ToString();
-        var encodings = acceptEncoding
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToArray();
-        var hasExplicitEncoding = encodings.Any(encoding => EncodingNameMatches(encoding, expectedEncoding));
-        return encodings.Any(encoding => EncodingIsAccepted(
-            encoding,
-            hasExplicitEncoding ? expectedEncoding : "*"));
-    }
-
-    private static bool EncodingIsAccepted(string value, string expectedEncoding)
-    {
-        var parts = value.Split(';', StringSplitOptions.TrimEntries);
-        if (parts.Length == 0 || !parts[0].Equals(expectedEncoding, StringComparison.OrdinalIgnoreCase))
+        double? explicitQuality = null;
+        var wildcardQuality = 0d;
+        foreach (var encoding in encodings)
         {
-            return false;
-        }
-
-        foreach (var parameter in parts.Skip(1))
-        {
-            var nameValue = parameter.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (nameValue.Length == 2 && nameValue[0].Equals("q", StringComparison.OrdinalIgnoreCase) &&
-                (!double.TryParse(nameValue[1], System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var quality) || quality <= 0))
+            var quality = encoding.Quality ?? 1;
+            if (encoding.Value.Equals(expectedEncoding, StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                explicitQuality = Math.Max(explicitQuality ?? 0, quality);
+            }
+            else if (encoding.Value.Equals("*", StringComparison.Ordinal))
+            {
+                wildcardQuality = Math.Max(wildcardQuality, quality);
             }
         }
 
-        return true;
-    }
-
-    private static bool EncodingNameMatches(string value, string expectedEncoding)
-    {
-        return value.Split(';', 2, StringSplitOptions.TrimEntries)[0]
-            .Equals(expectedEncoding, StringComparison.OrdinalIgnoreCase);
+        return explicitQuality ?? wildcardQuality;
     }
 }

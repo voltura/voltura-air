@@ -187,16 +187,14 @@ function createLayout(
 ): AnchoredHintLayout {
   const anchorCenterX = anchorRect.left + anchorRect.width / 2;
   const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+  const horizontalInset = Math.min(minimumPointerInset, hintSize.width / 2);
+  const verticalInset = Math.min(minimumPointerInset, hintSize.height / 2);
   const arrowX = clamp(
     anchorCenterX - point.left,
-    minimumPointerInset,
-    Math.max(minimumPointerInset, hintSize.width - minimumPointerInset),
+    horizontalInset,
+    hintSize.width - horizontalInset,
   );
-  const arrowY = clamp(
-    anchorCenterY - point.top,
-    minimumPointerInset,
-    Math.max(minimumPointerInset, hintSize.height - minimumPointerInset),
-  );
+  const arrowY = clamp(anchorCenterY - point.top, verticalInset, hintSize.height - verticalInset);
 
   return {
     clamped,

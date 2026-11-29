@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useScreenWakeLock } from "../platform/useScreenWakeLock";
 import {
   getGyroInitialAvailability,
@@ -38,15 +38,16 @@ export function useGyroMouse({
   const [engaged, setEngagedState] = useState(false);
   const [listenerGeneration, setListenerGeneration] = useState(0);
   const [motionAllowed, setMotionAllowed] = useState(false);
-  const processorRef = useRef(new GyroMotionProcessor());
+  const [processor] = useState(() => new GyroMotionProcessor());
   const engagedRef = useRef(false);
-  const lastValidMotionAtRef = useRef(Number.NEGATIVE_INFINITY);
   const dataTimerRef = useRef<number | null>(null);
   const lastActivationIdRef = useRef(0);
   const permissionAttemptRef = useRef(0);
+  const sensorOwnerRef = useRef(0);
   const onSelectedChangeRef = useRef(onSelectedChange);
   const onStopRef = useRef(onStop);
   const emitMove = useEffectEvent(onMove);
+  const getSensitivity = useEffectEvent(() => sensitivity / 100);
 
   useEffect(() => {
     onSelectedChangeRef.current = onSelectedChange;
@@ -58,12 +59,13 @@ export function useGyroMouse({
     onSelectedChangeRef.current(next);
     if (!next) {
       permissionAttemptRef.current += 1;
+      sensorOwnerRef.current += 1;
       engagedRef.current = false;
       setEngagedState(false);
-      processorRef.current.resetMapping();
+      processor.resetMapping();
       onStopRef.current();
     }
-  }, []);
+  }, [processor]);
 
   const finishPermission = useCallback(
     (permission: Promise<boolean>) => {
@@ -79,14 +81,14 @@ export function useGyroMouse({
           setSelected(true);
           return;
         }
-        processorRef.current.resetAll();
+        processor.resetAll();
         setMotionAllowed(true);
         setAvailability("ready");
         setListenerGeneration((current) => current + 1);
         setSelected(true);
       });
     },
-    [setSelected],
+    [processor, setSelected],
   );
 
   const enableFromUserGesture = useCallback(() => {
@@ -110,12 +112,16 @@ export function useGyroMouse({
     if (!selected || !motionAllowed || !connected || !enabledSurface) {
       return;
     }
-    lastValidMotionAtRef.current = Number.NEGATIVE_INFINITY;
-    processorRef.current.resetMapping();
-    const processor = processorRef.current;
+    const owner = sensorOwnerRef.current;
+    const stillOwnsSensors = () => sensorOwnerRef.current === owner;
+    let lastValidMotionAt = Number.NEGATIVE_INFINITY;
+    processor.resetMapping();
     let lastSampleAt = performance.now();
     let hasReadySample = false;
     const checkForNoData = () => {
+      if (!stillOwnsSensors()) {
+        return;
+      }
       const remaining = motionSilenceTimeoutMs - (performance.now() - lastSampleAt);
       if (remaining > 0) {
         dataTimerRef.current = window.setTimeout(checkForNoData, remaining);
@@ -134,22 +140,28 @@ export function useGyroMouse({
     };
     dataTimerRef.current = window.setTimeout(checkForNoData, motionSilenceTimeoutMs);
     const onMotion = (event: DeviceMotionEvent) => {
-      const delta = processor.motion(event, 0, sensitivity / 100, engagedRef.current);
+      if (!stillOwnsSensors()) {
+        return;
+      }
+      const delta = processor.motion(event, 0, getSensitivity(), engagedRef.current);
       if (!delta) {
         return;
       }
-      lastValidMotionAtRef.current = performance.now();
+      lastValidMotionAt = performance.now();
       markValid();
       if (engagedRef.current && (delta.dx !== 0 || delta.dy !== 0)) {
         emitMove(delta.dx, delta.dy);
       }
     };
     const onOrientation = (event: DeviceOrientationEvent) => {
-      const motionIsRecent = performance.now() - lastValidMotionAtRef.current < 250;
+      if (!stillOwnsSensors()) {
+        return;
+      }
+      const motionIsRecent = performance.now() - lastValidMotionAt < 250;
       const delta = processor.orientation(
         event,
         0,
-        sensitivity / 100,
+        getSensitivity(),
         engagedRef.current,
         !motionIsRecent,
       );
@@ -165,7 +177,9 @@ export function useGyroMouse({
       }
     };
     const reset = () => {
-      processor.resetMapping();
+      if (stillOwnsSensors()) {
+        processor.resetMapping();
+      }
     };
     window.addEventListener("devicemotion", onMotion);
     window.addEventListener("deviceorientation", onOrientation);
@@ -182,7 +196,7 @@ export function useGyroMouse({
       dataTimerRef.current = null;
       processor.resetMapping();
     };
-  }, [connected, enabledSurface, listenerGeneration, motionAllowed, selected, sensitivity]);
+  }, [connected, enabledSurface, listenerGeneration, motionAllowed, processor, selected]);
 
   useScreenWakeLock(selected && motionAllowed && connected && enabledSurface);
 
@@ -203,7 +217,7 @@ export function useGyroMouse({
     };
   }, [setSelected]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!connected || !enabledSurface) {
       return;
     }
@@ -218,8 +232,8 @@ export function useGyroMouse({
     }
     engagedRef.current = next;
     setEngagedState(next);
-    processorRef.current.reset();
-  }, []);
+    processor.reset();
+  }, [processor]);
 
   return { availability, enableFromUserGesture, engaged, selected, setEngaged, setSelected };
 }

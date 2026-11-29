@@ -37,5 +37,5 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $message = 'If that address has a pending account, a new verification link has been sent.';
 }
 $body = ($message !== '' ? '<p>' . air_screen_h($message) . '</p>' : '')
-    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" required placeholder="Email"><button>Send verification link</button></form>';
+    . '<form method="post"><input type="hidden" name="csrf" value="' . air_screen_h(air_screen_csrf()) . '"><input name="email" type="email" autocomplete="email" aria-label="Email" required placeholder="Email"><button>Send verification link</button></form>';
 air_screen_layout('Resend verification', $body);

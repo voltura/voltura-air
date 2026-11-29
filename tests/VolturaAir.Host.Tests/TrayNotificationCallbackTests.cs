@@ -108,4 +108,19 @@ public sealed class TrayNotificationPresenterTests
 
         Assert.Equal(0, clicks);
     }
+
+    [Fact]
+    public void DisposalCancelsClickActionAlreadyQueuedToTheDispatcher()
+    {
+        using var trayIcon = new Forms.NotifyIcon();
+        var clicks = 0;
+        using var presenter = new TrayNotificationPresenter(Dispatcher.CurrentDispatcher, trayIcon, static (_, _, _) => { });
+        presenter.Enqueue("Current", "Message", Forms.ToolTipIcon.Info, () => clicks++);
+
+        presenter.OnClicked();
+        presenter.Dispose();
+        Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.SystemIdle);
+
+        Assert.Equal(0, clicks);
+    }
 }

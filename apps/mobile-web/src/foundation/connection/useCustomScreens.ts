@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createLocalId } from "../identity/localId";
 import type {
   ClientMessage,
@@ -11,6 +11,12 @@ import type { ConnectionState } from "./connectionTypes";
 export const incompatibleCustomScreenResponseCode = "VAIR-CUSTOM-SCREEN-INCOMPATIBLE";
 export const incompatibleCustomScreenResponseMessage =
   "This custom screen uses features this version of the app cannot display. Refresh the app and try again.";
+
+const emptyPendingButtons: ReadonlySet<string> = new Set();
+
+function screenRevisionPrefix(screenId: string, screenRevision: string) {
+  return `${screenId}:${screenRevision}:`;
+}
 
 export function useCustomScreens(
   state: ConnectionState,
@@ -35,7 +41,7 @@ export function useCustomScreens(
   const [pendingButtonsState, setPendingButtonsState] = useState<{
     connectionEpoch: number;
     values: ReadonlySet<string>;
-  }>(() => ({ connectionEpoch, values: new Set() }));
+  }>(() => ({ connectionEpoch, values: emptyPendingButtons }));
   const pendingGetRef = useRef<{
     catalogRevision: string | undefined;
     connectionEpoch: number;
@@ -47,6 +53,7 @@ export function useCustomScreens(
       string,
       {
         buttonId: string;
+        buttonKey: string;
         connectionEpoch: number;
         screenId: string;
         screenRevision: string;
@@ -55,11 +62,17 @@ export function useCustomScreens(
       }
     >(),
   );
+  const pendingByButtonRef = useRef(new Map<string, number>());
 
   const getTimeoutRef = useRef<number | undefined>(undefined);
 
+  if (state !== "paired" && pendingButtonsState.values.size !== 0) {
+    setPendingButtonsState({ connectionEpoch, values: emptyPendingButtons });
+  }
+
   useEffect(() => {
     const invokes = pendingInvokesRef.current;
+    const pendingByButton = pendingByButtonRef.current;
     return () => {
       window.clearTimeout(getTimeoutRef.current);
       pendingGetRef.current = null;
@@ -67,6 +80,7 @@ export function useCustomScreens(
         window.clearTimeout(pending.timeout);
       }
       invokes.clear();
+      pendingByButton.clear();
     };
   }, [connectionEpoch, state]);
 
@@ -85,6 +99,7 @@ export function useCustomScreens(
 
       const operationId = createLocalId();
       window.clearTimeout(getTimeoutRef.current);
+      setDefinitionState((current) => (current?.value?.id === screenId ? current : null));
       if (send({ type: "custom.screen.get", operationId, screenId }) === false) {
         pendingGetRef.current = null;
         setGetResultState({
@@ -187,18 +202,20 @@ export function useCustomScreens(
 
       window.clearTimeout(pending.timeout);
       pendingInvokesRef.current.delete(result.operationId);
-      setPendingButtonsState((current) => {
-        const next = new Set(current.connectionEpoch === connectionEpoch ? current.values : []);
-        if (
-          ![...pendingInvokesRef.current.values()].some(
-            (value) =>
-              value.connectionEpoch === connectionEpoch && value.buttonId === pending.buttonId,
-          )
-        ) {
-          next.delete(pending.buttonId);
-        }
-        return { connectionEpoch, values: next };
-      });
+      const remaining = (pendingByButtonRef.current.get(pending.buttonKey) ?? 1) - 1;
+      if (remaining > 0) {
+        pendingByButtonRef.current.set(pending.buttonKey, remaining);
+      } else {
+        pendingByButtonRef.current.delete(pending.buttonKey);
+        setPendingButtonsState((current) => {
+          if (current.connectionEpoch !== connectionEpoch || !current.values.has(pending.buttonKey)) {
+            return current;
+          }
+          const next = new Set(current.values);
+          next.delete(pending.buttonKey);
+          return { connectionEpoch, values: next };
+        });
+      }
       if (!pending.suppressResult) {
         setInvokeResultState({ connectionEpoch, value: result });
       }
@@ -265,20 +282,26 @@ export function useCustomScreens(
           message: "The PC did not confirm the action. Check the PC before retrying.",
         });
       }, 30_000);
+      const buttonKey = screenRevisionPrefix(screenId, screenRevision) + buttonId;
       pendingInvokesRef.current.set(operationId, {
         buttonId,
+        buttonKey,
         connectionEpoch,
         screenId,
         screenRevision,
         suppressResult,
         timeout,
       });
-      setPendingButtonsState((current) => ({
-        connectionEpoch,
-        values: new Set(current.connectionEpoch === connectionEpoch ? current.values : []).add(
-          buttonId,
-        ),
-      }));
+      const buttonCount = pendingByButtonRef.current.get(buttonKey) ?? 0;
+      pendingByButtonRef.current.set(buttonKey, buttonCount + 1);
+      if (buttonCount === 0) {
+        setPendingButtonsState((current) => ({
+          connectionEpoch,
+          values: new Set(
+            current.connectionEpoch === connectionEpoch ? current.values : [],
+          ).add(buttonKey),
+        }));
+      }
     },
     [completeCustomScreenInvoke, connectionEpoch, send, state],
   );
@@ -299,6 +322,19 @@ export function useCustomScreens(
     isCurrentConnection && invokeResultState?.connectionEpoch === connectionEpoch
       ? invokeResultState.value
       : null;
+  const pendingButtonIds = useMemo(() => {
+    if (!definition || !isCurrentConnection || pendingButtonsState.connectionEpoch !== connectionEpoch) {
+      return emptyPendingButtons;
+    }
+    const prefix = screenRevisionPrefix(definition.id, definition.revision);
+    const buttonIds = new Set<string>();
+    for (const key of pendingButtonsState.values) {
+      if (key.startsWith(prefix)) {
+        buttonIds.add(key.slice(prefix.length));
+      }
+    }
+    return buttonIds;
+  }, [connectionEpoch, definition, isCurrentConnection, pendingButtonsState]);
 
   return {
     completeCustomScreenGet,
@@ -307,10 +343,7 @@ export function useCustomScreens(
     customScreenGetResult: getResult,
     customScreenInvokeResult: invokeResult,
     invokeCustomScreenButton,
-    pendingCustomScreenButtonIds:
-      isCurrentConnection && pendingButtonsState.connectionEpoch === connectionEpoch
-        ? pendingButtonsState.values
-        : new Set<string>(),
+    pendingCustomScreenButtonIds: pendingButtonIds,
     rejectCustomScreenGet,
     requestCustomScreen,
   };

@@ -7,6 +7,8 @@ public sealed class Nv12FrameComposerTests
 {
     [Theory]
     [InlineData(4, 0, 0, 4)]
+    [InlineData(4, 0, 0, 6)]
+    [InlineData(4, 0, 2, 8)]
     [InlineData(8, 2, 2, 8)]
     public void FullCanvasPreservesEveryPixelAndExcludesPadding(int stride, int left, int top, int bufferHeight)
     {

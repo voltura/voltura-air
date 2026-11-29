@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 
 namespace VolturaAir.Host.Features.Connection;
 
@@ -11,10 +13,12 @@ public partial class ConnectionExplainerDialog : Window
     private ConnectionExplainerDialog(
         Window owner,
         ConnectionTransportMode initialMethod,
-        bool enhancedCapabilitiesEnabled)
+        bool enhancedCapabilitiesEnabled,
+        Func<bool>? allowsAutomaticMotion = null)
     {
         _enhancedCapabilitiesEnabled = enhancedCapabilitiesEnabled;
         InitializeComponent();
+        if (allowsAutomaticMotion is not null) RouteDiagramView.SetAutomaticMotionPreference(allowsAutomaticMotion);
         Owner = owner;
         WpfTheme.Apply(this);
         WpfTheme.TrackAccessibilityChanges(this, static () => { });
@@ -42,12 +46,14 @@ public partial class ConnectionExplainerDialog : Window
     internal static ConnectionExplainerDialog CreateForTest(
         Window owner,
         ConnectionTransportMode initialMethod,
-        bool enhancedCapabilitiesEnabled) =>
-        new(owner, initialMethod, enhancedCapabilitiesEnabled);
+        bool enhancedCapabilitiesEnabled,
+        Func<bool> allowsAutomaticMotion) =>
+        new(owner, initialMethod, enhancedCapabilitiesEnabled, allowsAutomaticMotion);
 
     private void OnLoaded(object sender, RoutedEventArgs eventArgs)
     {
         Loaded -= OnLoaded;
+        TrackMotionPreference();
         RouteDiagramView.StartAnimations();
         (SelectedMethod == ConnectionTransportMode.Relay
             ? RelayMethodButton
@@ -57,8 +63,34 @@ public partial class ConnectionExplainerDialog : Window
     private void OnClosed(object? sender, EventArgs eventArgs)
     {
         Closed -= OnClosed;
+        Loaded -= OnLoaded;
         RouteDiagramView.EnhancedRouteChanged -= OnEnhancedRouteChanged;
         RouteDiagramView.StopAllAnimations();
+    }
+
+    private void TrackMotionPreference()
+    {
+        // The window's Closed event owns and disposes this queued action.
+#pragma warning disable CA2000
+        var refresh = new OwnedDispatcherAction(Dispatcher, RouteDiagramView.RefreshAutomaticMotionPreference);
+#pragma warning restore CA2000
+        SystemParameters.StaticPropertyChanged += OnMotionPreferenceChanged;
+        Closed += StopTrackingMotionPreference;
+
+        void OnMotionPreferenceChanged(object? sender, PropertyChangedEventArgs eventArgs)
+        {
+            if (eventArgs.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
+            {
+                refresh.Queue(DispatcherPriority.ApplicationIdle);
+            }
+        }
+
+        void StopTrackingMotionPreference(object? sender, EventArgs eventArgs)
+        {
+            Closed -= StopTrackingMotionPreference;
+            SystemParameters.StaticPropertyChanged -= OnMotionPreferenceChanged;
+            refresh.Dispose();
+        }
     }
 
     private void OnEnhancedRouteChanged(bool enabled) =>

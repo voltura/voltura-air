@@ -96,11 +96,38 @@ public sealed class ScreenViewWebRtcTests
             1, 0, 2, 0x68, 0xce
         ];
 
-        byte[] annexB = ScreenViewHardwareH264Encoder.ConvertAvcConfiguration(configuration);
+        byte[] annexB = ScreenViewHardwareH264Encoder.ReadParameterSets(configuration);
 
         Assert.Equal([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0, 0, 0, 1, 0x68, 0xce], annexB);
         Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(annexB, 7));
         Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(annexB, 8));
+    }
+
+    [Fact]
+    public void NativeAnnexBSequenceHeadersAreKeptOnlyWhenBothParameterSetsArePresent()
+    {
+        byte[] complete = [0, 0, 0, 1, 0x67, 0x42, 0xe0, 0, 0, 1, 0x68, 0xce];
+
+        Assert.Equal(complete, ScreenViewHardwareH264Encoder.ReadParameterSets(complete));
+        Assert.Empty(ScreenViewHardwareH264Encoder.ReadParameterSets(complete.AsSpan(0, 7)));
+    }
+
+    [Fact]
+    public void RecoveryKeyframeCanReuseParameterSetsEmittedInBandByTheActiveEncoder()
+    {
+        byte[] sequence = [0, 0, 0, 1, 0x67, 0x42, 0xe0];
+        byte[] picture = [0, 0, 1, 0x68, 0xce];
+        byte[] idr = [0, 0, 0, 1, 0x65, 1, 2];
+        byte[] first = [.. sequence, .. picture, .. idr];
+        byte[] current = [];
+
+        Assert.Same(first, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(first, true, true, true, ref current));
+        Assert.Equal([.. sequence, .. picture], current);
+        Assert.Equal(first, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(idr, false, false, true, ref current));
+
+        byte[] otherProfile = [];
+        Assert.Same(idr, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(idr, false, false, true, ref otherProfile));
+        Assert.Empty(otherProfile);
     }
 
     [Fact]
@@ -177,6 +204,19 @@ public sealed class ScreenViewWebRtcTests
         Assert.True(rejected.Disposed);
         Assert.False(selected.Disposed);
         Assert.Equal(2, configured);
+    }
+
+    [Fact]
+    public void UnexpectedConfigurationFailureStillDisposesTheCandidate()
+    {
+        var rejected = new FakeEncoderCandidate();
+
+        Assert.Throws<IOException>(() => ScreenViewHardwareH264Encoder.SelectFirstCompatible(
+            [() => rejected],
+            _ => throw new IOException("configuration failed"),
+            ex => new InvalidOperationException("No encoder was compatible.", ex)));
+
+        Assert.True(rejected.Disposed);
     }
 
     private sealed class FakeEncoderCandidate : IDisposable

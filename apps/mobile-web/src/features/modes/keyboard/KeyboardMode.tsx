@@ -45,6 +45,7 @@ interface KeyboardModeProps {
   sendEmptyDelete: (inputTypeOrKey: string, timeStamp: number) => boolean;
   sendSpecial: (key: string, modifiers?: string[]) => void;
   sendText: (text: string) => void;
+  sessionKey?: number | undefined;
   setKeyboardText: React.Dispatch<React.SetStateAction<string>>;
   setLiveTyping: (enabled: boolean) => void;
   showArrowKeys: boolean;
@@ -69,6 +70,7 @@ export function KeyboardMode({
   sendEmptyDelete,
   sendSpecial,
   sendText,
+  sessionKey,
   setKeyboardText,
   setLiveTyping,
   showArrowKeys,
@@ -95,6 +97,7 @@ export function KeyboardMode({
     keyboardTextareaRef,
     liveKeyboard,
     sendSpecial,
+    sessionKey,
     setKeyboardText,
     setLiveTyping,
   });
@@ -128,6 +131,7 @@ export function KeyboardMode({
         </div>
         <textarea
           ref={keyboardTextareaRef}
+          aria-label="Keyboard text"
           inputMode={keyboardInputMode}
           rows={liveKeyboard ? 1 : undefined}
           disabled={liveKeyboard && !connected}

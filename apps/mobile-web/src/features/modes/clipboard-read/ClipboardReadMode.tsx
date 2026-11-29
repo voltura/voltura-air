@@ -1,5 +1,5 @@
 import { ClipboardPaste, Copy, Scissors } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import "./clipboard-read.css";
 import {
   canCopyTextToClipboard,
@@ -31,6 +31,7 @@ interface ClipboardReadModeProps {
 }
 
 interface TextSelection {
+  clientId: string;
   end: number;
   sourceText: string;
   start: number;
@@ -61,17 +62,20 @@ export function ClipboardReadMode({
   const deviceCopyGenerationRef = useRef(0);
   const mountedRef = useRef(true);
   const selectionGenerationRef = useRef(0);
+  const pendingCutRef = useRef<{ generation: number; offset: number; text: string } | null>(null);
   const cancelDeviceCopyRef = useRef(onCancelGetTextForDevice);
   useLayoutEffect(() => {
     cancelDeviceCopyRef.current = onCancelGetTextForDevice;
   }, [onCancelGetTextForDevice]);
-  useEffect(() => {
-    selectionGenerationRef.current += 1;
-  }, [text]);
   const [textSelection, setTextSelection] = useState<TextSelection | null>(null);
   const isAllowed = permission === true;
+  if (textSelection && (textSelection.sourceText !== text || textSelection.clientId !== clientId)) {
+    setTextSelection(null);
+  }
   const hasTextSelection =
-    textSelection?.sourceText === text && textSelection.end > textSelection.start;
+    textSelection?.clientId === clientId &&
+    textSelection.sourceText === text &&
+    textSelection.end > textSelection.start;
 
   const isErrorDialogOpen = result !== null && !result.succeeded && result !== dismissedErrorResult;
 
@@ -81,13 +85,26 @@ export function ClipboardReadMode({
       mountedRef.current = false;
       deviceCopyGenerationRef.current += 1;
       selectionGenerationRef.current += 1;
+      pendingCutRef.current = null;
       cancelDeviceCopyRef.current();
     };
   }, [clientId, isAllowed]);
 
+  useLayoutEffect(() => {
+    const pendingCut = pendingCutRef.current;
+    pendingCutRef.current = null;
+    const generation = selectionGenerationRef.current;
+    selectionGenerationRef.current += 1;
+    if (pendingCut?.text === text && pendingCut.generation === generation) {
+      const textArea = textAreaRef.current;
+      textArea?.focus({ preventScroll: true });
+      textArea?.setSelectionRange(pendingCut.offset, pendingCut.offset);
+    }
+  }, [text]);
+
   const closeErrorDialog = () => {
     setDismissedErrorResult(result);
-    window.setTimeout(() => getButtonRef.current?.focus(), 0);
+    getButtonRef.current?.focus({ preventScroll: true });
   };
 
   const selectAllText = () => {
@@ -99,7 +116,7 @@ export function ClipboardReadMode({
     selectionGenerationRef.current += 1;
     textArea.focus({ preventScroll: true });
     textArea.select();
-    setTextSelection({ start: 0, end: text.length, sourceText: text });
+    setTextSelection({ clientId, start: 0, end: text.length, sourceText: text });
   };
 
   const recordTextSelection = () => {
@@ -111,6 +128,7 @@ export function ClipboardReadMode({
     }
 
     setTextSelection({
+      clientId,
       start: textArea.selectionStart,
       end: textArea.selectionEnd,
       sourceText: text,
@@ -124,22 +142,23 @@ export function ClipboardReadMode({
   };
 
   const cutSelectedText = () => {
-    if (textSelection?.sourceText !== text || textSelection.start === textSelection.end) {
+    if (!hasTextSelection || !textSelection) {
       return;
     }
 
     const selectionStart = textSelection.start;
-    selectionGenerationRef.current += 1;
-    onTextChange(text.slice(0, selectionStart) + text.slice(textSelection.end));
+    const nextText = text.slice(0, selectionStart) + text.slice(textSelection.end);
+    pendingCutRef.current = {
+      generation: ++selectionGenerationRef.current,
+      offset: selectionStart,
+      text: nextText,
+    };
     setTextSelection(null);
-    window.requestAnimationFrame(() => {
-      textAreaRef.current?.focus({ preventScroll: true });
-      textAreaRef.current?.setSelectionRange(selectionStart, selectionStart);
-    });
+    onTextChange(nextText);
   };
 
   const copySelectedText = async () => {
-    if (textSelection?.sourceText !== text || textSelection.start === textSelection.end) {
+    if (!hasTextSelection || !textSelection) {
       return;
     }
 

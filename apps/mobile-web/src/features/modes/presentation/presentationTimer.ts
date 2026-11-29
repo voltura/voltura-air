@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PresentationTarget } from "../../../foundation/protocol/messages";
 import { createLocalId } from "../../../foundation/identity/localId";
 
@@ -92,9 +92,12 @@ export function usePresentationTimer() {
     }
 
     const updateElapsed = () => {
+      const startedAt = startedAtRef.current;
+      if (startedAt === null) {
+        return;
+      }
       const now = performance.now();
-      const next =
-        accumulatedSecondsRef.current + ((now - startedAtRef.current!) / 1000) * speedMultiplier;
+      const next = accumulatedSecondsRef.current + ((now - startedAt) / 1000) * speedMultiplier;
       setElapsedSeconds(next);
       const activeSlide = currentSlideNumberRef.current;
       const activeSlideStartedAt = activeSlideStartedAtRef.current;
@@ -124,9 +127,13 @@ export function usePresentationTimer() {
     }
 
     const updateBreakElapsed = () => {
+      const startedAt = breakStartedAtRef.current;
+      if (startedAt === null) {
+        return;
+      }
       setBreakElapsedSeconds(
         breakAccumulatedSecondsRef.current +
-          ((performance.now() - breakStartedAtRef.current!) / 1000) * speedMultiplier,
+          ((performance.now() - startedAt) / 1000) * speedMultiplier,
       );
     };
     updateBreakElapsed();
@@ -209,6 +216,8 @@ export function usePresentationTimer() {
 
     if (isPaused) {
       const finalBreakElapsed = readBreakElapsed(now);
+      const endedAt = new Date().toISOString();
+      const slideNumberAtEnd = currentSlideNumberRef.current;
       setBreakElapsedSeconds(finalBreakElapsed);
       setBreaks((current) =>
         current.map((entry, index) =>
@@ -216,8 +225,8 @@ export function usePresentationTimer() {
             ? {
                 ...entry,
                 elapsedSeconds: finalBreakElapsed,
-                endedAt: new Date().toISOString(),
-                slideNumberAtEnd: currentSlideNumberRef.current,
+                endedAt,
+                slideNumberAtEnd,
               }
             : entry,
         ),
@@ -339,19 +348,19 @@ export function usePresentationTimer() {
     breakAccumulatedSecondsRef.current = 0;
     setElapsedSeconds(presentationElapsed);
     setBreakElapsedSeconds(0);
+    const breakStart = {
+      presentationElapsedSeconds: presentationElapsed,
+      sessionSlideMinimum: sessionSlideMinimumRef.current,
+      sessionSlideMaximum: sessionSlideMaximumRef.current,
+      slideNumberAtStart: currentSlideNumberRef.current,
+      slideNumberAtEnd: null,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      elapsedSeconds: 0,
+    };
     setBreaks((current) => [
       ...current,
-      {
-        breakNumber: current.length + 1,
-        presentationElapsedSeconds: presentationElapsed,
-        sessionSlideMinimum: sessionSlideMinimumRef.current,
-        sessionSlideMaximum: sessionSlideMaximumRef.current,
-        slideNumberAtStart: currentSlideNumberRef.current,
-        slideNumberAtEnd: null,
-        startedAt: new Date().toISOString(),
-        endedAt: null,
-        elapsedSeconds: 0,
-      },
+      { ...breakStart, breakNumber: current.length + 1 },
     ]);
     setIsRunning(false);
     setIsPaused(true);
@@ -455,19 +464,20 @@ export function usePresentationTimer() {
     setMilestoneMessage("");
   };
 
-  const displayedBreaks = breaks.map((entry, index) =>
-    index === breaks.length - 1 && entry.endedAt === null
-      ? { ...entry, elapsedSeconds: breakElapsedSeconds }
-      : entry,
-  );
-  const totalBreakSeconds = displayedBreaks.reduce(
-    (total, entry) => total + entry.elapsedSeconds,
-    0,
+  const displayedBreaks = useMemo(() => {
+    const ongoingBreak = breaks.at(-1);
+    return ongoingBreak?.endedAt === null
+      ? [...breaks.slice(0, -1), { ...ongoingBreak, elapsedSeconds: breakElapsedSeconds }]
+      : breaks;
+  }, [breakElapsedSeconds, breaks]);
+  const totalBreakSeconds = useMemo(
+    () => displayedBreaks.reduce((total, entry) => total + entry.elapsedSeconds, 0),
+    [displayedBreaks],
   );
   const presentationSessionCount =
     sessionStartedAt === null
       ? 0
-      : 1 + displayedBreaks.filter((entry) => entry.endedAt !== null).length;
+      : 1 + breaks.length - (breaks.at(-1)?.endedAt === null ? 1 : 0);
   return {
     breakElapsedSeconds,
     breaks: displayedBreaks,

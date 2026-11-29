@@ -6,7 +6,7 @@ import {
   useState,
   type Dispatch,
   type SetStateAction,
-  type SyntheticEvent,
+  type MouseEvent,
   type TouchEvent,
 } from "react";
 import { saveTextSnippets, type SavedTextSnippet } from "../../../foundation/settings/textSnippets";
@@ -19,6 +19,7 @@ interface SnippetTouchState {
   active: boolean;
   id: string;
   originalSnippets: SavedTextSnippet[];
+  snippetsPane: HTMLElement | null;
   lastY: number;
   scrolling: boolean;
   scrollTarget: HTMLElement | null;
@@ -142,7 +143,9 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
     if (!touch) {
       return;
     }
-    const mode = event.currentTarget.closest<HTMLElement>(".text-transfer-mode");
+    const mode = event.currentTarget.closest<HTMLElement>(
+      ".text-transfer-mode, .clipboard-read-mode",
+    );
     const snippetsPane = event.currentTarget.closest<HTMLElement>(".saved-snippets");
     const scrollTarget =
       snippetsPane && snippetsPane.scrollHeight > snippetsPane.clientHeight ? snippetsPane : mode;
@@ -150,6 +153,7 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
       active: false,
       id: snippet.id,
       originalSnippets: snippetsRef.current,
+      snippetsPane,
       lastY: touch.clientY,
       scrolling: false,
       scrollTarget,
@@ -162,13 +166,12 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
       drag.active = true;
       suppressSnippetClickUntilRef.current = Number.POSITIVE_INFINITY;
       if (mode) {
-        const currentSnippetsPane = mode.querySelector<HTMLElement>(".saved-snippets");
         const modeTop = mode.scrollTop;
-        const snippetsTop = currentSnippetsPane?.scrollTop ?? 0;
+        const snippetsTop = snippetsPane?.scrollTop ?? 0;
         const restore = () => {
           mode.scrollTop = modeTop;
-          if (currentSnippetsPane) {
-            currentSnippetsPane.scrollTop = snippetsTop;
+          if (snippetsPane) {
+            snippetsPane.scrollTop = snippetsTop;
           }
         };
         snippetDragScrollRef.current = { restore };
@@ -226,11 +229,11 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
     const targetCard = document
       .elementFromPoint(touch.clientX, touch.clientY)
       ?.closest<HTMLElement>("[data-snippet-id]");
-    let targetId = targetCard?.dataset.snippetId;
-    if (!targetId) {
-      const cards = Array.from(
-        document.querySelectorAll<HTMLElement>(".saved-snippets [data-snippet-id]"),
-      );
+    let targetId = drag.snippetsPane?.contains(targetCard ?? null)
+      ? targetCard?.dataset.snippetId
+      : undefined;
+    if (!targetId && drag.snippetsPane) {
+      const cards = Array.from(drag.snippetsPane.querySelectorAll<HTMLElement>("[data-snippet-id]"));
       const firstCard = cards[0];
       const lastCard = cards[cards.length - 1];
       if (firstCard && touch.clientY < firstCard.getBoundingClientRect().top) {
@@ -299,8 +302,8 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
     resetDrag();
   };
 
-  const suppressSnippetClick = (event: SyntheticEvent<HTMLLIElement>) => {
-    if (Date.now() < suppressSnippetClickUntilRef.current) {
+  const suppressSnippetClick = (event: MouseEvent<HTMLLIElement>) => {
+    if (event.detail > 0 && Date.now() < suppressSnippetClickUntilRef.current) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -311,6 +314,7 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
     cancelSnippetDrag,
     finishSnippetDrag,
     moveSnippet,
+    resetDrag,
     snippetDragOffsetY,
     snippetReorderFeedback,
     startSnippetLongPress,

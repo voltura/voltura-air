@@ -52,7 +52,6 @@ export function ModalDialog({
   titleAccessory,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const dismissButtonRef = useRef<HTMLButtonElement | null>(null);
   const invokingElementRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
@@ -192,30 +191,49 @@ export function ModalDialog({
     }
 
     const isBackdrop = (event: MouseEvent) => {
+      if (event.target !== dialog) {
+        return false;
+      }
       const bounds = dialog.getBoundingClientRect();
       return (
-        event.target === dialog &&
-        (event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom)
+        event.clientX < bounds.left ||
+        event.clientX > bounds.right ||
+        event.clientY < bounds.top ||
+        event.clientY > bounds.bottom
       );
     };
-    let pressedInside = false;
+    let press: { pointerId: number; inside: boolean } | null = null;
     const rememberPress = (event: PointerEvent) => {
-      pressedInside = !isBackdrop(event);
+      if (event.button === 0 && (event.pointerType !== "touch" || event.isPrimary)) {
+        press = { pointerId: event.pointerId, inside: !isBackdrop(event) };
+      }
+    };
+    const forgetPress = (event: PointerEvent) => {
+      if (press?.pointerId === event.pointerId) {
+        press = null;
+      }
     };
     const dismissFromBackdrop = (event: MouseEvent) => {
-      const startsOnBackdrop = !pressedInside;
-      pressedInside = false;
+      if (
+        typeof PointerEvent === "function" &&
+        event instanceof PointerEvent &&
+        event.pointerType !== "" &&
+        press?.pointerId !== event.pointerId
+      ) {
+        return;
+      }
+      const startsOnBackdrop = !press?.inside;
+      press = null;
       if (startsOnBackdrop && isBackdrop(event)) {
         closeFromBackdrop();
       }
     };
     dialog.addEventListener("pointerdown", rememberPress);
+    dialog.addEventListener("pointercancel", forgetPress);
     dialog.addEventListener("click", dismissFromBackdrop);
     return () => {
       dialog.removeEventListener("pointerdown", rememberPress);
+      dialog.removeEventListener("pointercancel", forgetPress);
       dialog.removeEventListener("click", dismissFromBackdrop);
     };
   }, [isOpen]);
@@ -258,7 +276,6 @@ export function ModalDialog({
         <h2 id={titleId}>{title}</h2>
         {titleAccessory}
         <button
-          ref={closeButtonRef}
           className="icon-button modal-dialog-close"
           type="button"
           aria-label={`Close ${title}`}

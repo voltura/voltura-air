@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace VolturaAir.Host.Features.Connection;
 
 internal sealed record ConnectionConfiguration(
@@ -90,12 +92,17 @@ internal sealed class ConnectionPageState(
 
     public bool FeedbackIsError { get; set; }
 
-    public bool HasPendingChanges => PendingConfiguration != SavedConfiguration || SaveRetryRequired;
+    public bool HasPendingChanges =>
+        (PendingConfiguration with { CustomRelayEndpoint = EffectiveRelayEndpoint }) != SavedConfiguration || SaveRetryRequired;
 
     public bool UsesCustomPort => PendingConfiguration.PortMode == PortSelectionMode.Manual;
     public bool UsesRelay => PendingConfiguration.TransportMode == ConnectionTransportMode.Relay;
     public bool IsRelayEndpointValid => !UsesRelay || string.IsNullOrWhiteSpace(PendingConfiguration.CustomRelayEndpoint) ||
         AppNetworkSettings.NormalizeRelayEndpoint(PendingConfiguration.CustomRelayEndpoint) is not null;
+
+    public string? EffectiveRelayEndpoint => PendingConfiguration.CustomRelayEndpoint is { } endpoint
+        ? AppNetworkSettings.NormalizeRelayEndpoint(endpoint) ?? (UsesRelay ? endpoint : SavedConfiguration.CustomRelayEndpoint)
+        : null;
 
     public LanAddressCandidate? PendingAdapter => PendingConfiguration.NetworkMode == NetworkSelectionMode.Manual
         ? FindCandidate(PendingConfiguration)
@@ -136,14 +143,17 @@ internal sealed class ConnectionPageState(
         PendingConfiguration = PendingConfiguration with
         {
             PortMode = useCustomPort ? PortSelectionMode.Manual : PortSelectionMode.Automatic,
-            ManualPort = useCustomPort && int.TryParse(ManualPortText, out var port) ? port : null
+            ManualPort = useCustomPort && int.TryParse(
+                ManualPortText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port)
+                    ? port
+                    : null
         };
         ClearFeedback();
     }
 
     public void SetManualPort(int? port)
     {
-        PendingConfiguration = PendingConfiguration with { ManualPort = port };
+        PendingConfiguration = PendingConfiguration with { ManualPort = UsesCustomPort ? port : null };
         ClearFeedback();
     }
 
@@ -162,7 +172,7 @@ internal sealed class ConnectionPageState(
 
     public void SetCustomRelayEndpoint(string? endpoint)
     {
-        PendingConfiguration = PendingConfiguration with { CustomRelayEndpoint = endpoint };
+        PendingConfiguration = PendingConfiguration with { CustomRelayEndpoint = string.IsNullOrWhiteSpace(endpoint) ? null : endpoint };
         ClearFeedback();
     }
 
@@ -217,16 +227,11 @@ internal sealed class ConnectionPageState(
 
     private LanAddressCandidate? FindCandidate(ConnectionConfiguration configuration)
     {
-        if (!string.IsNullOrWhiteSpace(configuration.ManualAdapterId))
+        var adapterId = configuration.ManualAdapterId?.Trim();
+        if (!string.IsNullOrWhiteSpace(adapterId))
         {
-            var adapter = Candidates.FirstOrDefault(candidate => string.Equals(
-                candidate.AdapterId,
-                configuration.ManualAdapterId,
-                StringComparison.OrdinalIgnoreCase));
-            if (adapter is not null)
-            {
-                return adapter;
-            }
+            var address = IPAddress.TryParse(configuration.ManualHostAddress, out var savedAddress) ? savedAddress : null;
+            return LanAddressSelector.FindManualAdapter(Candidates, adapterId, address);
         }
 
         return Candidates.FirstOrDefault(candidate => string.Equals(

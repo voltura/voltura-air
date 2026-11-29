@@ -1,7 +1,12 @@
 import { once, EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHostTranscript, deriveRouteId, encodeBase64Url } from "../src/core/index";
+import {
+  createHostTranscript,
+  deriveRouteId,
+  encodeBase64Url,
+  maximumControlMessageBytes,
+} from "../src/core/index";
 
 const serverEvents = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 const clients = vi.hoisted(() => new Set<FakeWebSocket>());
@@ -57,7 +62,10 @@ describe("standalone WebSocket lifecycle", () => {
     vi.useFakeTimers();
     vi.stubEnv("RELAY_ALLOWED_ORIGIN", "https://voltura.se");
     vi.stubEnv("TURN_SHARED_SECRET", "a-test-secret-for-local-turn-credentials");
-    vi.stubEnv("TURN_URLS", "turns:turn.example.invalid:443?transport=tcp");
+    vi.stubEnv(
+      "TURN_URLS",
+      "turns:turn.example.invalid:443?transport=tcp, turns:turn.example.invalid:443?transport=tcp",
+    );
     vi.resetModules();
     clients.clear();
     serverEvents.clear();
@@ -70,12 +78,15 @@ describe("standalone WebSocket lifecycle", () => {
     vi.useRealTimers();
   });
 
-  it("accepts a query string on the standalone health route", async () => {
+  it("accepts a query string on the standalone health route and prevents stale cached health", async () => {
     const response = { writeHead: vi.fn().mockReturnThis(), end: vi.fn() };
 
     await serverEvents.get("request")!({ method: "GET", url: "/v1/health?probe=1" }, response);
 
-    expect(response.writeHead).toHaveBeenCalledWith(200, { "Content-Type": "application/json" });
+    expect(response.writeHead).toHaveBeenCalledWith(200, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
     expect(response.end).toHaveBeenCalledWith(
       JSON.stringify({ service: "standalone", protocol: 1, status: "ok" }),
     );
@@ -114,8 +125,30 @@ describe("standalone WebSocket lifecycle", () => {
       const validUntil = (Math.floor(Number(timestamp) / 1000) + lifetime) * 1000;
       expect(body.iceServers[0].username).toBe(`${validUntil / 1000}:${routeId}`);
       expect(new Date(body.expiresAt).getTime()).toBe(validUntil);
+      expect(body.iceServers[0].urls).toEqual(["turns:turn.example.invalid:443?transport=tcp"]);
     },
   );
+
+  it("keeps the request stream available to deliver a body-size rejection", async () => {
+    const { routeId } = await connectAuthenticatedHost();
+    const request = Object.assign(
+      Readable.from([Buffer.alloc(maximumControlMessageBytes + 1), Buffer.from("remaining")], {
+        autoDestroy: false,
+      }),
+      { method: "POST", url: `/v1/turn/${routeId}` },
+    );
+    const response = { writeHead: vi.fn().mockReturnThis(), end: vi.fn() };
+
+    await serverEvents.get("request")!(request, response);
+
+    expect(request.destroyed).toBe(false);
+    expect(response.writeHead).toHaveBeenCalledWith(
+      400,
+      expect.objectContaining({ Connection: "close" }),
+    );
+    expect(response.end).toHaveBeenCalledWith(JSON.stringify({ code: "invalid-request" }));
+    request.destroy();
+  });
 
   it("keeps an idle authenticated host alive and retires it when a pong stops arriving", async () => {
     const { webSocket } = await connectAuthenticatedHost();
@@ -129,6 +162,20 @@ describe("standalone WebSocket lifecycle", () => {
     vi.advanceTimersByTime(30_000);
     expect(webSocket.terminate).toHaveBeenCalledOnce();
     expect(clients).not.toContain(webSocket);
+  });
+
+  it("still probes other sockets when one heartbeat send fails", async () => {
+    const { webSocket: failed } = await connectAuthenticatedHost();
+    const { webSocket: healthy } = await connectAuthenticatedHost();
+    failed.ping.mockImplementationOnce(() => {
+      throw new Error("Connection closed");
+    });
+
+    vi.advanceTimersByTime(30_000);
+
+    expect(failed.terminate).toHaveBeenCalledOnce();
+    expect(healthy.ping).toHaveBeenCalledOnce();
+    expect(healthy.terminate).not.toHaveBeenCalled();
   });
 
   it("isolates a socket error and restores the pending-host slot", () => {

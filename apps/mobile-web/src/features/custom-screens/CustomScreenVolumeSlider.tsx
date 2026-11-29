@@ -8,7 +8,7 @@ interface CustomScreenVolumeSliderProps {
   enabled: boolean;
   name: string;
   reason: string | null | undefined;
-  send: (payload: ClientMessage) => void;
+  send: (payload: ClientMessage) => boolean | void;
   state: ConnectionState;
 }
 
@@ -25,7 +25,7 @@ export function CustomScreenVolumeSlider({
     value: AudioStateMessage;
   } | null>(null);
   const interactive = enabled && state === "paired";
-  if (!interactive && optimistic !== null) {
+  if (optimistic !== null && (!interactive || optimistic.source !== audioState)) {
     setOptimistic(null);
   }
   const current =
@@ -38,11 +38,13 @@ export function CustomScreenVolumeSlider({
       return;
     }
     const nextVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    if (send({ type: "audio.volume.set", inputContext: "custom-screens", volume: nextVolume }) === false) {
+      return;
+    }
     setOptimistic({
       source: audioState,
       value: { type: "audio.state", volume: nextVolume, muted: false },
     });
-    send({ type: "audio.volume.set", inputContext: "custom-screens", volume: nextVolume });
   };
 
   return (

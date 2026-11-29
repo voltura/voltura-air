@@ -83,7 +83,10 @@ function applyCurrentLayout(
 ) {
   const anchorRect = anchorElement.getBoundingClientRect();
   const viewport = getVisibleViewportBounds();
-  hintElement.style.maxWidth = `${Math.max(0, viewport.width - viewportPadding * 2)}px`;
+  hintElement.style.setProperty(
+    "--anchored-hint-viewport-max-width",
+    `${Math.max(0, viewport.width - viewportPadding * 2)}px`,
+  );
   const { clamped, placement, style } = computeAnchoredHintLayout({
     anchorRect,
     fallbackPlacements,

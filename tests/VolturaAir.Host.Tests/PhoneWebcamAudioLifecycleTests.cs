@@ -1,3 +1,4 @@
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using VolturaAir.Host.Features.PhoneWebcam;
 
@@ -158,6 +159,26 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         byte[] played = new byte[expectedLength];
         Assert.Equal(expectedLength, buffer.Read(played));
         Assert.Equal(data.AsSpan(oldPrefix, expectedLength).ToArray(), played);
+    }
+
+    [Theory]
+    [InlineData(AudioClientBufferFlags.Silent, new byte[] { 5, 5, 5, 5, 0, 0, 0, 0 })]
+    [InlineData(AudioClientBufferFlags.DataDiscontinuity, new byte[] { 9, 9, 9, 9 })]
+    public async Task MonitorHonorsWasapiPacketFlags(AudioClientBufferFlags flags, byte[] expected)
+    {
+        var recorder = new FakeRecorder();
+        var factory = new FakeDeviceFactory(recorder);
+        await using IPhoneWebcamAudioMonitor monitor = await PhoneWebcamAudioMonitor.CreateAsync(static _ => { }, factory);
+        var buffer = Assert.IsType<BufferedWaveProvider>(factory.DefaultSource);
+        monitor.Start();
+        recorder.RaiseData([5, 5, 5, 5]);
+
+        recorder.RaiseData([9, 9, 9, 9], flags);
+
+        Assert.Equal(expected.Length, buffer.BufferedBytes);
+        byte[] played = new byte[expected.Length];
+        Assert.Equal(played.Length, buffer.Read(played));
+        Assert.Equal(expected, played);
     }
 
     [Theory]
@@ -399,7 +420,7 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         }
         internal void RaiseStopped(Exception? exception = null) =>
             Stopped?.Invoke(this, new PhoneWebcamAudioStoppedEventArgs(exception));
-        internal void RaiseData(ReadOnlySpan<byte> bytes) => _dataAvailable?.Invoke(bytes);
+        internal void RaiseData(ReadOnlySpan<byte> bytes, AudioClientBufferFlags flags = 0) => _dataAvailable?.Invoke(bytes, flags);
         public ValueTask DisposeAsync()
         {
             DisposeCalls++;

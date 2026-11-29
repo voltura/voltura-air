@@ -342,6 +342,89 @@ describe("Apps workspace", () => {
     expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(2);
   });
 
+  it("waits for the correct action result before listing again", async () => {
+    const send = vi.fn<(message: ClientMessage) => void>();
+    renderWorkspace(send);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const list = send.mock.calls[0]![0];
+    if (list.type !== "apps.list") {
+      throw new TypeError("Expected Apps list request.");
+    }
+    act(() => publishAppsResult(listResult(list.operationId)));
+    fireEvent.click(await screen.findByRole("button", { name: /activate browser/i }));
+    const action = send.mock.lastCall![0];
+    if (action.type !== "apps.activate") {
+      throw new TypeError("Expected Apps activate request.");
+    }
+    act(() => {
+      publishAppsResult({
+        type: "apps.close.result",
+        operationId: action.operationId,
+        windowId: action.windowId,
+        succeeded: true,
+        message: "Incorrect action.",
+      });
+      publishAppsResult({
+        type: "apps.activate.result",
+        operationId: action.operationId,
+        windowId: firstId,
+        succeeded: true,
+        message: "Incorrect window.",
+      });
+    });
+    expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(1);
+    act(() => publishAppsResult({
+      type: "apps.activate.result",
+      operationId: action.operationId,
+      windowId: action.windowId,
+      succeeded: true,
+      message: "Application activated.",
+    }));
+    expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(2);
+  });
+
+  it("preserves the selected window identity when another window has the same title", async () => {
+    const send = vi.fn<(message: ClientMessage) => void>();
+    renderWorkspace(send);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const publishMatchingTitles = (message: ClientMessage) => {
+      if (message.type !== "apps.list") {
+        throw new TypeError("Expected Apps list request.");
+      }
+      const list = listResult(message.operationId);
+      act(() => publishAppsResult({
+        ...list,
+        windows: [
+          { ...list.windows[1]!, windowId: firstId, active: false },
+          list.windows[1]!,
+        ],
+      }));
+    };
+    publishMatchingTitles(send.mock.calls[0]![0]);
+    fireEvent.click(await screen.findByRole("button", { name: /refresh applications/i }));
+    publishMatchingTitles(send.mock.lastCall![0]);
+    fireEvent.click(await screen.findByRole("button", { name: /activate browser/i }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "apps.activate",
+      windowId: secondId,
+    }));
+  });
+
+  it("refreshes Apps after a page lifecycle restore without a visibility change", async () => {
+    const send = vi.fn<(message: ClientMessage) => void>();
+    renderWorkspace(send);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const retired = send.mock.calls[0]![0];
+    if (retired.type !== "apps.list") {
+      throw new TypeError("Expected Apps list request.");
+    }
+    fireEvent(window, new Event("pagehide"));
+    act(() => publishAppsResult(listResult(retired.operationId)));
+    expect(screen.queryByRole("button", { name: /activate browser/i })).toBeNull();
+    fireEvent(window, new Event("pageshow"));
+    expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(2);
+  });
+
   it("offers an explicit close control and refreshes after an accepted close", async () => {
     const send = vi.fn<(message: ClientMessage) => void>();
     const onFeedback = vi.fn();
@@ -380,6 +463,40 @@ describe("Apps workspace", () => {
     act(() => publishAppsResult(listResult(refresh.operationId)));
     expect(await screen.findByText("Check the PC for a save or confirmation prompt.")).toBeTruthy();
     expect(onFeedback).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake another same-title window for an unclosed target", async () => {
+    const send = vi.fn<(message: ClientMessage) => void>();
+    renderWorkspace(send);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const list = send.mock.calls[0]![0];
+    if (list.type !== "apps.list") {
+      throw new TypeError("Expected Apps list request.");
+    }
+    act(() => publishAppsResult(listResult(list.operationId)));
+    fireEvent.click(await screen.findByRole("button", { name: /close browser/i }));
+    const action = send.mock.lastCall![0];
+    if (action.type !== "apps.close") {
+      throw new TypeError("Expected Apps close request.");
+    }
+    act(() => publishAppsResult({
+      type: "apps.close.result",
+      operationId: action.operationId,
+      windowId: action.windowId,
+      succeeded: true,
+      message: "Close requested.",
+    }));
+    const refresh = send.mock.lastCall![0];
+    if (refresh.type !== "apps.list") {
+      throw new TypeError("Expected Apps refresh request.");
+    }
+    const response = listResult(refresh.operationId);
+    act(() => publishAppsResult({
+      ...response,
+      windows: [{ ...response.windows[1]!, windowId: firstId }],
+    }));
+    expect(screen.queryByText("Check the PC for a save or confirmation prompt.")).toBeNull();
+    expect(await screen.findByRole("button", { name: /activate browser/i })).toBeTruthy();
   });
 
   it("opens a scrollable application launcher and returns to the deck", async () => {

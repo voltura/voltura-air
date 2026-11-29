@@ -4,12 +4,15 @@ using Microsoft.Win32;
 
 namespace VolturaAir.Host;
 
+public readonly record struct TextDestinationWindowIdentity(uint ProcessId, uint ThreadId, long ProcessStartTicks);
+
 public interface ITextDestinationPlatform
 {
     string? ResolveExecutable(TextDestinationProfile profile, string? executableOverride);
-    nint? FindRunningWindow(string executable);
+    nint? FindRunningWindow(string executable, bool requireExactPath);
     bool Start(string executable, string arguments);
-    Task<nint?> WaitForWindowAsync(string executable, TimeSpan timeout, CancellationToken cancellationToken);
+    Task<nint?> WaitForWindowAsync(string executable, bool requireExactPath, TimeSpan timeout, CancellationToken cancellationToken);
+    TextDestinationWindowIdentity? ReadWindowIdentity(nint window, string executable, bool requireExactPath);
     bool TryActivate(nint window);
     bool IsForeground(nint window);
     bool IsHostApplicationWindow(nint window);
@@ -21,7 +24,7 @@ internal sealed partial class WindowsTextDestinationPlatform : ITextDestinationP
 {
     public string? ResolveExecutable(TextDestinationProfile profile, string? executableOverride)
     {
-        if (!string.IsNullOrWhiteSpace(executableOverride) && File.Exists(executableOverride)) return executableOverride;
+        if (!string.IsNullOrWhiteSpace(executableOverride)) return File.Exists(executableOverride) ? executableOverride : null;
         foreach (string name in profile.ExecutableNames)
         {
             var path = GetAppPath(name);
@@ -35,11 +38,11 @@ internal sealed partial class WindowsTextDestinationPlatform : ITextDestinationP
         return null;
     }
 
-    public nint? FindRunningWindow(string executable) => FindWindow(executable);
-    public async Task<nint?> WaitForWindowAsync(string executable, TimeSpan timeout, CancellationToken cancellationToken)
+    public nint? FindRunningWindow(string executable, bool requireExactPath) => FindWindow(executable, requireExactPath);
+    public async Task<nint?> WaitForWindowAsync(string executable, bool requireExactPath, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var until = DateTime.UtcNow + timeout;
-        do { var window = FindWindow(executable); if (window is not null) return window; await Task.Delay(100, cancellationToken); } while (DateTime.UtcNow < until);
+        do { var window = FindWindow(executable, requireExactPath); if (window is not null) return window; await Task.Delay(100, cancellationToken); } while (DateTime.UtcNow < until);
         return null;
     }
 
@@ -103,14 +106,72 @@ internal sealed partial class WindowsTextDestinationPlatform : ITextDestinationP
 
     internal static bool MatchesExecutableName(string processName, string executablePathOrName) => string.Equals(processName, Path.GetFileNameWithoutExtension(executablePathOrName), StringComparison.OrdinalIgnoreCase);
 
-    private static nint? FindWindow(string executable)
+    internal static bool MatchesExecutablePath(string? runningPath, string approvedPath) =>
+        runningPath is not null && Path.IsPathFullyQualified(runningPath) &&
+        string.Equals(Path.GetFullPath(runningPath), Path.GetFullPath(approvedPath), StringComparison.OrdinalIgnoreCase);
+
+    public TextDestinationWindowIdentity? ReadWindowIdentity(nint window, string executable, bool requireExactPath)
     {
-        var processName = Path.GetFileNameWithoutExtension(executable);
-        foreach (var process in Process.GetProcesses()) using (process)
+        var threadId = GetWindowThreadProcessId(window, out var processId);
+        if (threadId == 0 || processId == 0)
         {
-            try { if (MatchesExecutableName(process.ProcessName, processName) && process.MainWindowHandle != nint.Zero) return process.MainWindowHandle; } catch { }
+            return null;
         }
-        return null;
+
+        try
+        {
+            using var process = Process.GetProcessById(checked((int)processId));
+            if (!MatchesExecutable(process, executable, requireExactPath))
+            {
+                return null;
+            }
+
+            long processStartTicks = process.StartTime.ToUniversalTime().Ticks;
+            return !process.HasExited && GetWindowThreadProcessId(window, out var currentProcessId) == threadId && currentProcessId == processId
+                ? new TextDestinationWindowIdentity(processId, threadId, processStartTicks)
+                : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or OverflowException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool MatchesExecutable(Process process, string executable, bool requireExactPath) =>
+        requireExactPath
+            ? MatchesExecutablePath(process.MainModule?.FileName, executable)
+            : MatchesExecutableName(process.ProcessName, executable);
+
+    private static nint? FindWindow(string executable, bool requireExactPath)
+    {
+        var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
+        try
+        {
+            foreach (var process in processes)
+            {
+                try
+                {
+                    nint window = process.MainWindowHandle;
+                    if (window != nint.Zero &&
+                        GetWindowThreadProcessId(window, out var processId) != 0 &&
+                        processId == (uint)process.Id && MatchesExecutable(process, executable, requireExactPath))
+                    {
+                        return window;
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+                {
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
+            }
+        }
     }
 
     private static string? GetAppPath(string executable)

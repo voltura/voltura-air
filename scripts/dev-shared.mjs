@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { networkInterfaces } from "node:os";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,8 +21,9 @@ export function getLanAddress() {
 }
 
 export function readPreferredClientPort() {
-  const value = Number.parseInt(process.env.VOLTURA_AIR_CLIENT_PORT ?? "5173", 10);
-  return Number.isInteger(value) && value > 0 && value < 65536 ? value : 5173;
+  const configured = process.env.VOLTURA_AIR_CLIENT_PORT?.trim() ?? "";
+  const value = Number(configured);
+  return /^\d+$/u.test(configured) && value > 0 && value < 65536 ? value : 5173;
 }
 
 export function resolveCommand(command) {
@@ -33,11 +35,11 @@ export function resolveCommand(command) {
 }
 
 export function stopChild(child, signal) {
-  if (child.killed || child.exitCode !== null) {
+  if (!child.pid || child.killed || child.exitCode !== null || child.signalCode != null) {
     return;
   }
 
-  if (process.platform === "win32" && child.pid) {
+  if (process.platform === "win32") {
     spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     return;
   }
@@ -67,6 +69,7 @@ export function stopExistingHost(options = {}) {
     const result = run("taskkill", ["/PID", String(process.pid), "/T", "/F"], { stdio: "ignore" });
     if (
       result.error ||
+      result.signal ||
       (result.status !== undefined && result.status !== null && result.status !== 0)
     ) {
       const processStillExists = listHostProcesses().some(
@@ -84,18 +87,19 @@ export function stopExistingHost(options = {}) {
 
 export function waitForWindowsProcessExit(imageName, options = {}) {
   const run = options.run ?? spawnSync;
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => performance.now());
   const sleep = options.sleep ?? sleepSynchronously;
   const timeoutMs = options.timeoutMs ?? 5000;
   const pollIntervalMs = options.pollIntervalMs ?? 50;
   const deadline = now() + timeoutMs;
 
   while (isWindowsProcessRunning(imageName, run)) {
-    if (now() >= deadline) {
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) {
       return false;
     }
 
-    sleep(pollIntervalMs);
+    sleep(Math.min(remainingMs, pollIntervalMs));
   }
 
   return true;
@@ -113,6 +117,7 @@ export function stopWindowsNodeListenersOnDevPorts(startPort, count) {
   });
   if (
     result.error ||
+    result.signal ||
     (result.status !== undefined && result.status !== null && result.status !== 0) ||
     typeof result.stdout !== "string"
   ) {
@@ -146,6 +151,7 @@ function isWindowsProcessRunning(imageName, run) {
   });
   if (
     result.error ||
+    result.signal ||
     (result.status !== undefined && result.status !== null && result.status !== 0) ||
     typeof result.stdout !== "string"
   ) {
@@ -168,6 +174,7 @@ function findWindowsHostProcesses(run) {
   });
   if (
     result.error ||
+    result.signal ||
     (result.status !== undefined && result.status !== null && result.status !== 0)
   ) {
     throw new Error("Could not verify the running Voltura Air host executable path.");

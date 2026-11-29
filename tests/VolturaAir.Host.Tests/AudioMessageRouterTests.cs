@@ -39,6 +39,34 @@ public sealed class AudioMessageRouterTests
         Assert.Equal(new AudioState(67, false), AudioMessageRouter.TryGetState(audio));
     }
 
+    [Theory]
+    [InlineData("""{ "type": "audio.volume.set" }""")]
+    [InlineData("""{ "type": "audio.volume.set", "volume": null }""")]
+    [InlineData("""{ "type": "audio.volume.set", "volume": "12" }""")]
+    [InlineData("""{ "type": "audio.volume.set", "volume": 1e1000 }""")]
+    public void InvalidVolumeCommandsLeaveTheEndpointUntouched(string json)
+    {
+        var initial = new AudioState(42, true);
+        var audio = new FakeAudioController(initial);
+
+        Assert.True(AudioMessageRouter.TryHandle(Parse(json), audio, out var state));
+
+        Assert.Null(state);
+        Assert.Equal(initial, audio.GetState());
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{ "type": false }""")]
+    public void NonCommandJsonIsNotHandled(string json)
+    {
+        var audio = new FakeAudioController(new AudioState(42, true));
+
+        Assert.False(AudioMessageRouter.TryHandle(Parse(json), audio, out var state));
+        Assert.Null(state);
+    }
+
     [Fact]
     public void AudioFailuresAreHandledWithoutThrowing()
     {

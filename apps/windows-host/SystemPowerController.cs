@@ -328,14 +328,11 @@ public sealed partial class SystemPowerController :
 
     private static bool TurnOffDisplay()
     {
-        return SendNotifyMessage(HwndBroadcast, WmSysCommand, new nint(ScMonitorPower), new nint(MonitorPowerOff));
+        return WindowNativeMethods.SendNotifyMessage(HwndBroadcast, WmSysCommand, new nint(ScMonitorPower), new nint(MonitorPowerOff));
     }
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool LockWorkStation();
 
-    [LibraryImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SendNotifyMessage(nint hWnd, uint message, nint wParam, nint lParam);
 }

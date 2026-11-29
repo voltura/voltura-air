@@ -3,6 +3,9 @@ import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import * as catalogModule from "../../apps/public-site/feature-explorer/catalog.mjs";
+import * as iconsModule from "../../apps/public-site/feature-explorer/icons.mjs";
 import {
   features,
   devices,
@@ -77,6 +80,7 @@ test("Search respects goal and matches permissions; malformed URLs reset safely"
   assert.ok(getFeatures(state({ goal: "files" }), "photo").some((f) => f.id === "photo"));
   assert.equal(getFeatures(state({ goal: "camera" }), "PowerShell").length, 0);
   assert.ok(getFeatures(state(), "Transfer files").some((f) => f.id === "screenshot"));
+  assert.ok(getFeatures(state(), "POINTER AND KEYBOARD").some((f) => f.id === "screen"));
   assert.deepEqual(
     cleanState({ device: "bogus", mode: "bogus", profile: "bogus", goal: "bogus" }),
     cleanState(),
@@ -117,5 +121,62 @@ test("feature guide actions announce feedback within the open modal", () => {
   const dialog = html.match(/<dialog id="feature-dialog"[^>]*>([\s\S]*?)<\/dialog>/u)?.[1];
   assert.match(dialog, /id="feature-toast" role="status" aria-live="polite"/u);
   assert.match(app, /\$\("#feature-dialog"\)\.open \? \$\("#feature-toast"\) : \$\("#toast"\)/u);
-  assert.match(app, /container\.querySelector\("\.copy-fallback"\)\?\.remove\(\);\s*try /u);
+  assert.match(app, /container\.querySelector\("\.copy-fallback"\)\?\.remove\(\);/u);
+});
+
+function loadExplorer(t, query) {
+  const directory = new URL("../../apps/public-site/feature-explorer/", import.meta.url);
+  const dom = new JSDOM(readFileSync(new URL("index.html", directory), "utf8"), {
+    url: `https://example.test/feature-explorer/${query}`,
+    runScripts: "outside-only",
+  });
+  t.after(() => dom.window.close());
+  Object.assign(dom.window, { catalogModule, iconsModule });
+  const { HTMLDialogElement, Event } = dom.window;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    queueMicrotask(() => this.dispatchEvent(new Event("close")));
+  };
+  const entry = readFileSync(new URL("app.mjs", directory), "utf8");
+  dom.window.eval(
+    entry.replace(
+      /import \{([^}]+)\} from "\.\/(catalog|icons)\.mjs";/gu,
+      (_statement, names, module) => `const {${names}} = globalThis.${module}Module;`,
+    ),
+  );
+  return dom.window;
+}
+
+test("closing an in-app feature returns to its origin without stacking duplicate history", async (t) => {
+  const window = loadExplorer(t, "?device=android#results");
+  const { document, history, location } = window;
+  const origin = location.href;
+  const dialog = document.querySelector("#feature-dialog");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    document.querySelector('[data-feature="gyro"]').click();
+    assert.equal(new URL(location.href).searchParams.get("feature"), "gyro");
+    const returned = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    dialog.querySelector(".close-dialog").click();
+    await returned;
+    assert.equal(location.href, origin);
+    assert.equal(dialog.open, false);
+  }
+  assert.equal(history.length, 2);
+});
+
+test("closing a deep-linked feature stays on the explorer and keeps changed setup", (t) => {
+  const { document, history, location } = loadExplorer(t, "?device=computer&feature=gyro");
+  const dialog = document.querySelector("#feature-dialog");
+  dialog.querySelector('[data-fix="device"]').click();
+  dialog.querySelector(".close-dialog").click();
+  const params = new URL(location.href).searchParams;
+  assert.equal(params.get("device"), "iphone");
+  assert.equal(params.has("feature"), false);
+  assert.equal(dialog.open, false);
+  assert.equal(history.length, 1);
 });

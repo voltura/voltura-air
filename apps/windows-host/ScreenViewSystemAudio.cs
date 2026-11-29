@@ -223,8 +223,9 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         bool recovered = false;
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
+            while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 while (_defaultDeviceChanges.Reader.TryRead(out _)) { }
                 try
                 {
@@ -243,11 +244,8 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
                         await _defaultDeviceChanges.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
+                catch (Exception exception) when (
+                    exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
                 {
                     reportAvailability(new(false, "audio-unavailable", "PC sound is unavailable. Video is still available."));
                     await _defaultDeviceChanges.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
@@ -331,7 +329,6 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         private readonly WasapiRecorder _recorder;
         private readonly CancellationTokenSource _stop;
         private readonly Channel<AudioBlock> _blocks;
-        private readonly TaskCompletionSource _recordingStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private long _samplePosition;
         private int _disposed;
 
@@ -349,7 +346,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
             _blocks = CreatePendingAudioQueue();
             _recorder.DataAvailable += OnDataAvailable;
             _recorder.RecordingStopped += OnRecordingStopped;
-            Completion = RunEncoderAsync(frameClock, send, getSoundQuality, _stop.Token);
+            Completion = EncodeAsync(_blocks.Reader, frameClock, send, getSoundQuality, _stop.Token);
         }
 
         public Task Completion { get; }
@@ -363,6 +360,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         {
             MMDevice endpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             WasapiRecorder? recorder = null;
+            CaptureRun? run = null;
             try
             {
                 recorder = await new WasapiRecorderBuilder()
@@ -375,14 +373,27 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
                     .WithMmcssThreadPriority("Audio")
                     .BuildAsync()
                     .ConfigureAwait(false);
-                var run = new CaptureRun(endpoint, recorder, frameClock, send, getSoundQuality, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                run = new CaptureRun(endpoint, recorder, frameClock, send, getSoundQuality, cancellationToken);
                 recorder.StartRecording();
                 return run;
             }
             catch
             {
-                if (recorder is not null) await recorder.DisposeAsync().ConfigureAwait(false);
-                endpoint.Dispose();
+                if (run is not null)
+                {
+                    try { await run.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception exception) when (exception is not OutOfMemoryException) { }
+                }
+                else
+                {
+                    try
+                    {
+                        if (recorder is not null) await recorder.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException) { }
+                    finally { endpoint.Dispose(); }
+                }
                 throw;
             }
         }
@@ -396,22 +407,8 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
                 _blocks.Writer.TryWrite(block);
         }
 
-        private void OnRecordingStopped(object? sender, StoppedEventArgs args)
-        {
-            if (args.Exception is null) _recordingStopped.TrySetResult();
-            else _recordingStopped.TrySetException(args.Exception);
+        private void OnRecordingStopped(object? sender, StoppedEventArgs args) =>
             _blocks.Writer.TryComplete(args.Exception);
-        }
-
-        private async Task RunEncoderAsync(
-            AudioFrameClock frameClock,
-            Func<ScreenViewEncodedAudioFrame, bool> send,
-            Func<ScreenViewSoundQuality> getSoundQuality,
-            CancellationToken cancellationToken)
-        {
-            await EncodeAsync(_blocks.Reader, frameClock, send, getSoundQuality, cancellationToken).ConfigureAwait(false);
-            await _recordingStopped.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
 
         public async ValueTask DisposeAsync()
         {

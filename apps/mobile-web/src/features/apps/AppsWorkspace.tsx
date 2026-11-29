@@ -103,6 +103,16 @@ function preserveWindowOrder(
   return orderedWindows;
 }
 
+function findWindowAfterRefresh(windows: AppsWindowSummary[], target: AppsWindowSummary) {
+  const identityIndex = windows.findIndex((window) => window.windowId === target.windowId);
+  return identityIndex >= 0
+    ? identityIndex
+    : windows.findIndex(
+        (window) =>
+          window.title === target.title && window.applicationName === target.applicationName,
+      );
+}
+
 export function AppsWorkspace({
   activePc,
   appLaunchActions,
@@ -139,12 +149,14 @@ export function AppsWorkspace({
   const selectedIndexRef = useRef(selectedIndex);
   const hasCompletedInitialListRef = useRef(false);
   const listOperationRef = useRef<string | null>(null);
+  const pageHiddenRef = useRef(false);
   const listTimeoutRef = useRef<number | undefined>(undefined);
   const actionTimeoutRef = useRef<number | undefined>(undefined);
   const actionOperationRef = useRef<{
     operationId: string;
     type: "activate" | "close";
-    target?: AppsWindowSummary;
+    target: AppsWindowSummary;
+    awaitingResult: boolean;
   } | null>(null);
   const launchedActionRef = useRef<string | null>(null);
   const isListOperationPending = useCallback(
@@ -230,7 +242,11 @@ export function AppsWorkspace({
         setClosing(false);
         return;
       }
-      if (listOperationRef.current || document.visibilityState === "hidden") {
+      if (
+        listOperationRef.current ||
+        pageHiddenRef.current ||
+        document.visibilityState === "hidden"
+      ) {
         return;
       }
       const operationId = createLocalId();
@@ -294,12 +310,7 @@ export function AppsWorkspace({
       const selectedWindow = windows[selectedIndex];
       const pendingAction = actionOperationRef.current;
       const nextSelectedIndex = selectedWindow
-        ? nextWindows.findIndex(
-            (window) =>
-              window.windowId === selectedWindow.windowId ||
-              (window.title === selectedWindow.title &&
-                window.applicationName === selectedWindow.applicationName),
-          )
+        ? findWindowAfterRefresh(nextWindows, selectedWindow)
         : -1;
       const activeIndex = nextWindows.findIndex((window) => window.active);
       const resolvedSelectedIndex =
@@ -309,14 +320,9 @@ export function AppsWorkspace({
       setPendingWindowId(null);
       selectedIndexRef.current = resolvedSelectedIndex;
       setSelectedIndex(resolvedSelectedIndex);
-      const previewTarget =
-        pendingAction?.type === "activate" && pendingAction.target
-          ? nextWindows.find(
-              (window) =>
-                window.title === pendingAction.target?.title &&
-                window.applicationName === pendingAction.target?.applicationName,
-            )
-          : undefined;
+      const previewTarget = pendingAction?.type === "activate"
+        ? nextWindows[findWindowAfterRefresh(nextWindows, pendingAction.target)]
+        : undefined;
       reconcilePreviewUrls(
         nextWindows.map((window) => window.windowId),
         pendingAction?.target && previewTarget
@@ -329,11 +335,9 @@ export function AppsWorkspace({
       if (pendingAction?.type === "activate" && previewTarget?.previewSupported) {
         refreshPreview(previewTarget.windowId);
       }
-      if (pendingAction?.type === "close" && pendingAction.target) {
+      if (pendingAction?.type === "close") {
         const stillOpen = nextWindows.some(
-          (window) =>
-            window.title === pendingAction.target?.title &&
-            window.applicationName === pendingAction.target?.applicationName,
+          (window) => window.windowId === pendingAction.target.windowId,
         );
         setMessage(
           stillOpen
@@ -368,22 +372,41 @@ export function AppsWorkspace({
   );
 
   useEffect(() => {
+    const retirePendingOperations = () => {
+      window.clearTimeout(listTimeoutRef.current);
+      window.clearTimeout(actionTimeoutRef.current);
+      listOperationRef.current = null;
+      actionOperationRef.current = null;
+      setLoading(false);
+      setRefreshing(false);
+      setPendingWindowId(null);
+      setClosing(false);
+    };
     const visibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        window.clearTimeout(listTimeoutRef.current);
-        window.clearTimeout(actionTimeoutRef.current);
-        listOperationRef.current = null;
-        actionOperationRef.current = null;
-        setLoading(false);
-        setRefreshing(false);
-        setPendingWindowId(null);
-        setClosing(false);
+        retirePendingOperations();
         return;
       }
       requestList(true);
     };
+    const onPageHide = () => {
+      pageHiddenRef.current = true;
+      retirePendingOperations();
+    };
+    const onPageShow = () => {
+      if (pageHiddenRef.current) {
+        pageHiddenRef.current = false;
+        requestList(true);
+      }
+    };
     document.addEventListener("visibilitychange", visibilityChange);
-    return () => document.removeEventListener("visibilitychange", visibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", visibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, [requestList]);
 
   useEffect(() => {
@@ -399,7 +422,12 @@ export function AppsWorkspace({
         }
       } else if (result.type === "apps.activate.result" || result.type === "apps.close.result") {
         const pending = actionOperationRef.current;
-        if (pending?.operationId !== result.operationId) {
+        if (
+          pending?.operationId !== result.operationId ||
+          !pending.awaitingResult ||
+          pending.target.windowId !== result.windowId ||
+          result.type !== (pending.type === "activate" ? "apps.activate.result" : "apps.close.result")
+        ) {
           return;
         }
         window.clearTimeout(actionTimeoutRef.current);
@@ -409,7 +437,7 @@ export function AppsWorkspace({
           setClosing(false);
           if (result.code === "stale-window") {
             const staleIndex = windows.findIndex(
-              (window) => window.windowId === pending.target?.windowId,
+              (window) => window.windowId === pending.target.windowId,
             );
             if (staleIndex >= 0) {
               const nextWindows = windows.filter((_, index) => index !== staleIndex);
@@ -436,6 +464,7 @@ export function AppsWorkspace({
             ),
           );
         }
+        pending.awaitingResult = false;
         listOperationRef.current = null;
         requestList(true);
       } else if (result.type === "apps.preview.answer.result") {
@@ -633,7 +662,7 @@ export function AppsWorkspace({
       return false;
     }
     const operationId = createLocalId();
-    actionOperationRef.current = { operationId, type, target: targetWindow };
+    actionOperationRef.current = { operationId, type, target: targetWindow, awaitingResult: true };
     window.clearTimeout(actionTimeoutRef.current);
     const failAction = (message: string) => {
       if (actionOperationRef.current?.operationId !== operationId) {

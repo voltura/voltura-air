@@ -76,7 +76,7 @@ self.addEventListener("fetch", (event) => {
     event.waitUntil(
       networkResponse
         .then(async (response) => {
-          if (response.ok && !response.redirected) {
+          if (response.ok && response.status !== 206 && !response.redirected) {
             const copy = response.clone();
             const cache = await assetCache;
             await cache?.put(cacheKey, copy);
@@ -85,20 +85,30 @@ self.addEventListener("fetch", (event) => {
         .catch(() => {}),
     );
   }
+  const readCache = async () => {
+    try {
+      return await caches.match(cacheKey, {
+        cacheName,
+        // Precache requests and module loading can send different headers to the same asset.
+        ignoreVary: isBootAsset,
+      });
+    } catch {
+      return undefined;
+    }
+  };
   event.respondWith(
-    networkResponse.catch(async () => {
-      try {
-        const cached = await caches.match(cacheKey, {
-          cacheName,
-          // Precache requests and module loading can send different headers to the same asset.
-          ignoreVary: isBootAsset,
-        });
-        if (cached) return cached;
-      } catch {
-        // A disabled or unavailable Cache API also gets the offline response.
-      }
-
-      return new Response("", { status: 503, statusText: "Service Unavailable" });
-    }),
+    networkResponse.then(
+      async (response) => {
+        if (
+          response.status >= 500 ||
+          (!isShellNavigation && (response.status === 404 || response.status === 410))
+        ) {
+          return (await readCache()) ?? response;
+        }
+        return response;
+      },
+      async () =>
+        (await readCache()) ?? new Response("", { status: 503, statusText: "Service Unavailable" }),
+    ),
   );
 });

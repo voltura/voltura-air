@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows.Threading;
 
 namespace VolturaAir.Host;
 
@@ -12,8 +13,6 @@ internal static partial class HostUiInputGuard
     private const uint GetAncestorRoot = 2;
     private const int WmNcHitTest = 0x0084;
     private const int WmSysCommand = 0x0112;
-    private const int HtNowhere = 0;
-    private const int HtClient = 1;
     private const int HtMinButton = 8;
     private const int HtMaxButton = 9;
     private const int HtClose = 20;
@@ -22,7 +21,8 @@ internal static partial class HostUiInputGuard
     private const int ScMaximize = 0xF030;
     private const int ScRestore = 0xF120;
     private const int ShowWindowMinimize = 6;
-    private static long _lastClientPointerInputTicks;
+    private static long _lastClientPointerInputTimestamp;
+    private static int _windowChromeCommandQueued;
     private static int _showDesktopInProgress;
 
     public static bool ShouldBlockClientInput(string? messageType, JsonElement message)
@@ -105,8 +105,7 @@ internal static partial class HostUiInputGuard
 
         if (command.Kind == InputCommandKind.ScreenPointerButton && IsLeftButton(command))
         {
-            var hitTest = unchecked((int)SendMessage(windowHandle, WmNcHitTest, nint.Zero, MakeLParam(desktopX, desktopY)));
-            TryRunWindowChromeCommand(windowHandle, hitTest);
+            QueueWindowChromeCommand(windowHandle, point);
         }
 
         return true;
@@ -258,9 +257,8 @@ internal static partial class HostUiInputGuard
 
     public static bool IsRecentProtectedClientInput()
     {
-        var lastInputTicks = Interlocked.Read(ref _lastClientPointerInputTicks);
-        return lastInputTicks > 0 &&
-            DateTimeOffset.UtcNow - new DateTimeOffset(lastInputTicks, TimeSpan.Zero) <= RecentClientInputWindow;
+        var timestamp = Interlocked.Read(ref _lastClientPointerInputTimestamp);
+        return timestamp != 0 && Stopwatch.GetElapsedTime(timestamp) <= RecentClientInputWindow;
     }
 
     private static bool ShouldBlockPointerButton(ValidatedInputCommand command)
@@ -275,14 +273,20 @@ internal static partial class HostUiInputGuard
             return false;
         }
 
-        if (!TryGetPointerVolturaHostHitTest(out var windowHandle, out var hitTest))
+        if (!GetCursorPos(out var point))
+        {
+            return false;
+        }
+
+        var windowHandle = GetRootWindow(WindowFromPoint(point));
+        if (!IsVolturaHostWindow(windowHandle))
         {
             return false;
         }
 
         if (IsLeftButton(command))
         {
-            TryRunWindowChromeCommand(windowHandle, hitTest);
+            QueueWindowChromeCommand(windowHandle, point);
         }
 
         return true;
@@ -296,7 +300,7 @@ internal static partial class HostUiInputGuard
 
     private static void MarkClientPointerInput()
     {
-        Interlocked.Exchange(ref _lastClientPointerInputTicks, DateTimeOffset.UtcNow.Ticks);
+        Interlocked.Exchange(ref _lastClientPointerInputTimestamp, Stopwatch.GetTimestamp());
     }
 
     private static bool IsForegroundVolturaHostWindow()
@@ -314,24 +318,54 @@ internal static partial class HostUiInputGuard
         return IsVolturaHostWindow(WindowFromPoint(point));
     }
 
-    private static bool TryGetPointerVolturaHostHitTest(out nint windowHandle, out int hitTest)
+    private static void QueueWindowChromeCommand(nint windowHandle, Point point)
     {
-        windowHandle = nint.Zero;
-        hitTest = HtNowhere;
-
-        if (!GetCursorPos(out var point))
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted ||
+            point.X is < short.MinValue or > short.MaxValue ||
+            point.Y is < short.MinValue or > short.MaxValue ||
+            !WindowChromePlacement.TryRead(windowHandle, out var placement) ||
+            Interlocked.CompareExchange(ref _windowChromeCommandQueued, 1, 0) != 0)
         {
-            return false;
+            return;
         }
 
-        windowHandle = GetRootWindow(WindowFromPoint(point));
-        if (!IsVolturaHostWindow(windowHandle))
-        {
-            return false;
-        }
+        _ = DispatchWindowChromeCommandAsync(dispatcher, windowHandle, point, placement);
+    }
 
-        hitTest = unchecked((int)SendMessage(windowHandle, WmNcHitTest, nint.Zero, MakeLParam(point.X, point.Y)));
-        return hitTest != HtNowhere;
+    private static async Task DispatchWindowChromeCommandAsync(
+        Dispatcher dispatcher, nint windowHandle, Point point, WindowChromePlacement queuedPlacement)
+    {
+        try
+        {
+            await dispatcher.InvokeAsync(() =>
+            {
+                var dispatcherThreadId = WindowNativeMethods.GetCurrentThreadId();
+                if (GetRootWindow(WindowFromPoint(point)) != windowHandle ||
+                    !WindowChromePlacement.TryRead(windowHandle, out var actualPlacement) ||
+                    !queuedPlacement.Matches(actualPlacement, dispatcherThreadId))
+                {
+                    return;
+                }
+
+                var hitTest = unchecked((int)SendMessage(windowHandle, WmNcHitTest, nint.Zero, MakeLParam(point.X, point.Y)));
+                if (IsWindowCommandHitTest(hitTest) &&
+                    GetRootWindow(WindowFromPoint(point)) == windowHandle &&
+                    WindowChromePlacement.TryRead(windowHandle, out actualPlacement) &&
+                    queuedPlacement.Matches(actualPlacement, dispatcherThreadId))
+                {
+                    PostWindowChromeCommand(windowHandle, hitTest, actualPlacement.Maximized);
+                }
+            }, DispatcherPriority.Input).Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // The dispatcher may retire a pending chrome action during shutdown.
+        }
+        finally
+        {
+            Volatile.Write(ref _windowChromeCommandQueued, 0);
+        }
     }
 
     internal static bool IsWindowCommandHitTest(int hitTest)
@@ -360,26 +394,16 @@ internal static partial class HostUiInputGuard
             classNameSpan.SequenceEqual("Shell_SecondaryTrayWnd".AsSpan());
     }
 
-    private static bool TryRunWindowChromeCommand(nint windowHandle, int hitTest)
+    private static void PostWindowChromeCommand(nint windowHandle, int hitTest, bool maximized)
     {
-        var command = GetWindowChromeCommand(windowHandle, hitTest);
-        if (command is null)
-        {
-            return false;
-        }
-
-        return PostMessage(windowHandle, WmSysCommand, command.Value, nint.Zero);
-    }
-
-    private static nint? GetWindowChromeCommand(nint windowHandle, int hitTest)
-    {
-        return hitTest switch
+        nint? command = hitTest switch
         {
             HtMinButton => ScMinimize,
-            HtMaxButton => IsZoomed(windowHandle) ? ScRestore : ScMaximize,
+            HtMaxButton => maximized ? ScRestore : ScMaximize,
             HtClose => ScClose,
             _ => null
         };
+        if (command is { } systemCommand) _ = PostMessage(windowHandle, WmSysCommand, systemCommand, nint.Zero);
     }
 
     private static bool IsLeftButton(ValidatedInputCommand command)
@@ -444,16 +468,12 @@ internal static partial class HostUiInputGuard
     [LibraryImport("user32.dll")]
     private static partial uint GetWindowThreadProcessId(nint windowHandle, out int processId);
 
-    [LibraryImport("user32.dll")]
-    private static partial nint SendMessage(nint windowHandle, int message, nint wParam, nint lParam);
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    internal static partial nint SendMessage(nint windowHandle, int message, nint wParam, nint lParam);
 
-    [LibraryImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PostMessage(nint windowHandle, int message, nint wParam, nint lParam);
-
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool IsZoomed(nint windowHandle);
+    internal static partial bool PostMessage(nint windowHandle, int message, nint wParam, nint lParam);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

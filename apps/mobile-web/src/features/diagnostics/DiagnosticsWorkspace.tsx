@@ -34,6 +34,7 @@ interface DiagnosticsWorkspaceProps {
 
 export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
   const { pending, permission, requestDiagnostics, state } = props;
+  const snapshot = state === "paired" && permission === true ? props.snapshot : null;
   const [manualCopy, setManualCopy] = useState("");
   const [copyPending, setCopyPending] = useState(false);
   const copyOwnerRef = useRef(0);
@@ -72,8 +73,8 @@ export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
   }, [pending, permission, requestDiagnostics, state]);
 
   const groups = useMemo(
-    () => buildDiagnosticsGroups(props.state, props.snapshot, props.screenSoundQuality),
-    [props.screenSoundQuality, props.snapshot, props.state],
+    () => buildDiagnosticsGroups(state, snapshot, props.screenSoundQuality),
+    [props.screenSoundQuality, snapshot, state],
   );
   const rows = groups.flatMap((group) => group.rows);
   const copy = async (text: string, success: string) => {
@@ -84,7 +85,7 @@ export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
     setCopyPending(true);
     const owner = ++copyOwnerRef.current;
     setManualCopy("");
-    const copied = await copyTextToClipboard(text);
+    const copied = await copyTextToClipboard(text).catch(() => "manual" as const);
     if (owner !== copyOwnerRef.current) {
       return;
     }
@@ -102,9 +103,7 @@ export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
     );
   };
 
-  const generated = props.snapshot
-    ? formatGeneratedAt(props.snapshot.generatedAt)
-    : "Host snapshot not generated";
+  const generated = snapshot ? formatGeneratedAt(snapshot.generatedAt) : "Host snapshot not generated";
   const unavailableState = getUnavailableState(props);
 
   return (

@@ -10,7 +10,7 @@ public sealed class ScreenViewQualityControllerTests
     {
         var controller = new ScreenViewQualityController(Source(3840, 2160), DirectScreenQualityMode.Automatic);
 
-        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, true, 30), controller.Current.CaptureProfile);
+        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, 30), controller.Current.CaptureProfile);
         Assert.True(controller.Current.TargetBitrate > 8_000_000);
     }
 
@@ -38,8 +38,8 @@ public sealed class ScreenViewQualityControllerTests
         });
         Assert.All(profiles.Zip(profiles.Skip(1)), pair =>
             Assert.True(pair.Second.RequiredBitrate < pair.First.RequiredBitrate, $"{pair.First} -> {pair.Second}"));
-        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, true, 60), profiles[0].CaptureProfile);
-        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, true, 30), profiles[1].CaptureProfile);
+        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, 60), profiles[0].CaptureProfile);
+        Assert.Equal(new ScreenViewCaptureProfile(3840, 2160, 30), profiles[1].CaptureProfile);
     }
 
     [Fact]
@@ -82,6 +82,32 @@ public sealed class ScreenViewQualityControllerTests
         Assert.Equal(3840, controller.Current.Width);
         Assert.True(controller.Current.RequiredBitrate <= 8_000_000);
         Assert.True(controller.Current.TargetBitrate <= 8_000_000);
+    }
+
+    [Fact]
+    public void HealthyRelayDoesNotUpgradeAboveItsVideoBudget()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var controller = new ScreenViewQualityController(
+            Source(1920, 1080, 144), DirectScreenQualityMode.Automatic,
+            maximumBitrate: 8_000_000, reservedBitrate: 128_000);
+        ScreenViewQualityProfile affordable = controller.Current;
+
+        Assert.InRange(affordable.RequiredBitrate, 1, 7_872_000);
+        Assert.False(controller.ReportReceiverQuality(Healthy, now));
+        Assert.False(controller.ReportReceiverQuality(Healthy, now.AddSeconds(15)));
+        Assert.Equal(affordable, controller.Current);
+    }
+
+    [Fact]
+    public void OddNativeDisplayDimensionsUseTheActualEvenEncoderProfile()
+    {
+        var source = Source(1921, 1081);
+        var controller = new ScreenViewQualityController(source, DirectScreenQualityMode.Automatic);
+
+        Assert.Equal((1920, 1080, 30), (controller.Current.Width, controller.Current.Height, controller.Current.FramesPerSecond));
+        Assert.All(ScreenViewQualityController.CreateProfiles(source, DirectScreenQualityMode.Quality, 20_000_000),
+            profile => Assert.Equal((1920, 1080), (profile.Width, profile.Height)));
     }
 
     [Fact]

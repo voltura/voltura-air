@@ -78,6 +78,38 @@ describe("gyro mouse sensor processing", () => {
     expect(Math.abs(normalDelta!.dx)).toBeLessThan(25);
   });
 
+  it("ignores repeated and out-of-order samples without rewinding either sensor baseline", () => {
+    const processor = new GyroMotionProcessor();
+    const reference = new GyroMotionProcessor();
+    const rate = { alpha: 0, beta: 0, gamma: 30 };
+    for (const target of [processor, reference]) {
+      target.motion(motion(rate, 100), 0, 1, true);
+      target.motion(motion(rate, 120), 0, 1, true);
+      target.orientation(orientation(0, 0, 0, 100), 0, 1, true);
+      target.orientation(orientation(0, 1, 0, 120), 0, 1, true);
+    }
+
+    expect(processor.motion(motion(rate, 120), 0, 1, true)).toBeNull();
+    expect(processor.motion(motion(rate, 110), 0, 1, true)).toBeNull();
+    expect(processor.orientation(orientation(0, 50, 0, 120), 0, 1, true)).toBeNull();
+    expect(processor.orientation(orientation(0, 50, 0, 110), 0, 1, true)).toBeNull();
+    expect(processor.motion(motion(rate, 140), 0, 1, true)).toEqual(
+      reference.motion(motion(rate, 140), 0, 1, true),
+    );
+    expect(processor.orientation(orientation(0, 2, 0, 140), 0, 1, true)).toEqual(
+      reference.orientation(orientation(0, 2, 0, 140), 0, 1, true),
+    );
+  });
+
+  it("does not move the cursor on the first motion sample after extended sensor silence", () => {
+    const processor = new GyroMotionProcessor();
+    const rate = { alpha: 0, beta: 0, gamma: 30 };
+    processor.motion(motion(rate, 0), 0, 1, true);
+    expect(processor.motion(motion(rate, 20), 0, 1, true)?.dx).toBeGreaterThan(0);
+    expect(processor.motion(motion(rate, 2_000), 0, 1, true)).toEqual({ dx: 0, dy: 0 });
+    expect(processor.motion(motion(rate, 2_020), 0, 1, true)?.dx).toBeGreaterThan(0);
+  });
+
   it("maps WebKit pitch up to cursor up and remote-style yaw to horizontal movement", () => {
     const pitch = new GyroMotionProcessor();
     const yaw = new GyroMotionProcessor();

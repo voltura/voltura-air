@@ -413,6 +413,71 @@ describe("TrackpadMode gyro movement", () => {
     expect(calls).toEqual(["left-click", "move-on", "move-off"]);
   });
 
+  it.each(["keyboard", "mouse"])("keeps the other Gyro clutch engaged after %s release", (first) => {
+    const setEngaged = vi.fn();
+    render(
+      <TrackpadMode
+        {...baseProps}
+        gyro={{
+          availability: "ready",
+          enableFromUserGesture: vi.fn(),
+          engaged: false,
+          selected: true,
+          setEngaged,
+          setSelected: vi.fn(),
+        }}
+      />,
+    );
+    const clutch = screen.getByRole("button", {
+      name: "Tap to click, double-tap to double-click, hold to move the mouse, two fingers to scroll",
+    });
+    const left = screen.getByRole("button", { name: "Left" });
+    fireEvent.keyDown(clutch, { key: " " });
+    fireEvent.pointerDown(left, { button: 0, pointerId: 7 });
+    const release = {
+      keyboard: () => fireEvent.keyUp(clutch, { key: " " }),
+      mouse: () => fireEvent.pointerUp(left, { pointerId: 7 }),
+    };
+    if (first === "keyboard") {
+      release.keyboard();
+      expect(setEngaged).toHaveBeenLastCalledWith(true);
+      release.mouse();
+    } else {
+      release.mouse();
+      expect(setEngaged).toHaveBeenLastCalledWith(true);
+      release.keyboard();
+    }
+    expect(setEngaged).toHaveBeenLastCalledWith(false);
+  });
+
+  it("does not leave a Gyro hold armed when an uncaptured pointer leaves the surface", () => {
+    vi.useFakeTimers();
+    const setEngaged = vi.fn();
+    const onMouseButtonClick = vi.fn();
+    const { container } = render(
+      <TrackpadMode
+        {...baseProps}
+        onMouseButtonClick={onMouseButtonClick}
+        gyro={{
+          availability: "ready",
+          enableFromUserGesture: vi.fn(),
+          engaged: false,
+          selected: true,
+          setEngaged,
+          setSelected: vi.fn(),
+        }}
+      />,
+    );
+    const surface = container.querySelector(".trackpad-surface")!;
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 5, pointerType: "mouse" });
+    fireEvent.pointerOut(surface, { pointerId: 5, pointerType: "mouse" });
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(setEngaged).not.toHaveBeenCalledWith(true);
+    expect(onMouseButtonClick).not.toHaveBeenCalled();
+  });
+
   it("supports synthetic assistive activation without doubling a physical click", () => {
     const onMouseButtonClick = vi.fn();
     const onMouseButtonDown = vi.fn();
@@ -690,6 +755,19 @@ describe("TrackpadMode two-finger mode", () => {
 });
 
 describe("TrackpadMode click buttons", () => {
+  it.each([false, true])(
+    "releases an uncaptured button when the pointer leaves in expanded=%s",
+    (isExpanded) => {
+      const onMouseButtonDown = vi.fn();
+      const onMouseButtonUp = vi.fn();
+      render(<TrackpadMode {...baseProps} isExpanded={isExpanded} {...{ onMouseButtonDown, onMouseButtonUp }} />);
+      const left = screen.getByRole("button", { name: "Left" });
+      fireEvent.pointerDown(left, { button: 0, pointerId: 9, pointerType: "mouse" });
+      fireEvent.pointerOut(left, { pointerId: 9, pointerType: "mouse" });
+      expect(onMouseButtonDown).toHaveBeenCalledExactlyOnceWith("left");
+      expect(onMouseButtonUp).toHaveBeenCalledExactlyOnceWith("left");
+    },
+  );
   it("renders left then right by default", () => {
     render(<TrackpadMode {...baseProps} />);
 

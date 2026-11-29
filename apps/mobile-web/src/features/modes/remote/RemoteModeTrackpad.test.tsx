@@ -136,6 +136,26 @@ describe("RemoteMode mini trackpad", () => {
     expect(onPointerButtonClick).toHaveBeenCalledExactlyOnceWith("left");
   });
 
+  it("processes pointerup when native capture has already been retired", () => {
+    const onPointerButtonClick = vi.fn();
+    renderRemote({ onPointerButtonClick });
+    const trackpad = screen.getByRole("button", { name: "Mini trackpad" });
+    Object.defineProperties(trackpad, {
+      hasPointerCapture: { value: () => true },
+      releasePointerCapture: {
+        value: () => {
+          throw new DOMException("Pointer no longer exists", "NotFoundError");
+        },
+      },
+    });
+    fireEvent.pointerDown(trackpad, { button: 0, pointerId: 1, clientX: 10, clientY: 20 });
+    fireEvent.pointerUp(trackpad, { pointerId: 1, clientX: 10, clientY: 20 });
+    act(() => {
+      vi.advanceTimersByTime(280);
+    });
+    expect(onPointerButtonClick).toHaveBeenCalledExactlyOnceWith("left");
+  });
+
   it("turns a Kodi mini trackpad tap into Enter instead of a left click", () => {
     const onPointerButtonClick = vi.fn();
     const sendSpecial = vi.fn();
@@ -171,6 +191,46 @@ describe("RemoteMode mini trackpad", () => {
     expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("Enter");
     expect(onPointerButtonClick).not.toHaveBeenCalled();
   });
+
+  it.each(["standard", "kodi"] as const)(
+    "accepts assistive click activation in %s mode without repeating a keyboard tap",
+    (mode) => {
+      const onPointerButtonClick = vi.fn();
+      const sendSpecial = vi.fn();
+      renderRemote({
+        remoteSettings: { ...defaultRemoteSettings, navigationRing: true, mode },
+        onPointerButtonClick,
+        sendSpecial,
+      });
+      const trackpad = screen.getByRole("button", { name: "Mini trackpad" });
+      fireEvent.click(trackpad, { detail: 0 });
+      fireEvent.keyDown(trackpad, { key: " ", repeat: true });
+      fireEvent.click(trackpad, { detail: 1 });
+      if (mode === "kodi") {
+        expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("Enter");
+        expect(onPointerButtonClick).not.toHaveBeenCalled();
+      } else {
+        expect(onPointerButtonClick).toHaveBeenCalledExactlyOnceWith("left");
+        expect(sendSpecial).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(["center", "panel"])(
+    "keeps the first %s contact in control of the shared remote pointer",
+    (surface) => {
+      const onPointerMove = vi.fn();
+      renderRemote({ onPointerMove });
+      const center = screen.getByRole("button", { name: "Mini trackpad" });
+      const panel = screen.getByText("Navigation").closest(".remote-navigation-section")!;
+      const [first, second] = surface === "center" ? [center, panel] : [panel, center];
+      fireEvent.pointerDown(first, { button: 0, pointerId: 1, clientX: 10, clientY: 20 });
+      fireEvent.pointerDown(second, { button: 0, pointerId: 2, clientX: 10, clientY: 20 });
+      fireEvent.pointerMove(second, { pointerId: 2, clientX: 50, clientY: 20 });
+      fireEvent.pointerMove(first, { pointerId: 1, clientX: 14, clientY: 18 });
+      expect(onPointerMove).toHaveBeenCalledExactlyOnceWith(5.4, -2.7);
+    },
+  );
 
   it("turns a double tap into a right click without sending the pending left click", () => {
     const onPointerButtonClick = vi.fn();

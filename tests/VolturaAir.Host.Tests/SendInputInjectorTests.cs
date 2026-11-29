@@ -195,23 +195,40 @@ public sealed class SendInputInjectorTests
         Assert.Empty(native.Batches);
     }
 
-    [Fact]
-    public void PartialSpecialKeySendReleasesChordKeysAndPreservesOriginalFailure()
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(2u, "12:up", "10:up")]
+    [InlineData(3u, "09:up", "12:up", "10:up")]
+    [InlineData(4u, "12:up", "10:up")]
+    [InlineData(5u, "10:up")]
+    public void PartialSpecialKeySendReleasesOnlyKeysStillPressed(uint accepted, params string[] releases)
     {
-        var native = new RecordingSendInputNative { AcceptedCounts = new Queue<uint>(new[] { 2u, 5u }) };
+        var native = new RecordingSendInputNative { AcceptedCounts = new Queue<uint>([accepted]) };
         using var injector = new SendInputInjector(native);
 
         var failure = Assert.Throws<InputDispatchException>(() => injector.SpecialKey("Tab", new[] { "Shift", "Alt" }));
 
         Assert.Equal("keyboard.special", failure.Operation);
         Assert.Equal(6, failure.RequestedCount);
-        Assert.Equal(2, failure.AcceptedCount);
-        Assert.True(failure.CleanupAttempted);
-        Assert.True(failure.CleanupSucceeded);
-        Assert.Equal(2, native.Batches.Count);
+        Assert.Equal((int)accepted, failure.AcceptedCount);
+        Assert.Equal(accepted > 0, failure.CleanupAttempted);
+        Assert.Equal(accepted > 0, failure.CleanupSucceeded);
         Assert.Equal(
-            new[] { "12:up", "10:up", "09:up", "11:up", "5B:up" },
-            native.Batches[1].Select(DescribeKeyboardInput));
+            releases,
+            native.Batches.Skip(1).SelectMany(batch => batch).Select(DescribeKeyboardInput));
+    }
+
+    [Theory]
+    [InlineData("Win", "Windows", "5B:down", "5B:up")]
+    [InlineData("A", "Ctrl", "11:down", "41:down", "41:up", "11:up")]
+    public void ChordSendsEachKeyOnceEvenWhenModifierAliasesRepeat(string key, string alias, params string[] expected)
+    {
+        var native = new RecordingSendInputNative();
+        using var injector = new SendInputInjector(native);
+
+        injector.SpecialKey(key, [alias, key == "Win" ? "Meta" : "Control"]);
+
+        Assert.Equal(expected, Assert.Single(native.Batches).Select(DescribeKeyboardInput));
     }
 
     [Fact]
@@ -309,6 +326,60 @@ public sealed class SendInputInjectorTests
             Assert.Equal(200, input.Data.Mouse.Dy);
             Assert.Equal(0xC001u, input.Data.Mouse.Flags & 0xC001u);
         });
+    }
+
+    [Fact]
+    public void WheelUsesReusableBuffersAndBatchesBothAxes()
+    {
+        var native = new RecordingSendInputNative();
+        using var injector = new SendInputInjector(native);
+
+        injector.Scroll(0, 0);
+        injector.ScrollAt(100, 200, 0, -3);
+        injector.Scroll(2, 0);
+        injector.Scroll(2, -3);
+        injector.ScrollAt(101, 201, 2, -3);
+
+        Assert.Equal(4, native.Batches.Count);
+        Assert.Same(native.ArrayReferences[0], native.ArrayReferences[1]);
+        Assert.Same(native.ArrayReferences[2], native.ArrayReferences[3]);
+        Assert.Equal([0x0800u, 0x1000u], native.Batches[2].Select(input => input.Data.Mouse.Flags));
+        Assert.Equal([-27, 18], native.Batches[2].Select(input => input.Data.Mouse.MouseData));
+    }
+
+    [Theory]
+    [InlineData("left", 0x0004u, true)]
+    [InlineData("right", 0x0010u, false)]
+    public void PartialMouseClickAttemptsToReleaseOnlyItsPressedButton(string button, uint releaseFlag, bool cleanupSucceeds)
+    {
+        var native = new RecordingSendInputNative { AcceptedCounts = new Queue<uint>([1u, cleanupSucceeds ? 1u : 0u]) };
+        using var injector = new SendInputInjector(native);
+
+        var failure = Assert.Throws<InputDispatchException>(() => injector.MouseButton(button, "click"));
+
+        Assert.Equal("mouse.button", failure.Operation);
+        Assert.Equal(1, failure.AcceptedCount);
+        Assert.True(failure.CleanupAttempted);
+        Assert.Equal(cleanupSucceeds, failure.CleanupSucceeded);
+        Assert.Equal(releaseFlag, Assert.Single(native.Batches[1]).Data.Mouse.Flags);
+    }
+
+    [Theory]
+    [InlineData(0u, false)]
+    [InlineData(1u, true)]
+    [InlineData(2u, false)]
+    public void PartialZoomReleasesControlWhenItsDownWasAccepted(uint accepted, bool cleanupSucceeds)
+    {
+        var native = new RecordingSendInputNative { AcceptedCounts = new Queue<uint>([accepted, cleanupSucceeds ? 1u : 0u]) };
+        using var injector = new SendInputInjector(native);
+
+        var failure = Assert.Throws<InputDispatchException>(() => injector.Zoom("in"));
+
+        Assert.Equal("pointer.zoom", failure.Operation);
+        Assert.Equal((int)accepted, failure.AcceptedCount);
+        Assert.Equal(accepted != 0, failure.CleanupAttempted);
+        Assert.Equal(cleanupSucceeds, failure.CleanupSucceeded);
+        Assert.Equal(accepted == 0 ? [] : new[] { "11:up" }, native.Batches.Skip(1).SelectMany(batch => batch).Select(DescribeKeyboardInput));
     }
 
     [Fact]

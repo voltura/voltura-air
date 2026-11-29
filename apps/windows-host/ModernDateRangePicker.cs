@@ -18,7 +18,11 @@ namespace VolturaAir.Host;
 
 public sealed class ModernDateRangePicker : UserControl
 {
+    private static readonly DateTime LastFirstDisplayMonth = new(9999, 11, 1);
+    private readonly CultureInfo _dateCulture = HostCalendar.DateDisplayCulture(CultureInfo.CurrentCulture);
     private readonly Button _trigger;
+    private readonly Button _previousMonth;
+    private readonly Button _nextMonth;
     private readonly Popup _popup;
     private readonly SpacingStackPanel _monthPanels;
     private readonly TextBlock _selectionSummary;
@@ -33,7 +37,7 @@ public sealed class ModernDateRangePicker : UserControl
         (SelectedStartDate, SelectedEndDate) = NormalizeRange(startDate, endDate);
         _workingStart = SelectedStartDate;
         _workingEnd = SelectedEndDate;
-        _displayMonth = FirstOfMonth(SelectedStartDate);
+        _displayMonth = GetFirstDisplayMonth(SelectedStartDate);
 
         _trigger = CreateTriggerButton();
         _selectionSummary = new TextBlock
@@ -43,6 +47,8 @@ public sealed class ModernDateRangePicker : UserControl
         };
         _selectionSummary.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         _monthPanels = new SpacingStackPanel { Orientation = Orientation.Horizontal, Spacing = UiTokens.SpaceSm };
+        _previousMonth = CreateNavigationButton("‹", -1, "Previous month");
+        _nextMonth = CreateNavigationButton("›", 1, "Next month");
         _popup = CreatePopup();
         _popup.Opened += (_, _) => SetTriggerChevron(isOpen: true);
         _popup.Closed += (_, _) => SetTriggerChevron(isOpen: false);
@@ -62,13 +68,16 @@ public sealed class ModernDateRangePicker : UserControl
 
     public void SetRange(DateTime startDate, DateTime endDate)
     {
-        (SelectedStartDate, SelectedEndDate) = NormalizeRange(startDate, endDate);
+        (startDate, endDate) = NormalizeRange(startDate, endDate);
+        var changed = SelectedStartDate != startDate || SelectedEndDate != endDate;
+        (SelectedStartDate, SelectedEndDate) = (startDate, endDate);
         _workingStart = SelectedStartDate;
         _workingEnd = SelectedEndDate;
         _pendingStart = null;
-        _displayMonth = FirstOfMonth(SelectedStartDate);
+        _displayMonth = GetFirstDisplayMonth(SelectedStartDate);
         UpdateTrigger();
-        DateRangeChanged?.Invoke(this, EventArgs.Empty);
+        if (_popup.IsOpen) RebuildCalendar();
+        if (changed) DateRangeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private Button CreateTriggerButton()
@@ -160,8 +169,6 @@ public sealed class ModernDateRangePicker : UserControl
         presets.Children.Add(CreatePresetButton("Last 7 days", 7));
         presets.Children.Add(CreatePresetButton("Last 30 days", 30));
 
-        var previous = CreateNavigationButton("‹", -1, "Previous month");
-        var next = CreateNavigationButton("›", 1, "Next month");
         var monthsCaption = new TextBlock
         {
             FontSize = 13,
@@ -176,10 +183,10 @@ public sealed class ModernDateRangePicker : UserControl
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         Grid.SetColumn(monthsCaption, 1);
-        Grid.SetColumn(next, 2);
-        navigation.Children.Add(previous);
+        Grid.SetColumn(_nextMonth, 2);
+        navigation.Children.Add(_previousMonth);
         navigation.Children.Add(monthsCaption);
-        navigation.Children.Add(next);
+        navigation.Children.Add(_nextMonth);
         navigation.Tag = monthsCaption;
 
         var cancel = new Button { Content = "Cancel" };
@@ -250,7 +257,7 @@ public sealed class ModernDateRangePicker : UserControl
             _workingStart = today.AddDays(-(days - 1));
             _workingEnd = today;
             _pendingStart = null;
-            _displayMonth = FirstOfMonth(_workingStart);
+            _displayMonth = GetFirstDisplayMonth(_workingStart);
             RebuildCalendar();
         };
         return button;
@@ -262,6 +269,7 @@ public sealed class ModernDateRangePicker : UserControl
         button.SetResourceReference(FrameworkElement.StyleProperty, "ModernCalendarNavigationButtonStyle");
         button.Click += (_, _) =>
         {
+            if (!button.IsEnabled) return;
             _displayMonth = _displayMonth.AddMonths(months);
             RebuildCalendar();
         };
@@ -274,18 +282,15 @@ public sealed class ModernDateRangePicker : UserControl
         _workingStart = SelectedStartDate;
         _workingEnd = SelectedEndDate;
         _pendingStart = null;
-        _displayMonth = FirstOfMonth(_workingStart);
+        _displayMonth = GetFirstDisplayMonth(_workingStart);
         RebuildCalendar();
         _popup.IsOpen = true;
     }
 
     private void Apply()
     {
-        (SelectedStartDate, SelectedEndDate) = NormalizeRange(_workingStart, _workingEnd);
-        _pendingStart = null;
         _popup.IsOpen = false;
-        UpdateTrigger();
-        DateRangeChanged?.Invoke(this, EventArgs.Empty);
+        SetRange(_workingStart, _workingEnd);
     }
 
     private void SelectDate(DateTime date)
@@ -307,20 +312,21 @@ public sealed class ModernDateRangePicker : UserControl
 
     private void RebuildCalendar()
     {
+        _previousMonth.IsEnabled = _displayMonth > DateTime.MinValue;
+        _nextMonth.IsEnabled = _displayMonth < LastFirstDisplayMonth;
+        var secondMonth = _displayMonth.AddMonths(1);
         _monthPanels.Children.Clear();
         _monthPanels.Children.Add(CreateMonthPanel(_displayMonth));
-        _monthPanels.Children.Add(CreateMonthPanel(_displayMonth.AddMonths(1)));
+        _monthPanels.Children.Add(CreateMonthPanel(secondMonth));
 
         if (_popup.Child is Border { Tag: Grid navigation } && navigation.Tag is TextBlock monthsCaption)
         {
-            var secondMonth = _displayMonth.AddMonths(1);
-            monthsCaption.Text = _displayMonth.Year == secondMonth.Year
-                ? $"{_displayMonth:MMMM} – {secondMonth:MMMM yyyy}"
-                : $"{_displayMonth:MMMM yyyy} – {secondMonth:MMMM yyyy}";
+            var firstFormat = _displayMonth.Year == secondMonth.Year ? "MMMM" : "MMMM yyyy";
+            monthsCaption.Text = $"{_displayMonth.ToString(firstFormat, _dateCulture)} – {secondMonth.ToString("MMMM yyyy", _dateCulture)}";
         }
 
         _selectionSummary.Text = _pendingStart.HasValue
-            ? $"Start: {_pendingStart.Value.ToString("MMM d, yyyy", CultureInfo.CurrentCulture)} · choose an end date"
+            ? $"Start: {_pendingStart.Value.ToString("MMM d, yyyy", _dateCulture)} · choose an end date"
             : FormatRange(_workingStart, _workingEnd);
     }
 
@@ -337,14 +343,13 @@ public sealed class ModernDateRangePicker : UserControl
             grid.RowDefinitions.Add(new RowDefinition { Height = row == 0 ? new GridLength(28) : new GridLength(36) });
         }
 
-        var firstDayOfWeek = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        var firstDayOfWeek = _dateCulture.DateTimeFormat.FirstDayOfWeek;
         for (var column = 0; column < 7; column++)
         {
             var dayOfWeek = (DayOfWeek)(((int)firstDayOfWeek + column) % 7);
-            var dayName = CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedDayNames[(int)dayOfWeek];
             var label = new TextBlock
             {
-                Text = dayName.Length <= 2 ? dayName : dayName[..2],
+                Text = _dateCulture.DateTimeFormat.GetShortestDayName(dayOfWeek),
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -355,7 +360,7 @@ public sealed class ModernDateRangePicker : UserControl
             grid.Children.Add(label);
         }
 
-        var first = FirstOfMonth(month);
+        var first = HostCalendar.FirstOfMonth(month);
         var offset = ((int)first.DayOfWeek - (int)firstDayOfWeek + 7) % 7;
         for (var day = 1; day <= DateTime.DaysInMonth(first.Year, first.Month); day++)
         {
@@ -382,10 +387,11 @@ public sealed class ModernDateRangePicker : UserControl
 
     private Button CreateDayButton(DateTime date)
     {
-        var button = new Button { Content = date.Day.ToString(CultureInfo.CurrentCulture) };
+        var button = new Button { Content = date.Day.ToString(_dateCulture) };
         button.SetResourceReference(FrameworkElement.StyleProperty, "ModernCalendarDayButtonStyle");
-        ToolTipService.SetToolTip(button, date.ToString("D", CultureInfo.CurrentCulture));
-        AutomationProperties.SetName(button, date.ToString("D", CultureInfo.CurrentCulture));
+        var dateLabel = date.ToString("D", _dateCulture);
+        ToolTipService.SetToolTip(button, dateLabel);
+        AutomationProperties.SetName(button, dateLabel);
         button.Click += (_, _) => SelectDate(date);
 
         var isEndpoint = date == _workingStart || date == _workingEnd;
@@ -420,11 +426,10 @@ public sealed class ModernDateRangePicker : UserControl
         AutomationProperties.SetHelpText(_trigger, $"Current range: {text}");
     }
 
-    private static string FormatRange(DateTime start, DateTime end)
+    private string FormatRange(DateTime start, DateTime end)
     {
-        return start.Year == end.Year
-            ? $"{start:MMM d} – {end:MMM d, yyyy}"
-            : $"{start:MMM d, yyyy} – {end:MMM d, yyyy}";
+        var startFormat = start.Year == end.Year ? "MMM d" : "MMM d, yyyy";
+        return $"{start.ToString(startFormat, _dateCulture)} – {end.ToString("MMM d, yyyy", _dateCulture)}";
     }
 
     private static (DateTime Start, DateTime End) NormalizeRange(DateTime start, DateTime end)
@@ -434,5 +439,9 @@ public sealed class ModernDateRangePicker : UserControl
         return start <= end ? (start, end) : (end, start);
     }
 
-    private static DateTime FirstOfMonth(DateTime date) => new(date.Year, date.Month, 1);
+    private static DateTime GetFirstDisplayMonth(DateTime date)
+    {
+        var month = HostCalendar.FirstOfMonth(date);
+        return month > LastFirstDisplayMonth ? LastFirstDisplayMonth : month;
+    }
 }

@@ -972,6 +972,13 @@ describe("PhoneWebcamWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mute" }));
     expect(microphone.enabled).toBe(false);
     expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
+
+    const registration = microphone.addEventListener.mock.calls.find(([event]) => event === "ended");
+    const options = registration?.[2] as AddEventListenerOptions;
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(options.signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(options.signal?.aborted).toBe(true);
   });
 
   it("resets microphone off after permission denial", async () => {
@@ -3199,10 +3206,52 @@ describe("PhoneWebcamWorkspace", () => {
       await act(() => vi.advanceTimersByTimeAsync(10_000));
 
       expect(screen.getByRole("status").textContent).not.toMatch(/fps|Mbps/u);
+      expect(screen.getByRole("status").textContent).toContain("1080×1920");
+      expect(screen.getByRole("status").textContent).not.toContain("640×360");
       expect(capture).toHaveBeenCalledTimes(2);
       expect(active.stop).not.toHaveBeenCalled();
     },
   );
+
+  it("shows a reported zero encoded frame rate", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await establishStreamingSession(
+      vi.fn()
+        .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+        .mockResolvedValueOnce(createStream(createTrack("front", 1920, 1080))),
+      new FakeSender(),
+      () => Promise.resolve(new Map([
+        ["video", {
+          type: "outbound-rtp", kind: "video", bytesSent: 100, framesPerSecond: 0,
+        }],
+      ])),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByRole("status").textContent).toContain("1920×1080 at 0.0 fps");
+  });
+
+  it("removes stale encoded quality immediately when the browser mutes the camera", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const active = createTrack("front", 1920, 1080);
+    await establishStreamingSession(
+      vi.fn()
+        .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+        .mockResolvedValueOnce(createStream(active)),
+      new FakeSender(),
+      () => Promise.resolve(new Map([
+        ["video", {
+          type: "outbound-rtp", kind: "video", bytesSent: 100,
+          frameWidth: 640, frameHeight: 360, framesPerSecond: 24,
+        }],
+      ])),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByRole("status").textContent).toContain("640×360 at 24.0 fps");
+    act(() => active.setMuted(true));
+    expect(screen.getByRole("status").textContent).toContain("1920×1080");
+    expect(screen.getByRole("status").textContent).not.toMatch(/640×360|fps/);
+    expect(active.stop).not.toHaveBeenCalled();
+  });
 
   it("keeps capture dimensions together when outbound statistics report only one dimension", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

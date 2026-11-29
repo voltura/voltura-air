@@ -698,6 +698,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             ScreenViewDevelopmentTrace.NegotiationEvent(_appLog, "trace_peer_ready");
             activityStarted = true;
             NotifyActivityChanged(true, active.ClientId, active.OperationId);
+            active.ObserveAudioTrackLoss(active.Peer);
             audioRunner = Task.Run(() => RunAudioAsync(active, stop), stop);
             await SendFramesAsync(active, stop).ConfigureAwait(false);
         }
@@ -709,7 +710,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             StopActiveView(active);
             if (audioRunner is not null)
             {
-                try { await audioRunner.ConfigureAwait(false); }
+                try { await Task.WhenAll(audioRunner, active.AudioTrackStopCallbacks).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (active.Stop.IsCancellationRequested) { }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -748,16 +749,13 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             {
                 await capture.RunAsync(
                     frame => active.Peer.TrySendOpus(frame.Bytes, frame.RtpTimestamp),
-                    availability => active.Peer.TrySendEvent(ScreenViewRecordEncoder.EncodeAudioAvailability(
-                        availability.Available,
-                        availability.Code,
-                        availability.Message)),
+                    active.PublishAudioAvailability,
                     () => active.SoundQuality,
                     linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (active.AudioStop.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                active.Peer.TrySendEvent(ScreenViewRecordEncoder.EncodeAudioAvailability(
+                active.PublishAudioAvailability(new(
                     false,
                     "audio-unavailable",
                     "PC sound stopped. Video is still available."));
@@ -766,7 +764,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             _appLog.Write(new AppLogEntry("screen_view", "windows_host", Action: "audio_failed", Outcome: "failed", Code: exception.GetType().Name));
-            active.Peer.TrySendEvent(ScreenViewRecordEncoder.EncodeAudioAvailability(
+            active.PublishAudioAvailability(new(
                 false,
                 "audio-unavailable",
                 "PC sound is unavailable. Video is still available."));
@@ -922,6 +920,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     continue;
                 }
                 if (active.Display.Revision != selection.Revision) continue;
+                active.RetryAudioAvailability();
                 cursorDelivery.Publish(active.Peer, displayId, frame?.Cursor);
                 if (frame is { Bytes.Length: > 0 })
                 {
@@ -1020,8 +1019,9 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             pending.DetachPeer();
             active.Renewal = null;
             pending.Handover.TrySetResult(retired);
-            return RenewalFrameResult.Promoted;
         }
+        active.ObserveAudioTrackLoss(candidate);
+        return RenewalFrameResult.Promoted;
 
         bool IsCurrentCandidate() =>
             ReferenceEquals(_active, active) && ReferenceEquals(active.Renewal, pending) &&
@@ -1342,6 +1342,12 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public VirtualDesktopBounds VirtualDesktop => Display.Bounds;
         public ScreenViewQualityProfile Quality => _quality.Current;
         private IScreenViewWebRtcPeer _peer = peer;
+        private static readonly byte[] AudioTrackUnavailable = ScreenViewRecordEncoder.EncodeAudioAvailability(
+            false, "audio-unavailable", "PC sound stopped. Video is still available.");
+        private readonly Lock _audioAvailabilityGate = new();
+        private byte[]? _latestAudioAvailability;
+        private byte[]? _sentAudioAvailability;
+        private IScreenViewWebRtcPeer? _audioAvailabilityPeer;
         public IScreenViewWebRtcPeer Peer => Volatile.Read(ref _peer);
         public bool CanUseLiveDisplay
         {
@@ -1389,6 +1395,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         }
         public CancellationTokenSource Stop { get; } = new();
         public CancellationTokenSource AudioStop { get; } = new();
+        public Task AudioTrackStopCallbacks { get; private set; } = Task.CompletedTask;
         public bool IsStopping => Volatile.Read(ref _stopClaimed);
         public ScreenViewCaptureLifetime ScreenshotLifetime => new(Stop.Token, _displayLifetime.Token);
         public Task? Runner { get; set; }
@@ -1396,6 +1403,42 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             (ScreenViewSoundQuality)Volatile.Read(ref _soundQuality);
         public void SetSoundQuality(ScreenViewSoundQuality value) =>
             Interlocked.Exchange(ref _soundQuality, (int)value);
+        public void PublishAudioAvailability(ScreenViewAudioAvailability availability)
+        {
+            lock (_audioAvailabilityGate)
+            {
+                _latestAudioAvailability = ScreenViewRecordEncoder.EncodeAudioAvailability(
+                    availability.Available, availability.Code, availability.Message);
+                RetryAudioAvailabilityCore();
+            }
+        }
+        public void RetryAudioAvailability()
+        {
+            lock (_audioAvailabilityGate) RetryAudioAvailabilityCore();
+        }
+        private void RetryAudioAvailabilityCore()
+        {
+            IScreenViewWebRtcPeer current = Peer;
+            byte[]? record = current.AudioTrackStopped || AudioStop.IsCancellationRequested
+                ? AudioTrackUnavailable
+                : _latestAudioAvailability;
+            if (record is not null &&
+                (!ReferenceEquals(_audioAvailabilityPeer, current) || !ReferenceEquals(_sentAudioAvailability, record)) &&
+                current.TrySendEvent(record))
+            {
+                _audioAvailabilityPeer = current;
+                _sentAudioAvailability = record;
+            }
+        }
+        public void ObserveAudioTrackLoss(IScreenViewWebRtcPeer current)
+        {
+            if (!current.AudioTrackStopped) return;
+            lock (_stopGate)
+            {
+                if (_released == 0 && ReferenceEquals(current, Peer) && !AudioStop.IsCancellationRequested)
+                    AudioTrackStopCallbacks = AudioStop.CancelAsync();
+            }
+        }
         public void SetSource(ScreenViewSource source, VirtualDesktopBounds virtualDesktop)
         {
             ActiveDisplay previous = Display;

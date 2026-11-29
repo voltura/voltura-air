@@ -161,9 +161,25 @@ export function PairingStatus({
   const [isManualHostDialogOpen, setIsManualHostDialogOpen] = useState(false);
   const [manualHost, setManualHost] = useState("");
   const [manualHostError, setManualHostError] = useState("");
+  const showManualHost = onManualHostSubmit !== undefined && connectionProgress === undefined;
+  if (isManualHostDialogOpen && !showManualHost) {
+    setIsManualHostDialogOpen(false);
+    setManualHost("");
+    setManualHostError("");
+  }
+  const [copyPending, setCopyPending] = useState(false);
+  const copyOwner = useRef({ mounted: true, pending: false });
   const [copyStatus, setCopyStatus] = useState("");
   const [copyToast, setCopyToast] = useState("");
   const [manualDiagnostics, setManualDiagnostics] = useState("");
+
+  useEffect(() => {
+    const owner = { mounted: true, pending: false };
+    copyOwner.current = owner;
+    return () => {
+      owner.mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isBlocking) {
@@ -191,13 +207,24 @@ export function PairingStatus({
   }, [copyToast]);
 
   const copyDiagnostics = async () => {
+    const owner = copyOwner.current;
+    if (owner.pending) {
+      return;
+    }
+    owner.pending = true;
+    setCopyPending(true);
     setCopyToast("");
     setCopyStatus("");
     setManualDiagnostics("");
     const diagnosticsText =
       diagnostics ??
       buildPairingDiagnostics(message, activePcUnavailable, feedback.diagnosticCode, transportMode);
-    const result = await copyTextToClipboard(diagnosticsText);
+    const result = await copyTextToClipboard(diagnosticsText).catch(() => "manual" as const);
+    if (!owner.mounted) {
+      return;
+    }
+    owner.pending = false;
+    setCopyPending(false);
     if (result === "copied") {
       setCopyToast("Diagnostics copied.");
       return;
@@ -273,7 +300,6 @@ export function PairingStatus({
   const primaryActionPending = readingQr === "primary";
   const secondaryActionPending = readingQr === "secondary";
   const isReadingQr = readingQr !== undefined;
-  const showManualHost = onManualHostSubmit !== undefined || feedback.showRecoveryActions;
   const primaryActionLabel = primaryActionPending
     ? "Reading QR code…"
     : (primaryLabel ?? feedback.primaryLabel);
@@ -388,7 +414,9 @@ export function PairingStatus({
               </button>
             )}
             {!connectionProgress &&
-              (onSecondaryAction !== undefined || showManualHost) && (
+              (onSecondaryAction !== undefined ||
+                showManualHost ||
+                feedback.showRecoveryActions) && (
                 <div className="pairing-secondary-actions">
                   {onSecondaryAction && (
                     <button
@@ -435,6 +463,8 @@ export function PairingStatus({
                       </button>
                       <button
                         type="button"
+                        aria-busy={copyPending || undefined}
+                        disabled={copyPending}
                         onClick={() => {
                           void copyDiagnostics();
                         }}
@@ -452,7 +482,11 @@ export function PairingStatus({
               {scanFeedback}
             </p>
           )}
-          {copyStatus && <p className="pairing-inline-status">{copyStatus}</p>}
+          {copyStatus && (
+            <p className="pairing-inline-status" role="status">
+              {copyStatus}
+            </p>
+          )}
           {manualDiagnostics && (
             <textarea
               aria-label="Diagnostics text"
@@ -473,7 +507,7 @@ export function PairingStatus({
         dismissLabel="Cancel"
         formClassName="pairing-manual-host"
         initialFocusRef={manualHostInputRef}
-        isOpen={isManualHostDialogOpen}
+        isOpen={isManualHostDialogOpen && showManualHost}
         landscapeSize="wide"
         onClose={closeManualHostDialog}
         onSubmit={submitManualHost}

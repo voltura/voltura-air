@@ -16,11 +16,23 @@ internal sealed class ConnectionPortController(Action presentationChanged)
 
     public void Attach(ConnectionPageView page, ConnectionPageState state)
     {
+        Detach();
         _page = page;
         _state = state;
         page.PortTextBox.PreviewTextInput += OnPreviewTextInput;
         page.PortTextBox.TextChanged += OnTextChanged;
         WpfDataObject.AddPastingHandler(page.PortTextBox, OnPaste);
+    }
+
+    public void Detach()
+    {
+        if (_page is null) return;
+
+        _page.PortTextBox.PreviewTextInput -= OnPreviewTextInput;
+        _page.PortTextBox.TextChanged -= OnTextChanged;
+        WpfDataObject.RemovePastingHandler(_page.PortTextBox, OnPaste);
+        _page = null;
+        _state = null;
     }
 
     public void ValidateAndStore()
@@ -39,7 +51,7 @@ internal sealed class ConnectionPortController(Action presentationChanged)
 
     public ConnectionPortValidation GetValidation()
     {
-        if (_state is null || !_state.UsesCustomPort)
+        if (_state is null || _state.UsesRelay || !_state.UsesCustomPort)
         {
             return new ConnectionPortValidation(true, string.Empty);
         }
@@ -77,7 +89,7 @@ internal sealed class ConnectionPortController(Action presentationChanged)
         }
 
         var proposed = GetProposedText(_page.PortTextBox, eventArgs.Text);
-        if (proposed.Any(character => !char.IsDigit(character)) || proposed.Length > 5)
+        if (!IsAllowedPortText(proposed))
         {
             eventArgs.Handled = true;
             ShowValidation(
@@ -88,10 +100,9 @@ internal sealed class ConnectionPortController(Action presentationChanged)
 
     private void OnPaste(object sender, DataObjectPastingEventArgs eventArgs)
     {
-        if (!eventArgs.DataObject.GetDataPresent(WpfDataFormats.Text) ||
-            eventArgs.DataObject.GetData(WpfDataFormats.Text) is not string text ||
-            text.Any(character => !char.IsDigit(character)) ||
-            text.Length > 5)
+        if (sender is not WpfTextBox textBox ||
+            eventArgs.DataObject.GetData(WpfDataFormats.UnicodeText) is not string text ||
+            !IsAllowedPortText(GetProposedText(textBox, text)))
         {
             eventArgs.CancelCommand();
             ShowValidation("Port must use numbers only and be between 49152 and 65535.", isError: true);
@@ -124,4 +135,6 @@ internal sealed class ConnectionPortController(Action presentationChanged)
     private static string GetProposedText(WpfTextBox textBox, string replacement) => textBox.Text
         .Remove(textBox.SelectionStart, textBox.SelectionLength)
         .Insert(textBox.SelectionStart, replacement);
+
+    internal static bool IsAllowedPortText(string text) => text.Length <= 5 && text.All(char.IsAsciiDigit);
 }

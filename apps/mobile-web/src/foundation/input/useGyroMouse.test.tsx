@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGyroMouse } from "./useGyroMouse";
 
@@ -184,6 +185,43 @@ describe("useGyroMouse lifecycle", () => {
     expect(onSelectedChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("applies sensitivity changes without rebuilding active sensor subscriptions or losing a sample", async () => {
+    const addListener = vi.spyOn(window, "addEventListener");
+    const removeListener = vi.spyOn(window, "removeEventListener");
+    const onMove = vi.fn();
+    const activationRequest = { id: 101, permission: Promise.resolve(true) };
+    const view = renderHook(
+      ({ sensitivity }) =>
+        useGyroMouse({
+          activationRequest,
+          connected: true,
+          enabledSurface: true,
+          onMove,
+          onSelectedChange: vi.fn(),
+          onStop: vi.fn(),
+          sensitivity,
+          sessionKey: 1,
+        }),
+      { initialProps: { sensitivity: 100 } },
+    );
+    await waitFor(() => expect(view.result.current.selected).toBe(true));
+    act(() => {
+      view.result.current.setEngaged(true);
+      window.dispatchEvent(sensorEvent("devicemotion", 10));
+      window.dispatchEvent(sensorEvent("devicemotion", 30));
+    });
+    expect(onMove).toHaveBeenCalledOnce();
+    const originalDx = Number(onMove.mock.calls[0]?.[0]);
+    view.rerender({ sensitivity: 200 });
+    act(() => {
+      window.dispatchEvent(sensorEvent("devicemotion", 50));
+    });
+    expect(onMove).toHaveBeenCalledTimes(2);
+    expect(Number(onMove.mock.calls[1]?.[0])).toBeGreaterThan(originalDx * 2);
+    expect(addListener.mock.calls.filter(([type]) => type === "devicemotion")).toHaveLength(1);
+    expect(removeListener.mock.calls.some(([type]) => type === "devicemotion")).toBe(false);
+  });
+
   it("turns off on visibility loss and connection-session replacement", async () => {
     const onSelectedChange = vi.fn();
     const onStop = vi.fn();
@@ -222,6 +260,45 @@ describe("useGyroMouse lifecycle", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(view.result.current.selected).toBe(false);
+  });
+
+  it("retires gyro samples before the new paired session's layout effects run", async () => {
+    const original = vi.fn();
+    const replacement = vi.fn();
+    const activationRequest = { id: 77, permission: Promise.resolve(true) };
+    const view = renderHook(
+      ({ sessionKey }) => {
+        const gyro = useGyroMouse({
+          activationRequest,
+          connected: true,
+          enabledSurface: true,
+          onMove: sessionKey === 1 ? original : replacement,
+          onSelectedChange: vi.fn(),
+          onStop: vi.fn(),
+          sensitivity: 100,
+          sessionKey,
+        });
+        useLayoutEffect(() => {
+          if (sessionKey === 2) {
+            window.dispatchEvent(sensorEvent("devicemotion", 50));
+            window.dispatchEvent(sensorEvent("devicemotion", 70));
+          }
+        }, [sessionKey]);
+        return gyro;
+      },
+      { initialProps: { sessionKey: 1 } },
+    );
+    await waitFor(() => expect(view.result.current.selected).toBe(true));
+    act(() => {
+      view.result.current.setEngaged(true);
+      window.dispatchEvent(sensorEvent("devicemotion", 10));
+      window.dispatchEvent(sensorEvent("devicemotion", 30));
+    });
+    expect(original).toHaveBeenCalledOnce();
+    view.rerender({ sessionKey: 2 });
+    expect(view.result.current.selected).toBe(false);
+    expect(original).toHaveBeenCalledOnce();
+    expect(replacement).not.toHaveBeenCalled();
   });
 });
 

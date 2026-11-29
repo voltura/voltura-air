@@ -1,12 +1,38 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { stopExistingHost, waitForWindowsProcessExit } from "../../scripts/dev-shared.mjs";
+import {
+  readPreferredClientPort,
+  stopChild,
+  stopExistingHost,
+  waitForWindowsProcessExit,
+} from "../../scripts/dev-shared.mjs";
 
 const devSharedSource = readFileSync(
   new URL("../../scripts/dev-shared.mjs", import.meta.url),
   "utf8",
 );
+
+test("preferred client port accepts only complete numeric port values", (t) => {
+  const key = "VOLTURA_AIR_CLIENT_PORT";
+  const previous = process.env[key];
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+  for (const invalid of ["  ", "0", "5174.5", "5174suffix", "-1", "65536"]) {
+    process.env[key] = invalid;
+    assert.equal(readPreferredClientPort(), 5173);
+  }
+  process.env[key] = " 65535 ";
+  assert.equal(readPreferredClientPort(), 65535);
+});
+
+test("teardown skips processes which never started or exited by signal", () => {
+  const terminate = () => assert.fail("A dead child must not be terminated again");
+  stopChild({ exitCode: null, signalCode: null, kill: terminate }, "SIGTERM");
+  stopChild({ pid: 2147483647, exitCode: null, signalCode: "SIGTERM", kill: terminate }, "SIGTERM");
+});
 
 test("stops and waits only for the host", () => {
   const operations = [];
@@ -153,11 +179,26 @@ test("treats an absent process as already stopped", () => {
 });
 
 test("does not treat a failed process inventory as an absent host", () => {
-  assert.throws(
-    () =>
-      waitForWindowsProcessExit("VolturaAir.Host.exe", {
-        run: () => ({ status: 1, stdout: "" }),
-      }),
-    /Could not inspect/u,
-  );
+  for (const failure of [
+    { status: 1, stdout: "" },
+    { signal: "SIGTERM", stdout: "" },
+  ]) {
+    assert.throws(
+      () => waitForWindowsProcessExit("VolturaAir.Host.exe", { run: () => failure }),
+      /Could not inspect/u,
+    );
+  }
+});
+
+test("process exit polling sleeps only for the remaining deadline", () => {
+  let now = 0;
+  const exited = waitForWindowsProcessExit("VolturaAir.Host.exe", {
+    run: () => ({ stdout: '"VolturaAir.Host.exe","123","Console","1","1,000 K"' }),
+    now: () => now,
+    sleep: (milliseconds) => (now += milliseconds),
+    timeoutMs: 12,
+    pollIntervalMs: 50,
+  });
+  assert.equal(exited, false);
+  assert.equal(now, 12);
 });

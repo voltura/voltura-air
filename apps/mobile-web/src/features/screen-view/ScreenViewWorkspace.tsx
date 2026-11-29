@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -254,6 +255,9 @@ export default function ScreenViewWorkspace({
   const directMoveFrameRef = useRef<number | undefined>(undefined);
   const directGuidanceTimeoutRef = useRef<number | undefined>(undefined);
   const directWheelRemainderRef = useRef({ dx: 0, dy: 0 });
+  const canUseDirectPointer =
+    viewing && hasFinePointer && state === "paired" && capability.directPointer?.permissionGranted === true;
+  const canSelectDisplay = state === "paired" && capability.canView && (!streaming || viewing);
   const canCaptureScreenshot =
     state === "paired" &&
     capability.canView &&
@@ -386,7 +390,7 @@ export default function ScreenViewWorkspace({
   }
 
   function enableDirectPointer() {
-    if (!viewing || capability.directPointer?.permissionGranted !== true) {
+    if (!canUseDirectPointer) {
       return;
     }
     directPointerActiveRef.current = true;
@@ -411,7 +415,7 @@ export default function ScreenViewWorkspace({
     directMoveFrameRef.current = undefined;
     const point = pendingDirectMoveRef.current;
     pendingDirectMoveRef.current = null;
-    if (point && directPointerActiveRef.current && selected) {
+    if (point && directPointerActiveRef.current && canUseDirectPointer && selected) {
       send({
         type: "screen.pointer.move",
         inputContext: "screen-view",
@@ -429,6 +433,9 @@ export default function ScreenViewWorkspace({
   }
 
   function onDirectMouseMove(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!directPointerActiveRef.current || !canUseDirectPointer) {
+      return;
+    }
     const point = pointFromDirectSurface(event.clientX, event.clientY);
     if (!point) {
       releaseDirectButtons(
@@ -444,7 +451,7 @@ export default function ScreenViewWorkspace({
   function onDirectMouseDown(event: ReactMouseEvent<HTMLDivElement>) {
     const button = directMouseButton(event.button);
     const point = pointFromDirectSurface(event.clientX, event.clientY);
-    if (!directPointerActiveRef.current || !button || !point) {
+    if (!directPointerActiveRef.current || !canUseDirectPointer || !button || !point) {
       return;
     }
     event.preventDefault();
@@ -473,7 +480,7 @@ export default function ScreenViewWorkspace({
       return;
     }
     const point = pointFromDirectSurface(event.clientX, event.clientY);
-    if (!directPointerActiveRef.current || !point || !selected) {
+    if (!directPointerActiveRef.current || !canUseDirectPointer || !point || !selected) {
       return;
     }
     event.preventDefault();
@@ -498,7 +505,7 @@ export default function ScreenViewWorkspace({
   }
 
   function onDirectContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
-    if (!directPointerActiveRef.current) {
+    if (!directPointerActiveRef.current || !canUseDirectPointer) {
       return;
     }
     event.preventDefault();
@@ -558,19 +565,30 @@ export default function ScreenViewWorkspace({
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    if (!canUseDirectPointer && directMoveFrameRef.current !== undefined) {
+      cancelAnimationFrame(directMoveFrameRef.current);
+      directMoveFrameRef.current = undefined;
+      pendingDirectMoveRef.current = null;
+    }
+  }, [canUseDirectPointer]);
+
   useEffect(() => {
-    if (hasFinePointer && capability.directPointer?.permissionGranted === true && viewing) {
+    if (canUseDirectPointer) {
       return;
     }
     const frame = requestAnimationFrame(disableDirectPointerEffect);
     return () => cancelAnimationFrame(frame);
-  }, [capability.directPointer?.permissionGranted, hasFinePointer, viewing]);
+  }, [canUseDirectPointer]);
 
   useEffect(() => {
-    if (!directPointerActive) {
+    if (!canUseDirectPointer || !directPointerActive) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!directPointerActiveRef.current || event.defaultPrevented) {
+        return;
+      }
       const target = event.target;
       if (
         target instanceof Element &&
@@ -617,7 +635,7 @@ export default function ScreenViewWorkspace({
       window.removeEventListener("mouseup", onMouseUp);
       surface?.removeEventListener("wheel", onDirectWheelEffect);
     };
-  }, [directPointerActive, selected, send]);
+  }, [canUseDirectPointer, directPointerActive, selected, send]);
 
   function onScreenTouchStart(event: TouchEvent<HTMLDivElement>) {
     if (!viewing) {
@@ -739,6 +757,7 @@ export default function ScreenViewWorkspace({
   function start(displayId = selectedDisplayRef.current, renewalOf?: string) {
     if (
       !displayId ||
+      state !== "paired" ||
       !activePc.hostIdentityPublicKey ||
       capability.requiresRepair ||
       !capability.canView ||
@@ -822,7 +841,7 @@ export default function ScreenViewWorkspace({
   }
 
   function selectSource(displayId: string) {
-    if (pendingSourceRef.current) {
+    if (!canSelectDisplay || pendingSourceRef.current || (pendingOfferRef.current && !viewing)) {
       return;
     }
     disableDirectPointer();
@@ -1789,6 +1808,15 @@ export default function ScreenViewWorkspace({
     };
   }, [activePc.transportMode, credentialDeadline]);
 
+  function canReportDisplayListStatus() {
+    return (
+      !explicitlyStoppedRef.current &&
+      !pendingOfferRef.current &&
+      !peerRef.current &&
+      !relayRecoveryRef.current
+    );
+  }
+
   const onControlResult = useEffectEvent(
     (message: Parameters<Parameters<typeof subscribeScreenViewResults>[0]>[0]) => {
       if (message.type === "screen.view.sources.result") {
@@ -1798,13 +1826,15 @@ export default function ScreenViewWorkspace({
         sourcesRequestRef.current = null;
         window.clearTimeout(sourcesRequestTimerRef.current);
         if (!message.succeeded) {
-          if (!explicitlyStoppedRef.current) {
+          if (canReportDisplayListStatus()) {
             setStatus(message.message);
           }
           return;
         }
         if (new Set(message.sources.map((source) => source.id)).size !== message.sources.length) {
-          setStatus("The PC returned an invalid display list.");
+          if (canReportDisplayListStatus()) {
+            setStatus("The PC returned an invalid display list.");
+          }
           return;
         }
         setSources(message.sources);
@@ -1818,7 +1848,7 @@ export default function ScreenViewWorkspace({
           setStatus("Live - Encrypted WebRTC");
           return;
         }
-        if (explicitlyStoppedRef.current) {
+        if (!canReportDisplayListStatus()) {
           return;
         }
         if (message.sources.length === 0) {
@@ -1947,7 +1977,7 @@ export default function ScreenViewWorkspace({
       queueMicrotask(() => {
         if (sourcesRequestRef.current === operationId) {
           sourcesRequestRef.current = null;
-          if (!explicitlyStoppedRef.current) {
+          if (canReportDisplayListStatus()) {
             setStatus("The display list request could not be sent. Reconnect and try again.");
           }
         }
@@ -1956,7 +1986,7 @@ export default function ScreenViewWorkspace({
       sourcesRequestTimerRef.current = window.setTimeout(() => {
         if (sourcesRequestRef.current === operationId) {
           sourcesRequestRef.current = null;
-          if (!explicitlyStoppedRef.current) {
+          if (canReportDisplayListStatus()) {
             setStatus("The PC did not return a display list. Reopen Screen View to try again.");
           }
         }
@@ -2463,7 +2493,7 @@ export default function ScreenViewWorkspace({
             Display
             <select
               value={selected}
-              disabled={sourcePending}
+              disabled={sourcePending || !canSelectDisplay}
               onChange={(event) => selectSource(event.target.value)}
             >
               {sources.map((source) => (
@@ -2510,7 +2540,11 @@ export default function ScreenViewWorkspace({
               type="button"
               className="primary"
               disabled={
-                !selected || !capability.canView || capability.requiresRepair || blockingStop
+                state !== "paired" ||
+                !selected ||
+                !capability.canView ||
+                capability.requiresRepair ||
+                blockingStop
               }
               onClick={() => start()}
             >

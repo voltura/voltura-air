@@ -72,10 +72,6 @@ internal sealed record ScreenViewSourcesResult(
     string Message,
     IReadOnlyList<ScreenViewSource> Sources);
 
-public sealed record ScreenViewPatch(int X, int Y, int Width, int Height, string MimeType, byte[] ImageBytes);
-
-public sealed record ScreenViewVideoSegment(string MimeType, byte[] Bytes, bool Reset);
-
 public sealed record ScreenViewCursorUpdate(
     bool Visible,
     int X,
@@ -86,20 +82,9 @@ public sealed record ScreenViewCursorUpdate(
     int Height,
     byte[]? PngBytes);
 
-public sealed record ScreenViewFrame(
-    long Sequence,
-    int Width,
-    int Height,
-    bool IsResynchronization,
-    IReadOnlyList<ScreenViewPatch> Patches,
-    ScreenViewCursorUpdate? Cursor,
-    bool HighMotion = false,
-    ScreenViewVideoSegment? Video = null);
-
 public sealed record ScreenViewCaptureProfile(
     int MaxWidth,
     int MaxHeight,
-    bool HighMotion = false,
     int FramesPerSecond = 30);
 
 public sealed record ScreenViewEncodedFrame(

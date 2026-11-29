@@ -194,7 +194,8 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
                     using (IDXGIOutputDuplication duplication = ScreenViewDisplayColor.DuplicateOutput(display, device))
                     using (var color = new ScreenViewDisplayColor(display))
                     {
-                        displays.Add(new { Format = duplication.Description.ModeDescription.Format.ToString(), color.WhiteScale, color.IsHdr });
+                        ScreenViewDisplayColorProfile profile = color.Profile;
+                        displays.Add(new { Format = duplication.Description.ModeDescription.Format.ToString(), profile.WhiteScale, profile.IsHdr });
                     }
                 }
                 File.WriteAllText(Path.Combine(destination!, "probe.json"), JsonSerializer.Serialize(new
@@ -264,8 +265,13 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
         using ID3D11Texture2D source = device.CreateTexture2D<Half>(pixels, Format.R16G16B16A16_Float,
             width, height, 1, 1, BindFlags.ShaderResource);
         byte[] nominal = ReadNv12(device, context, converter.RenderNv12(source, width, height));
-        byte[] normalized = ReadNv12(device, context, converter.RenderNv12(source, width, height, 0.4f));
-        byte[] linearSdr = ReadNv12(device, context, converter.RenderNv12(source, width, height, 0.4f, toneMapHdr: false));
+        Assert.False(converter.HasPendingFrame);
+        Assert.False(converter.NeedsRenderNv12(width, height, 1f, true));
+        Assert.True(converter.NeedsRenderNv12(width, height, 0.4f, true));
+        byte[] normalized = ReadNv12(device, context, converter.RenderLatestNv12(width, height, 0.4f)!);
+        Assert.False(converter.NeedsRenderNv12(width, height, 0.4f, true));
+        Assert.True(converter.NeedsRenderNv12(width, height, 0.4f, false));
+        byte[] linearSdr = ReadNv12(device, context, converter.RenderLatestNv12(width, height, 0.4f, toneMapHdr: false)!);
         Assert.InRange((int)linearSdr[height / 2 * width + width / 2], 234, 236);
         int[] samples = Enumerable.Range(0, levels.Length).Select(i => (int)normalized[height / 2 * width + (2 * i + 1) * width / (2 * levels.Length)]).ToArray();
         Assert.InRange(samples[0], 15, 17);

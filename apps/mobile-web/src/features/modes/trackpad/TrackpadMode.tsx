@@ -67,6 +67,7 @@ export function TrackpadMode({
   const clutchPointerRef = useRef<number | null>(null);
   const clutchEngagementTimerRef = useRef<number | null>(null);
   const gyroClutchEngagedRef = useRef(false);
+  const gyroKeyboardClutchRef = useRef(false);
   const gyroScrollActiveRef = useRef(false);
   const gyroTapRef = useRef<{
     pointerId: number;
@@ -77,7 +78,9 @@ export function TrackpadMode({
     gyro.setEngaged(
       gyro.availability === "ready" &&
         !gyroScrollActiveRef.current &&
-        (gyroClutchEngagedRef.current || activeButtonPointers.current.size > 0),
+        (gyroClutchEngagedRef.current ||
+          gyroKeyboardClutchRef.current ||
+          activeButtonPointers.current.size > 0),
     );
   };
   const clearClutchEngagementTimer = () => {
@@ -130,6 +133,7 @@ export function TrackpadMode({
     clearClutchEngagementTimer();
     clutchPointerRef.current = null;
     gyroClutchEngagedRef.current = false;
+    gyroKeyboardClutchRef.current = false;
     gyroTapRef.current = null;
     if (gyroScrollActiveRef.current) {
       gyroScrollActiveRef.current = false;
@@ -163,6 +167,7 @@ export function TrackpadMode({
     if (
       activeButtonPointers.current.size > 0 ||
       clutchPointerRef.current !== null ||
+      gyroKeyboardClutchRef.current ||
       gyroScrollActiveRef.current
     ) {
       releaseAllMouseButtons();
@@ -176,11 +181,13 @@ export function TrackpadMode({
     if (
       clutchPointerRef.current !== null ||
       gyroTapRef.current !== null ||
+      gyroKeyboardClutchRef.current ||
       gyroScrollActiveRef.current
     ) {
       clearClutchEngagementTimer();
       clutchPointerRef.current = null;
       gyroClutchEngagedRef.current = false;
+      gyroKeyboardClutchRef.current = false;
       gyroTapRef.current = null;
       if (gyroScrollActiveRef.current) {
         gyroScrollActiveRef.current = false;
@@ -267,6 +274,12 @@ export function TrackpadMode({
     }
   };
 
+  const releaseUncapturedMouseButton = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      releaseMouseButton(event);
+    }
+  };
+
   return (
     <section
       className={`trackpad-mode ${isExpanded ? "expanded" : ""} ${showVolumeControl ? "has-volume-control" : ""} ${trackpadSettings.largeClickButtons ? "large-click-buttons" : ""}`}
@@ -338,6 +351,18 @@ export function TrackpadMode({
                   event.currentTarget.setPointerCapture(event.pointerId);
                 } catch {
                   // Pointer capture is not consistently available on mobile browsers.
+                }
+              }
+            : undefined
+        }
+        onPointerLeave={
+          gyro.selected && gyro.availability === "ready"
+            ? (event) => {
+                if (
+                  event.pointerType !== "touch" &&
+                  !event.currentTarget.hasPointerCapture?.(event.pointerId)
+                ) {
+                  finishGyroClutch(event.pointerId, event.timeStamp, false);
                 }
               }
             : undefined
@@ -526,7 +551,8 @@ export function TrackpadMode({
             onBlur={
               gyro.availability === "ready"
                 ? () => {
-                    gyro.setEngaged(false);
+                    gyroKeyboardClutchRef.current = false;
+                    updateGyroEngagement();
                   }
                 : undefined
             }
@@ -547,7 +573,8 @@ export function TrackpadMode({
                       onMouseButtonClick("left");
                     } else if (event.key === " ") {
                       event.preventDefault();
-                      gyro.setEngaged(true);
+                      gyroKeyboardClutchRef.current = true;
+                      updateGyroEngagement();
                     }
                   }
                 : undefined
@@ -557,7 +584,8 @@ export function TrackpadMode({
                 ? (event) => {
                     if (event.key === " ") {
                       event.preventDefault();
-                      gyro.setEngaged(false);
+                      gyroKeyboardClutchRef.current = false;
+                      updateGyroEngagement();
                     }
                   }
                 : undefined
@@ -594,6 +622,7 @@ export function TrackpadMode({
                 type="button"
                 onLostPointerCapture={releaseMouseButton}
                 onPointerCancel={releaseMouseButton}
+                onPointerLeave={releaseUncapturedMouseButton}
                 onPointerDown={(event) => {
                   pressMouseButton(event, button.button);
                 }}
@@ -620,6 +649,7 @@ export function TrackpadMode({
               key={button.label}
               onLostPointerCapture={releaseMouseButton}
               onPointerCancel={releaseMouseButton}
+              onPointerLeave={releaseUncapturedMouseButton}
               onPointerDown={(event) => {
                 pressMouseButton(event, button.button);
               }}

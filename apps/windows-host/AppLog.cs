@@ -13,7 +13,7 @@ public sealed class AppLog : IAppLog, IAsyncDisposable
     private readonly Task _writerTask;
     private int _disposeState;
     private int _droppedEntryCount;
-    private int _notifyingChanged;
+    private int _notifyingThreadId;
     private int _reportedWriteFailure;
 
     public AppLog()
@@ -213,7 +213,7 @@ public sealed class AppLog : IAppLog, IAsyncDisposable
 
     private void FlushPendingWrites()
     {
-        if (Volatile.Read(ref _notifyingChanged) != 0)
+        if (Volatile.Read(ref _notifyingThreadId) == Environment.CurrentManagedThreadId)
         {
             return;
         }
@@ -230,23 +230,30 @@ public sealed class AppLog : IAppLog, IAsyncDisposable
 
     private void RaiseChanged(bool changed)
     {
-        if (!changed)
+        var handlers = Changed;
+        if (!changed || handlers is null)
         {
             return;
         }
 
         try
         {
-            Volatile.Write(ref _notifyingChanged, 1);
-            Changed?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ReportWriteFailure(exception);
+            Volatile.Write(ref _notifyingThreadId, Environment.CurrentManagedThreadId);
+            foreach (var handler in Delegate.EnumerateInvocationList(handlers))
+            {
+                try
+                {
+                    handler(this, EventArgs.Empty);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ReportWriteFailure(exception);
+                }
+            }
         }
         finally
         {
-            Volatile.Write(ref _notifyingChanged, 0);
+            Volatile.Write(ref _notifyingThreadId, 0);
         }
     }
 
@@ -254,7 +261,14 @@ public sealed class AppLog : IAppLog, IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _reportedWriteFailure, 1) == 0)
         {
-            _writeFailureReporter(exception);
+            try
+            {
+                _writeFailureReporter(exception);
+            }
+            catch (Exception reportingFailure) when (reportingFailure is not OutOfMemoryException)
+            {
+                // A failed diagnostics sink must not interrupt log callers or kill the writer.
+            }
         }
     }
 

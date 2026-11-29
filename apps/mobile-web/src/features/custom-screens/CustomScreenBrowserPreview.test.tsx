@@ -86,4 +86,47 @@ describe("CustomScreenBrowserPreview", () => {
       true,
     );
   });
+
+  it("rejects a preview definition for a different screen", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(previewResponse("screen.other")));
+    render(<CustomScreenBrowserPreview controlDepth={false} screenId="screen.requested" />);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The custom-screen preview response was invalid.",
+    );
+    expect(screen.queryByRole("region", { name: "screen.other" })).toBeNull();
+  });
+
+  it("clears the previous request's error when switching to a new preview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValueOnce(new Error("Failed first preview")).mockImplementation(
+        () => new Promise(() => undefined),
+      ),
+    );
+    const view = render(
+      <CustomScreenBrowserPreview controlDepth={false} screenId="screen.first" />,
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("Failed first preview");
+    view.rerender(<CustomScreenBrowserPreview controlDepth={false} screenId="screen.next" />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Loading custom screen…")).toBeTruthy();
+  });
 });
+
+function previewResponse(id: string) {
+  return new Response(
+    JSON.stringify({
+      type: "custom.screen.get.result",
+      operationId: "preview",
+      succeeded: true,
+      screen: {
+        id,
+        name: id,
+        revision: "revision.preview",
+        orientationLayoutsEnabled: false,
+        showNavigationHeader: false,
+        sections: [],
+      },
+    }),
+  );
+}

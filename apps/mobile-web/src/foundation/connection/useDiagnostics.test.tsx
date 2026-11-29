@@ -43,7 +43,7 @@ describe("useDiagnostics", () => {
   it("sends one request per user action and never schedules polling", () => {
     const send = vi.fn();
     const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
-    const { result } = renderHook(() => useDiagnostics("paired", 1, send));
+    const { result } = renderHook(() => useDiagnostics("paired", 1, true, send));
 
     let operationId: string | null = null;
     act(() => {
@@ -60,12 +60,13 @@ describe("useDiagnostics", () => {
   it("allows another diagnostics request if the socket refused the first one", () => {
     vi.useFakeTimers();
     const send = vi.fn<() => boolean>().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    const { result } = renderHook(() => useDiagnostics("paired", 1, send));
+    const { result } = renderHook(() => useDiagnostics("paired", 1, true, send));
 
     act(() => {
       expect(result.current.requestDiagnostics()).toBeNull();
     });
     expect(result.current.pending).toBe(false);
+    expect(result.current.failure?.message).toContain("Could not send");
     expect(vi.getTimerCount()).toBe(0);
 
     act(() => {
@@ -77,7 +78,7 @@ describe("useDiagnostics", () => {
   it("expires a lost reply, permits retry, and ignores the late response", () => {
     vi.useFakeTimers();
     const send = vi.fn();
-    const { result, unmount } = renderHook(() => useDiagnostics("paired", 1, send));
+    const { result, unmount } = renderHook(() => useDiagnostics("paired", 1, true, send));
     let operationId = "";
     act(() => {
       operationId = result.current.requestDiagnostics()!;
@@ -106,7 +107,7 @@ describe("useDiagnostics", () => {
   it("invalidates pending responses on disconnect even before the epoch changes", () => {
     const send = vi.fn();
     const { result, rerender } = renderHook(
-      ({ connected }) => useDiagnostics(connected ? "paired" : "unavailable", 1, send),
+      ({ connected }) => useDiagnostics(connected ? "paired" : "unavailable", 1, true, send),
       {
         initialProps: { connected: true },
       },
@@ -136,7 +137,7 @@ describe("useDiagnostics", () => {
 
   it("keeps the last snapshot usable when a manual refresh fails", () => {
     const send = vi.fn();
-    const { result } = renderHook(() => useDiagnostics("paired", 1, send));
+    const { result } = renderHook(() => useDiagnostics("paired", 1, true, send));
 
     let operationId = "";
     act(() => {
@@ -172,5 +173,64 @@ describe("useDiagnostics", () => {
       code: "diagnostics-unavailable",
       message: "Try again.",
     });
+  });
+
+  it("releases old snapshots and pending requests across permission revocation and regrant", () => {
+    const send = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ permission }) => useDiagnostics("paired", 1, permission, send),
+      { initialProps: { permission: true } },
+    );
+    const complete = (operationId: string) =>
+      result.current.completeDiagnostics({
+        type: "diagnostics.get.result",
+        operationId,
+        succeeded: true,
+        message: "Ready",
+        snapshot,
+      });
+    let pendingId = "";
+    act(() => {
+      expect(complete(result.current.requestDiagnostics()!)).toBe(true);
+      pendingId = result.current.requestDiagnostics()!;
+    });
+    expect(result.current.snapshot).toEqual(snapshot);
+    expect(result.current.pending).toBe(true);
+
+    rerender({ permission: false });
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.pending).toBe(false);
+    expect(complete(pendingId)).toBe(false);
+    expect(result.current.requestDiagnostics()).toBeNull();
+    expect(send).toHaveBeenCalledTimes(2);
+
+    rerender({ permission: true });
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it("retires a saved snapshot on a permission-denied response before status arrives", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useDiagnostics("paired", 1, true, send));
+    act(() => {
+      result.current.completeDiagnostics({
+        type: "diagnostics.get.result",
+        operationId: result.current.requestDiagnostics()!,
+        succeeded: true,
+        message: "Ready",
+        snapshot,
+      });
+    });
+    expect(result.current.snapshot).toEqual(snapshot);
+    act(() => {
+      result.current.completeDiagnostics({
+        type: "diagnostics.get.result",
+        operationId: result.current.requestDiagnostics()!,
+        succeeded: false,
+        code: "permission-denied",
+        message: "Diagnostics unavailable for this device.",
+      });
+    });
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.failure?.code).toBe("permission-denied");
   });
 });

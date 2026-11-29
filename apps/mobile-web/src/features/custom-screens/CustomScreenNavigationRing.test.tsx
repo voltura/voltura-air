@@ -104,6 +104,16 @@ describe("CustomScreenNavigationRing", () => {
     expect(onCenterKey).not.toHaveBeenCalled();
   });
 
+  it("activates the mini-trackpad for a screen reader click without duplicating touch", () => {
+    const onCenterKey = vi.fn();
+    renderRing({ onCenterKey });
+    const center = screen.getByRole("button", { name: "Mini trackpad" });
+    fireEvent.click(center, { detail: 1 });
+    expect(onCenterKey).not.toHaveBeenCalled();
+    fireEvent.click(center, { detail: 0 });
+    expect(onCenterKey).toHaveBeenCalledOnce();
+  });
+
   it.each(["pointerCancel", "lostPointerCapture"] as const)(
     "does not duplicate a direction after %s",
     (boundary) => {

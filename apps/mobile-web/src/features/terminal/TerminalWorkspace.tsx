@@ -86,6 +86,7 @@ export function TerminalWorkspace({
   const transportFailureRef = useRef<() => void>(() => undefined);
   const modifierRef = useRef<TerminalModifier | null>(null);
   const selectionGenerationRef = useRef(0);
+  const selectionCopyPendingRef = useRef(false);
   const stateRef = useRef(state);
   const activeRef = useRef(active);
   const [modifier, setModifier] = useState<TerminalModifier | null>(null);
@@ -95,6 +96,7 @@ export function TerminalWorkspace({
   const [inputReady, setInputReady] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
   const [selectionCopyFailed, setSelectionCopyFailed] = useState(false);
+  const [selectionCopyPending, setSelectionCopyPending] = useState(false);
   const [currentTerminalId, setCurrentTerminalId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -201,11 +203,8 @@ export function TerminalWorkspace({
     });
     terminal.onSelectionChange(() => {
       selectionGenerationRef.current += 1;
-      const selected = terminal.hasSelection();
-      setHasSelection(selected);
-      if (!selected) {
-        setSelectionCopyFailed(false);
-      }
+      setHasSelection(terminal.hasSelection());
+      setSelectionCopyFailed(false);
     });
     terminalRef.current = terminal;
     const fitAndResize = (queueResize = true) => {
@@ -245,10 +244,9 @@ export function TerminalWorkspace({
     let touchAxis: ScrollAxis | null = null;
     let selectionAnchor: { column: number; row: number } | null = null;
     let selectionHoldTimer: number | undefined;
-    const resize = new ResizeObserver(() => {
-      scheduleLayout();
-    });
-    resize.observe(hostRef.current);
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleLayout) : null;
+    resize?.observe(host);
+    const visualViewport = window.visualViewport;
     const paste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData("text");
       if (!text) {
@@ -264,7 +262,7 @@ export function TerminalWorkspace({
     };
     window.addEventListener("resize", scheduleLayout);
     window.addEventListener("orientationchange", scheduleLayout);
-    window.visualViewport?.addEventListener("resize", scheduleLayout);
+    visualViewport?.addEventListener("resize", scheduleLayout);
     const scrollByDistance = (axis: ScrollAxis, distance: number) => {
       if (axis === "horizontal") {
         host.scrollLeft += distance;
@@ -445,12 +443,12 @@ export function TerminalWorkspace({
     host.addEventListener("touchend", touchEnd, { passive: true });
     host.addEventListener("touchcancel", touchCancel, { passive: true });
     return () => {
-      resize.disconnect();
+      resize?.disconnect();
       window.cancelAnimationFrame(firstLayoutFrame);
       window.cancelAnimationFrame(secondLayoutFrame);
       window.removeEventListener("resize", scheduleLayout);
       window.removeEventListener("orientationchange", scheduleLayout);
-      window.visualViewport?.removeEventListener("resize", scheduleLayout);
+      visualViewport?.removeEventListener("resize", scheduleLayout);
       document.removeEventListener("visibilitychange", stopMomentumWhenHidden);
       window.removeEventListener("blur", touchCancel);
       window.removeEventListener("pagehide", touchCancel);
@@ -464,6 +462,7 @@ export function TerminalWorkspace({
       stopMomentumRef.current = () => undefined;
       terminal.dispose();
       terminalRef.current = null;
+      selectionCopyPendingRef.current = false;
       fitAndResizeRef.current = () => false;
       closePeer();
       inputQueue.clear();
@@ -995,12 +994,23 @@ export function TerminalWorkspace({
   };
   const key = (value: string) => sendBytes(encoder.encode(value));
   const copySelection = async () => {
-    const selectedText = terminalRef.current?.getSelection() ?? "";
+    if (selectionCopyPendingRef.current) {
+      return;
+    }
+    const terminal = terminalRef.current;
+    const selectedText = terminal?.getSelection();
     if (!selectedText) {
       return;
     }
+    selectionCopyPendingRef.current = true;
+    setSelectionCopyPending(true);
     const selectionGeneration = selectionGenerationRef.current;
-    const result = await copyTextToClipboard(selectedText);
+    const result = await copyTextToClipboard(selectedText).catch(() => "manual" as const);
+    if (terminalRef.current !== terminal) {
+      return;
+    }
+    selectionCopyPendingRef.current = false;
+    setSelectionCopyPending(false);
     if (selectionGenerationRef.current !== selectionGeneration) {
       return;
     }
@@ -1039,7 +1049,7 @@ export function TerminalWorkspace({
       aria-label="Terminal"
     >
       <div className="terminal-toolbar">
-        <span>{status}</span>
+        <span role="status">{status}</span>
         <div>
           {running || connecting ? (
             <button type="button" onClick={stop} disabled={!currentTerminalId}>
@@ -1132,7 +1142,12 @@ export function TerminalWorkspace({
           </button>
           {hasSelection ? (
             <>
-              <button type="button" onClick={() => void copySelection()}>
+              <button
+                type="button"
+                aria-busy={selectionCopyPending || undefined}
+                disabled={selectionCopyPending}
+                onClick={() => void copySelection()}
+              >
                 {selectionCopyFailed ? "Retry copy" : "Copy"}
               </button>
               <button type="button" onClick={clearSelection}>

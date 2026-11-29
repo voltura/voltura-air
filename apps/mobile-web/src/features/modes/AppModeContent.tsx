@@ -3,9 +3,12 @@ import { WorkspaceErrorBoundary } from "../../ui/feedback/WorkspaceErrorBoundary
 import { DictationMode } from "./dictation/DictationMode";
 import { KeyboardMode } from "./keyboard/KeyboardMode";
 import { PresentationMode } from "./presentation/PresentationMode";
-import { RemoteMode } from "./remote/RemoteMode";
 import { TrackpadMode } from "./trackpad/TrackpadMode";
 import type { AppTab as Tab } from "./modeTypes";
+
+const RemoteMode = lazy(() =>
+  import("./remote/RemoteMode").then((module) => ({ default: module.RemoteMode })),
+);
 
 const TextTransferMode = lazy(() =>
   import("./text-transfer/TextTransferMode").then((module) => ({
@@ -27,7 +30,7 @@ const GestureDebugMode = lazy(() =>
 
 interface AppModeContentProps {
   tab: Tab;
-  onTextTransferBack: () => void;
+  onBackToTrackpad: () => void;
   shouldShowSplitMode: boolean;
   supportsGestureDebug: boolean;
   trackpadMode: ComponentProps<typeof TrackpadMode>;
@@ -42,7 +45,7 @@ interface AppModeContentProps {
 
 export function AppModeContent({
   tab,
-  onTextTransferBack,
+  onBackToTrackpad,
   shouldShowSplitMode,
   supportsGestureDebug,
   trackpadMode,
@@ -83,7 +86,19 @@ export function AppModeContent({
   }
 
   if (tab === "remote") {
-    return <RemoteMode {...remoteMode} />;
+    return (
+      <WorkspaceErrorBoundary key="remote" featureName="Remote" onBack={onBackToTrackpad}>
+        <Suspense
+          fallback={
+            <div className="workspace-loading" role="status">
+              Opening Remote…
+            </div>
+          }
+        >
+          <RemoteMode {...remoteMode} />
+        </Suspense>
+      </WorkspaceErrorBoundary>
+    );
   }
 
   if (tab === "presentation") {
@@ -112,8 +127,9 @@ export function AppModeContent({
   if (tab === "text-transfer") {
     return (
       <WorkspaceErrorBoundary
+        key="text-transfer"
         featureName="Send text to PC"
-        onBack={onTextTransferBack}
+        onBack={onBackToTrackpad}
         recoveryMessage="Go back to Trackpad. To reopen the editor, use Refresh app in Settings."
       >
         <Suspense fallback={<div className="workspace-loading">Opening Send text to PC…</div>}>

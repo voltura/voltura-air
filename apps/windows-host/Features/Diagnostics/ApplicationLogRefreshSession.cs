@@ -102,7 +102,7 @@ internal sealed class ApplicationLogRefreshSession<TRequest, TResult> : IDisposa
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     ConsumeAutomaticRefresh();
-                    if (!_disposed && !_dispatcher.HasShutdownStarted)
+                    if (!_disposed && !_dispatcher.HasShutdownStarted && version == _version)
                     {
                         TryRenderFailure(exception);
                     }

@@ -6,14 +6,15 @@ using Vortice.DXGI;
 
 namespace VolturaAir.Host;
 
-// Session-owned display metadata. The frame path reads one cached scalar only.
+internal sealed record ScreenViewDisplayColorProfile(float WhiteScale, bool IsHdr);
+
+// Session-owned display metadata. The frame path reads one cached profile.
 internal sealed partial class ScreenViewDisplayColor : IDisposable
 {
     private readonly string _deviceName;
     private readonly IDXGIOutput6? _output;
     private readonly Lock _gate = new();
-    private float _whiteScale;
-    private bool _hdr;
+    private ScreenViewDisplayColorProfile _profile = new(1f, false);
     private bool _disposed;
 
     public ScreenViewDisplayColor(IDXGIOutput output)
@@ -22,15 +23,14 @@ internal sealed partial class ScreenViewDisplayColor : IDisposable
         _output = output.QueryInterfaceOrNull<IDXGIOutput6>();
         try
         {
-            Refresh();
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+            Refresh();
         }
         catch { Dispose(); throw; }
     }
 
-    public float WhiteScale => Volatile.Read(ref _whiteScale);
-    public bool IsHdr => Volatile.Read(ref _hdr);
+    public ScreenViewDisplayColorProfile Profile => Volatile.Read(ref _profile);
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Refresh();
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => Refresh();
     private void Refresh()
@@ -41,8 +41,7 @@ internal sealed partial class ScreenViewDisplayColor : IDisposable
             bool hdr = false;
             try { hdr = _output?.Description1.ColorSpace == ColorSpaceType.RgbFullG2084NoneP2020; }
             catch (SharpGenException) { }
-            Volatile.Write(ref _hdr, hdr);
-            Volatile.Write(ref _whiteScale, hdr ? ReadWhiteScale(_deviceName) : 1f);
+            Volatile.Write(ref _profile, new(hdr ? ReadWhiteScale(_deviceName) : 1f, hdr));
         }
     }
 

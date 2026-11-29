@@ -187,6 +187,130 @@ test("catalog sort options use the site color treatment when opened", () => {
   assert.match(script, /select\.value = option\.dataset\.sortValue/u);
 });
 
+test("catalog sort synchronizes restored form state and supports keyboard dismissal", (t) => {
+  const dom = new JSDOM(
+    `<div data-catalog-sort><select><option value="popular">Most popular</option>
+      <option value="newest">Newest</option><option value="author">Author A-Z</option></select>
+      <button class="catalog-sort-trigger"><span>Most popular</span></button>
+      <div class="catalog-sort-options" role="listbox" hidden>
+        <button role="option" data-sort-value="popular">Most popular</button>
+        <button role="option" data-sort-value="newest">Newest</button>
+        <button role="option" data-sort-value="author">Author A-Z</button>
+      </div></div><button id="next">Search</button>`,
+    { runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document, Event, KeyboardEvent } = dom.window;
+  dom.window.eval(read("apps/public-site/screens/preview.js"));
+  const select = document.querySelector("select");
+  const trigger = document.querySelector(".catalog-sort-trigger");
+  const options = document.querySelector(".catalog-sort-options");
+  const [popular, newest, author] = options.children;
+  const press = (key) =>
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+
+  select.value = "newest";
+  dom.window.dispatchEvent(new Event("pageshow"));
+  assert.equal(trigger.textContent, "Newest");
+  assert.equal(trigger.getAttribute("aria-label"), "Sort screens: Newest");
+  assert.equal(newest.getAttribute("aria-selected"), "true");
+  trigger.focus();
+  press("ArrowUp");
+  assert.equal(document.activeElement, newest);
+  press("End");
+  assert.equal(document.activeElement, author);
+  assert.equal(press("ArrowDown"), false);
+  press("Home");
+  assert.equal(document.activeElement, popular);
+  press("Enter");
+  assert.equal(select.value, "popular");
+  assert.equal(document.activeElement, trigger);
+  assert.equal(options.hidden, true);
+  press("ArrowDown");
+  document.querySelector("#next").focus();
+  assert.equal(options.hidden, true);
+});
+
+test("static catalog previews switch device proportions and report rotated dimensions", (t) => {
+  const dom = new JSDOM(
+    `<div class="screen-preview" data-device="phone" data-orientation="portrait">
+      <select class="screen-preview-device">
+        <option value="phone" data-width="360" data-height="640">Phone</option>
+        <option value="tablet" data-width="800" data-height="1180">Tablet</option>
+      </select><span class="screen-preview-size">360 × 640</span>
+      <button class="screen-preview-rotate">Rotate</button>
+      <div class="screen-preview-viewport"></div></div>`,
+    { runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document, Event } = dom.window;
+  let scrollResets = 0;
+  document.querySelector(".screen-preview-viewport").scrollTo = () => scrollResets++;
+  dom.window.eval(read("apps/public-site/screens/preview.js"));
+  const preview = document.querySelector(".screen-preview");
+  const select = preview.querySelector("select");
+  const caption = preview.querySelector(".screen-preview-size");
+  select.value = "tablet";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.equal(preview.dataset.device, "tablet");
+  assert.equal(caption.textContent, "800 × 1180");
+  preview.querySelector("button").click();
+  assert.equal(preview.dataset.orientation, "landscape");
+  assert.equal(caption.textContent, "1180 × 800");
+  assert.equal(scrollResets, 2);
+});
+
+test("rating preview restores the focused star after the pointer leaves", (t) => {
+  const dom = new JSDOM(
+    `<div class="catalog-rating-hero" data-current-rating="3"><strong>3</strong></div>
+      <div class="star-picker"><input type="radio" id="rating-2" value="2">
+        <label for="rating-2" data-rating-value="2">Two</label>
+        <input type="radio" id="rating-5" value="5">
+        <label for="rating-5" data-rating-value="5">Five</label></div>
+      <button>Other</button>`,
+    { runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document, Event } = dom.window;
+  dom.window.eval(read("apps/public-site/screens/preview.js"));
+  const hero = document.querySelector("strong");
+  document.querySelector("#rating-2").focus();
+  assert.equal(hero.textContent, "2");
+  document
+    .querySelector('label[for="rating-5"]')
+    .dispatchEvent(new Event("pointerover", { bubbles: true }));
+  assert.equal(hero.textContent, "5");
+  document.querySelector(".star-picker").dispatchEvent(new Event("pointerleave"));
+  assert.equal(hero.textContent, "2");
+  document.querySelector("button").focus();
+  assert.equal(hero.textContent, "3");
+});
+
+test("catalog busy form controls recover when Back restores the page", (t) => {
+  const dom = new JSDOM(
+    `<form data-loading-label="Working"><p data-submit-status hidden></p>
+      <button type="submit">Submit</button><input type="submit" disabled value="Unavailable">
+    </form>`,
+    { runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document, Event, PageTransitionEvent } = dom.window;
+  dom.window.eval(read("apps/public-site/screens/preview.js"));
+  const form = document.querySelector("form");
+  const button = form.querySelector("button");
+  const initiallyDisabled = form.querySelector("input");
+  const status = form.querySelector("p");
+  form.dispatchEvent(new Event("submit", { bubbles: true }));
+  assert.equal(button.disabled, true);
+  assert.equal(status.textContent, "Working");
+  dom.window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  assert.equal(button.disabled, false);
+  assert.equal(initiallyDisabled.disabled, true);
+  assert.equal(status.hidden, true);
+});
+
 test("catalog search reveals a tag-style clear control only for entered text", () => {
   const index = read("apps/public-site/screens/index.php");
   const script = read("apps/public-site/screens/preview.js");
@@ -345,6 +469,27 @@ test("tag editing preserves IME actions and pill removal while input is pending"
   assert.equal(input.value, "画面");
   document.querySelector('button[type="submit"]').focus();
   assert.equal(tags.value, "画面");
+});
+
+test("existing multiword tags round trip and no-op commits keep the same pills", async (t) => {
+  const dom = new JSDOM(
+    `<form><span data-tag-editor><span data-tag-pills></span><input data-tag-input>
+      <input type="hidden" data-tags-value value="Media center, Windows"></span><button>Save</button></form>`,
+    { runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  dom.window.eval(read("apps/public-site/screens/tag-editor.js"));
+  await new Promise((resolve) =>
+    document.addEventListener("DOMContentLoaded", resolve, { once: true }),
+  );
+  const input = document.querySelector("[data-tag-input]");
+  const oldPill = document.querySelector('[aria-label="Remove tag Media center"]');
+  assert.ok(oldPill);
+  input.focus();
+  document.querySelector("form > button").focus();
+  assert.equal(document.querySelector("[data-tags-value]").value, "Media center, Windows");
+  assert.equal(document.querySelector('[aria-label="Remove tag Media center"]'), oldPill);
 });
 
 test("published screen details render tags as safe static pills", () => {
@@ -873,7 +1018,10 @@ test("rating action is a top-level summary that opens an implicit-save modal", (
   assert.ok(summaryPosition >= 0 && notesPosition > summaryPosition);
   assert.match(view, /<small>Your rating<\/small>/u);
   assert.match(view, /data-rating-dialog-open/u);
-  assert.match(view, /<dialog class="catalog-rating-dialog">/u);
+  assert.match(
+    view,
+    /<dialog class="catalog-rating-dialog" aria-labelledby="catalog-rating-title">/u,
+  );
   assert.match(view, /onchange="this\.form\.submit\(\)"/u);
   assert.doesNotMatch(view, /Your selection is saved immediately/u);
   assert.match(view, /data-tooltip=/u);

@@ -5,6 +5,15 @@ namespace VolturaAir.Host.Tests;
 
 public sealed class HostUiInputGuardTests
 {
+    [Fact]
+    public void WindowChromeMessageImportsBindWithoutSendingToARealWindow()
+    {
+        nint invalidWindow = new(-42);
+        Assert.Equal(nint.Zero, HostUiInputGuard.SendMessage(invalidWindow, 0, nint.Zero, nint.Zero));
+        Assert.False(HostUiInputGuard.PostMessage(invalidWindow, 0, nint.Zero, nint.Zero));
+        Assert.False(WindowNativeMethods.SendNotifyMessage(invalidWindow, 0, nint.Zero, nint.Zero));
+    }
+
     [Theory]
     [InlineData(1, false)]
     [InlineData(2, false)]
@@ -14,6 +23,18 @@ public sealed class HostUiInputGuardTests
     public void WindowCommandHitTestAllowsCaptionButtonsOnly(int hitTest, bool expected)
     {
         Assert.Equal(expected, HostUiInputGuard.IsWindowCommandHitTest(hitTest));
+    }
+
+    [Fact]
+    public void QueuedChromeCommandRequiresTheOriginalWindowPlacementAndDispatcherThread()
+    {
+        var queued = new WindowChromePlacement(2, 0, 0, 800, 600, false);
+        Assert.True(queued.Matches(queued, 2));
+        Assert.False(queued.Matches(queued with { Left = 20 }, 2));
+        Assert.False(queued.Matches(queued with { Bottom = 800 }, 2));
+        Assert.False(queued.Matches(queued with { Maximized = true }, 2));
+        Assert.False(queued.Matches(queued with { ThreadId = 3 }, 2));
+        Assert.False(queued.Matches(queued, 3));
     }
 
     [Theory]

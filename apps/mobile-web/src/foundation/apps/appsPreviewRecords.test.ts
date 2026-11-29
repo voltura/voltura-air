@@ -39,6 +39,9 @@ describe("Apps preview records", () => {
     const parsedData = parseAppsPreviewRecord(data.buffer);
     expect(parsedHeader).not.toBeNull();
     expect(parsedData).not.toBeNull();
+    if (parsedData?.kind === "data") {
+      expect(parsedData.payload.buffer).toBe(data.buffer);
+    }
 
     const assembler = new AppsPreviewAssembler();
     expect(assembler.accept(parsedHeader!)).toBeUndefined();

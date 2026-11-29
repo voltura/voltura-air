@@ -381,6 +381,14 @@ describe("GestureRecognizer", () => {
     ]);
   });
 
+  it("does not misclassify a two-finger rotation as a right click", () => {
+    const recognizer = new GestureRecognizer();
+    recognizer.start([{ id: 1, x: 10, y: 30 }, { id: 2, x: 50, y: 30 }], 10);
+
+    expect(recognizer.move([{ id: 2, x: 30, y: 50 }, { id: 1, x: 30, y: 10 }], 50)).toEqual([]);
+    expect(recognizer.end(100)).toEqual([]);
+  });
+
   it("can disable tap to click", () => {
     const recognizer = new GestureRecognizer();
 

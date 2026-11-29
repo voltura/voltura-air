@@ -31,16 +31,27 @@ public sealed partial class HostUiLayoutTests
             var owner = new Window { Width = 920, Height = 620 };
             WpfTheme.Apply(owner);
             owner.Show();
+            var allowsAutomaticMotion = true;
             var dialog = ConnectionExplainerDialog.CreateForTest(
                 owner,
                 page.CurrentTransportMode,
-                page.CurrentEnhancedCapabilitiesEnabled);
+                page.CurrentEnhancedCapabilitiesEnabled,
+                allowsAutomaticMotion: () => allowsAutomaticMotion);
             try
             {
                 dialog.Show();
                 dialog.UpdateLayout();
                 Assert.Equal(ConnectionTransportMode.Relay, dialog.SelectedMethod);
                 Assert.Equal(ConnectionTransportMode.Relay, page.CurrentTransportMode);
+                WaitForWpf(() => dialog.AnimationsRunning, "automatic connection-route playback");
+                allowsAutomaticMotion = false;
+                dialog.Diagram.RefreshAutomaticMotionPreference();
+                Assert.False(dialog.AnimationsRunning);
+                Assert.False(dialog.Diagram.PlayButtonGlowRunning);
+                allowsAutomaticMotion = true;
+                dialog.Diagram.RefreshAutomaticMotionPreference();
+                Assert.True(dialog.Diagram.PlayButtonGlowRunning);
+                Assert.False(dialog.AnimationsRunning);
                 Assert.InRange(dialog.ActualHeight, 1, 620);
 
                 var directButton = FindWpfDescendants<System.Windows.Controls.Primitives.ToggleButton>(dialog)
@@ -106,6 +117,9 @@ public sealed partial class HostUiLayoutTests
                 Assert.True(dialog.AnimationsRunning);
                 Assert.False(dialog.Diagram.PlayButtonGlowRunning);
                 Assert.False(dialog.Diagram.PlayButtonColorGlowVisible);
+                allowsAutomaticMotion = false;
+                dialog.Diagram.RefreshAutomaticMotionPreference();
+                Assert.True(dialog.AnimationsRunning);
                 playFlowButton.ApplyTemplate();
                 closeButton.ApplyTemplate();
                 var playFlowChrome = Assert.IsType<Border>(
@@ -121,6 +135,7 @@ public sealed partial class HostUiLayoutTests
                     () => initialTrackGlow.Opacity > 0 &&
                           Math.Abs(dialog.Diagram.InitialGlowOffset - 95) > 2,
                     "moving connection-route glow");
+                allowsAutomaticMotion = true;
                 dialog.Diagram.StopAnimations();
                 Assert.True(dialog.Diagram.PlayButtonGlowRunning);
                 Assert.True(dialog.Diagram.PlayButtonColorGlowVisible);
@@ -128,6 +143,11 @@ public sealed partial class HostUiLayoutTests
                 WaitForWpf(
                     () => Math.Abs(dialog.Diagram.PlayButtonGlowAngle) > 1,
                     "restored Play flow button border glow");
+                allowsAutomaticMotion = false;
+                dialog.Diagram.RefreshAutomaticMotionPreference();
+                Assert.False(dialog.Diagram.PlayButtonGlowRunning);
+                Assert.False(dialog.Diagram.PlayButtonColorGlowVisible);
+                Assert.True(playFlowButton.Focusable);
                 var closeBottom = closeButton.TranslatePoint(
                     new System.Windows.Point(0, closeButton.ActualHeight),
                     dialog).Y;
@@ -145,7 +165,7 @@ public sealed partial class HostUiLayoutTests
     }
 
     [Fact]
-    public void DirectExplainerWithoutEnhancedFeaturesShowsOnlyLocalRoute()
+    public void ReducedMotionDirectExplainerKeepsExplicitPlayAvailableForTheLocalRoute()
     {
         if (ShouldSkipNativeUiLayoutTests())
         {
@@ -161,7 +181,8 @@ public sealed partial class HostUiLayoutTests
             var dialog = ConnectionExplainerDialog.CreateForTest(
                 owner,
                 ConnectionTransportMode.DirectLan,
-                enhancedCapabilitiesEnabled: false);
+                enhancedCapabilitiesEnabled: false,
+                allowsAutomaticMotion: static () => false);
             try
             {
                 dialog.Show();
@@ -176,9 +197,18 @@ public sealed partial class HostUiLayoutTests
                     StringComparison.Ordinal);
                 var playFlowButton = FindWpfDescendants<Button>(dialog)
                     .Single(button => button.Name == "PlayFlowButton");
+                Assert.False(dialog.AnimationsRunning);
+                Assert.False(dialog.Diagram.PlayButtonGlowRunning);
+                Assert.False(dialog.Diagram.PlayButtonColorGlowVisible);
+                Assert.True(playFlowButton.Focusable);
                 playFlowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Equal(0, dialog.Diagram.ActiveInitialLoadPassCount);
                 Assert.Equal(2, dialog.Diagram.ActiveMainRoutePassCount);
+                Assert.True(dialog.AnimationsRunning);
+                dialog.Diagram.StopAnimations();
+                Assert.False(dialog.Diagram.PlayButtonGlowRunning);
+                Assert.False(dialog.Diagram.PlayButtonColorGlowVisible);
+                Assert.True(playFlowButton.Focusable);
             }
             finally
             {

@@ -33,6 +33,7 @@ const idlePresentation = (message = ""): ScreenViewRecordingPresentation => ({
 
 interface RecordingRuntime {
   recorder: MediaRecorder | null;
+  recorderEvents: AbortController | null;
   tracks: MediaStreamTrack[];
   storage: DeviceFileStorage | null;
   writable: FileSystemWritableFileStream | null;
@@ -48,6 +49,7 @@ interface RecordingRuntime {
   writeChain: Promise<void>;
   stopMessage: string;
   stopTimer: number | undefined;
+  progressTimer: number | undefined;
   writeTimer: number | undefined;
   discarding: boolean;
   stopRequested: boolean;
@@ -68,7 +70,6 @@ export function useScreenViewRecording(
   const noticeRef = useRef(onNotice);
   const notify = (message: string, tone: "success" | "error" | "neutral") =>
     noticeRef.current?.(message, tone);
-  const supported = supportsDeviceFileStorage() && chooseScreenViewRecordingFormat(false) !== null;
   const unsupportedReason = !supportsDeviceFileStorage()
     ? "This browser cannot stage a recording for Save or Share."
     : chooseScreenViewRecordingFormat(false) === null
@@ -107,13 +108,18 @@ export function useScreenViewRecording(
     runtime.cancelPreparation?.();
     runtime.cancelPreparation = null;
     stopOwnedTracks(runtime);
+    window.clearInterval(runtime.progressTimer);
     window.clearTimeout(runtime.stopTimer);
     runtime.stopTimer = undefined;
     window.clearTimeout(runtime.writeTimer);
     runtime.writeTimer = undefined;
-    if (runtime.recorder?.state !== "inactive") {
+    const recorder = runtime.recorder;
+    runtime.recorder = null;
+    runtime.recorderEvents?.abort();
+    runtime.recorderEvents = null;
+    if (recorder && recorder.state !== "inactive") {
       try {
-        runtime.recorder?.stop();
+        recorder.stop();
       } catch {
         /* Cleanup continues through the owned stream and partial file. */
       }
@@ -151,8 +157,18 @@ export function useScreenViewRecording(
       return;
     }
     runtime.finalizationStarted = true;
+    runtime.recorderEvents?.abort();
+    runtime.recorderEvents = null;
+    runtime.recorder = null;
     runtime.stoppedAt ??= performance.now();
-    setPresentation((current) => ({ ...current, phase: "finalizing", message: "Finalizing…" }));
+    window.clearInterval(runtime.progressTimer);
+    const elapsedMs = recordingElapsed(runtime);
+    setPresentation((current) => ({
+      ...current,
+      phase: "finalizing",
+      message: "Finalizing…",
+      elapsedMs,
+    }));
     stopOwnedTracks(runtime);
     window.clearTimeout(runtime.stopTimer);
     runtime.stopTimer = window.setTimeout(() => {
@@ -202,10 +218,7 @@ export function useScreenViewRecording(
         phase: "ready",
         fileName: runtime.fileName,
         message: runtime.stopMessage,
-        elapsedMs: Math.min(
-          screenViewRecordingMaximumDurationMs,
-          Math.max(0, runtime.stoppedAt - runtime.startedAt),
-        ),
+        elapsedMs,
         includesSound: runtime.includesSound,
       });
     } catch (error) {
@@ -224,6 +237,7 @@ export function useScreenViewRecording(
     }
     runtime.stopRequested = true;
     runtime.stoppedAt ??= performance.now();
+    window.clearInterval(runtime.progressTimer);
     runtime.stopMessage = message;
     window.clearTimeout(runtime.stopTimer);
     runtime.stopTimer = undefined;
@@ -233,7 +247,13 @@ export function useScreenViewRecording(
       void disposeRuntime(runtime);
       return;
     }
-    setPresentation((current) => ({ ...current, phase: "finalizing", message: "Finalizing…" }));
+    const elapsedMs = recordingElapsed(runtime);
+    setPresentation((current) => ({
+      ...current,
+      phase: "finalizing",
+      message: "Finalizing…",
+      elapsedMs,
+    }));
     runtime.stopTimer = window.setTimeout(() => {
       void failRuntime(runtime, "This browser did not finish the recording. Try recording again.");
     }, recordingOperationDeadlineMs);
@@ -285,13 +305,6 @@ export function useScreenViewRecording(
         runtime.writeTimer = undefined;
       }
     });
-    const elapsedMs = Math.min(
-      screenViewRecordingMaximumDurationMs,
-      Math.max(0, performance.now() - runtime.startedAt),
-    );
-    setPresentation((current) =>
-      current.phase === "recording" ? { ...current, elapsedMs } : current,
-    );
     if (projectedBytes >= screenViewRecordingSoftStopBytes) {
       requestStop(runtime, "Recording stopped at its device-storage limit.");
     }
@@ -302,8 +315,9 @@ export function useScreenViewRecording(
       return false;
     }
     const format = chooseScreenViewRecordingFormat(includeSound);
-    if (!supportsDeviceFileStorage() || !format) {
-      const message = !supportsDeviceFileStorage()
+    const supportsStorage = supportsDeviceFileStorage();
+    if (!supportsStorage || !format) {
+      const message = !supportsStorage
         ? "This browser cannot stage a recording for Save or Share."
         : "This browser cannot record the requested video and sound format.";
       setPresentation({
@@ -368,6 +382,7 @@ export function useScreenViewRecording(
     }
     const runtime: RecordingRuntime = {
       recorder: null,
+      recorderEvents: null,
       tracks,
       storage: null,
       writable: null,
@@ -383,6 +398,7 @@ export function useScreenViewRecording(
       writeChain: Promise.resolve(),
       stopMessage: "Recording ready to save or share.",
       stopTimer: undefined,
+      progressTimer: undefined,
       writeTimer: undefined,
       discarding: false,
       stopRequested: false,
@@ -435,18 +451,33 @@ export function useScreenViewRecording(
         ...(includeSound ? { audioBitsPerSecond: recordingAudioBitsPerSecond } : {}),
       });
       runtime.recorder = recorder;
+      const recorderEvents = new AbortController();
+      runtime.recorderEvents = recorderEvents;
+      const captureListener = { signal: recorderEvents.signal };
       runtime.fileName = createScreenViewRecordingFileName(
         new Date(),
         recorder.mimeType || format.mimeType,
       );
       runtime.startedAt = performance.now();
-      recorder.addEventListener("dataavailable", (event) => acceptChunk(runtime, event.data));
-      recorder.addEventListener("error", () => {
-        void failRuntime(runtime, "This browser could not continue recording the PC screen.");
-      });
-      recorder.addEventListener("stop", () => {
-        void finalizeRuntime(runtime);
-      });
+      recorder.addEventListener(
+        "dataavailable",
+        (event) => acceptChunk(runtime, event.data),
+        captureListener,
+      );
+      recorder.addEventListener(
+        "error",
+        () => {
+          void failRuntime(runtime, "This browser could not continue recording the PC screen.");
+        },
+        captureListener,
+      );
+      recorder.addEventListener(
+        "stop",
+        () => {
+          void finalizeRuntime(runtime);
+        },
+        captureListener,
+      );
       runtime.videoEnded = () => requestStop(runtime, "Screen viewing ended. Recording is ready.");
       tracks[0]!.addEventListener("ended", runtime.videoEnded);
       const audioTrack = tracks.find((track) => track.kind === "audio");
@@ -470,6 +501,15 @@ export function useScreenViewRecording(
         () => requestStop(runtime, "Five-minute recording complete."),
         screenViewRecordingMaximumDurationMs,
       );
+      runtime.progressTimer = window.setInterval(() => {
+        if (runtimeRef.current !== runtime) {
+          return;
+        }
+        const elapsedMs = recordingElapsed(runtime);
+        setPresentation((current) =>
+          current.phase === "recording" ? { ...current, elapsedMs } : current,
+        );
+      }, recordingChunkIntervalMs);
       setPresentation({
         phase: "recording",
         fileName: runtime.fileName,
@@ -592,9 +632,16 @@ export function useScreenViewRecording(
     saveReadyFile,
     start,
     stop,
-    supported,
+    supported: unsupportedReason === "",
     unsupportedReason,
   };
+}
+
+function recordingElapsed(runtime: RecordingRuntime): number {
+  return Math.min(
+    screenViewRecordingMaximumDurationMs,
+    Math.max(0, (runtime.stoppedAt ?? performance.now()) - runtime.startedAt),
+  );
 }
 
 async function cleanUpRecordingStorage(

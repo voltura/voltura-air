@@ -99,8 +99,15 @@ export function screenViewQualityFromStats(
   if (!inbound) {
     return null;
   }
-  const width = nonNegativeStat(inbound.frameWidth) ?? video?.videoWidth ?? 0;
-  const height = nonNegativeStat(inbound.frameHeight) ?? video?.videoHeight ?? 0;
+  const reportedWidth = nonNegativeStat(inbound.frameWidth);
+  const reportedHeight = nonNegativeStat(inbound.frameHeight);
+  const hasReportedDimensions =
+    reportedWidth !== undefined &&
+    reportedWidth > 0 &&
+    reportedHeight !== undefined &&
+    reportedHeight > 0;
+  const width = hasReportedDimensions ? reportedWidth : (video?.videoWidth ?? 0);
+  const height = hasReportedDimensions ? reportedHeight : (video?.videoHeight ?? 0);
   const fps = nonNegativeStat(inbound.framesPerSecond);
   const bytesReceived = nonNegativeStat(inbound.bytesReceived);
   const framesDecoded = nonNegativeStat(inbound.framesDecoded);

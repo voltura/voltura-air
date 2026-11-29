@@ -42,7 +42,7 @@ interface CustomScreenWorkspaceProps {
   pendingButtonIds: ReadonlySet<string>;
   requestedName: string;
   presentationCapability?: PresentationCapability | null | undefined;
-  send: (payload: ClientMessage) => void;
+  send: (payload: ClientMessage) => boolean | void;
   state: ConnectionState;
   trackpadSettings: TrackpadSettings;
 }
@@ -283,7 +283,15 @@ export function CustomScreenWorkspace({
   useEffect(() => {
     stopRepeat();
     releasePointerButtons();
-  }, [definition, expansionOverrides, orientation, releasePointerButtons, state, stopRepeat]);
+  }, [
+    definition,
+    expansionOverrides,
+    fullscreenTrackpadId,
+    orientation,
+    releasePointerButtons,
+    state,
+    stopRepeat,
+  ]);
 
   useEffect(() => {
     if (state !== "paired") {
@@ -377,6 +385,7 @@ export function CustomScreenWorkspace({
       !button.enabled ||
       event.button !== 0 ||
       !button.repeat ||
+      button.confirmation ||
       repeatPointerRef.current !== null
     ) {
       return;

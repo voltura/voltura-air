@@ -550,6 +550,9 @@ no polling. The client requests one snapshot on page open or explicit Refresh.
 `operationId` uses the normal bounded operation-ID rules. The request has no
 other fields. The host checks the effective **View diagnostics** permission
 before collecting system data.
+The mobile client discards cached and pending diagnostics when that permission
+is lost. A denial response also discards the previous snapshot before a status
+update arrives.
 
 ```json
 {
@@ -857,6 +860,9 @@ video track, and event channel are connected. The data channel record types are:
 - `7`: a one-byte audio availability flag (`0` or `1`), a one-byte code length
   (1 through 64), a two-byte big-endian message length (1 through 512), then
   the UTF-8 code and message. This record updates audio without ending video.
+
+The host retains the latest audio availability when the event channel is busy
+and sends the current state to a replacement peer after handover.
 
 The cursor sender retains the latest position and any unsent shape when the
 event channel is busy. It sends large, untransmittable shapes as position-only
@@ -1410,9 +1416,13 @@ errors. Success means Windows accepted the request, not that the page loaded.
 Focused delivery does not change the clipboard. Clipboard mode only copies.
 Managed destinations create a fresh draft or stage clipboard text. Paste occurs
 only when the intended window is foreground and not elevated; otherwise success
-is clipboard-only. No clipboard synchronization. LF, CRLF, and CR each become
+is clipboard-only. An explicit executable override must match the window's
+actual process image path, and the host rechecks the window owner before each
+shortcut. No clipboard synchronization. LF, CRLF, and CR each become
 one line break; `sendEnter` adds the final Enter/blank draft line. Host-UI focus
-is refused. Partial native delivery fails and requires explicit retry.
+is refused. An in-progress managed delivery can reject a simultaneous
+clipboard-backed delivery with `VAIR-TEXT-DELIVERY-FAILED`. Partial native
+delivery fails and requires explicit retry.
 
 ```json
 {

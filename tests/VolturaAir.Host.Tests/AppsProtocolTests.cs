@@ -24,6 +24,23 @@ public sealed class AppsProtocolTests
             Snapshot(processId: 41, threadId: 42, title: "Elevated page", identityToken: 0)));
     }
 
+    [Fact]
+    public void RemovesRetiredAndRecycledIdentitiesWithoutForgettingLiveWindows()
+    {
+        var identities = new Dictionary<nint, nint> { [1] = 10, [2] = 20, [3] = 30 };
+
+        WindowsAppsWindowAdapter.PruneRetiredIdentities(identities, handle => handle switch
+        {
+            1 => 10,
+            3 => 31,
+            _ => 0
+        });
+
+        var remaining = Assert.Single(identities);
+        Assert.Equal((nint)1, remaining.Key);
+        Assert.Equal((nint)10, remaining.Value);
+    }
+
     private const string Revision = "0123456789abcdef0123456789abcdef";
     private const string WindowId = "fedcba9876543210fedcba9876543210";
 

@@ -165,3 +165,96 @@ it.each(["identity", "permission"])(
     expect(feedback).not.toHaveBeenCalled();
   },
 );
+
+it.each(["replacement text", "client identity"])(
+  "discards the selection after %s changes, even when the original text returns",
+  (change) => {
+    const props = {
+      clientId: "client",
+      permission: true,
+      pending: false,
+      result: null,
+      text: "Original text",
+      onCancelGetTextForDevice: vi.fn(),
+      onCopyFeedback: vi.fn(),
+      onGetText: vi.fn(),
+      onGetTextForDevice: successfulDeviceRead,
+      onLoadSnippet: vi.fn(),
+      onTextChange: vi.fn(),
+    };
+    const view = render(<ClipboardReadMode {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Select All" }));
+    expect(screen.getByRole("button", { name: "Cut" })).toHaveProperty("disabled", false);
+    view.rerender(
+      change === "replacement text"
+        ? <ClipboardReadMode {...props} text="Replacement" />
+        : <ClipboardReadMode {...props} clientId="another-client" />,
+    );
+    view.rerender(<ClipboardReadMode {...props} />);
+    expect(screen.getByRole("button", { name: "Cut" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Copy selected text" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  },
+);
+
+it("does not refocus the clipboard or change its caret after a cut was superseded", async () => {
+  const props = {
+    clientId: "client",
+    permission: true,
+    pending: false,
+    result: null,
+    text: "Original text",
+    onCancelGetTextForDevice: vi.fn(),
+    onCopyFeedback: vi.fn(),
+    onGetText: vi.fn(),
+    onGetTextForDevice: successfulDeviceRead,
+    onLoadSnippet: vi.fn(),
+    onTextChange: vi.fn(),
+  };
+  const view = render(<ClipboardReadMode {...props} />);
+  const input = screen.getByLabelText<HTMLTextAreaElement>("Text from PC");
+  input.setSelectionRange(2, 8);
+  fireEvent.select(input);
+  fireEvent.click(screen.getByRole("button", { name: "Cut" }));
+  expect(props.onTextChange).toHaveBeenCalledExactlyOnceWith("Or text");
+  view.rerender(<ClipboardReadMode {...props} text="Replacement" />);
+  const otherControl = screen.getByRole("button", { name: "Show snippets" });
+  otherControl.focus();
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  expect(document.activeElement).toBe(otherControl);
+  expect(input.selectionEnd).toBe("Replacement".length);
+});
+
+it("restores focus when the error closes without stealing a later focus change", async () => {
+  render(
+    <ClipboardReadMode
+      clientId="client"
+      permission
+      pending={false}
+      result={{
+        type: "clipboard.get.result",
+        operationId: "failed",
+        succeeded: false,
+        code: "VAIR-CLIPBOARD-NO-TEXT",
+        message: "The clipboard has no text.",
+      }}
+      text=""
+      onCancelGetTextForDevice={vi.fn()}
+      onCopyFeedback={vi.fn()}
+      onGetText={vi.fn()}
+      onGetTextForDevice={successfulDeviceRead}
+      onLoadSnippet={vi.fn()}
+      onTextChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Get PC clipboard text into this box" }),
+  );
+  const next = screen.getByRole("button", { name: "Show snippets" });
+  next.focus();
+  await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(next);
+});

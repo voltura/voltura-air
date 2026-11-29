@@ -106,6 +106,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
     private Texture2DDescription _inputDescription;
     private int _outputWidth;
     private int _outputHeight;
+    private readonly VideoProcessorStream[] _processorStreams = new VideoProcessorStream[1];
     public bool HasDesktopFrame => _shaderInputView is not null;
     public bool HasPendingFrame { get; private set; }
 
@@ -171,6 +172,10 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         HasPendingFrame = true;
     }
 
+    internal bool NeedsRenderNv12(int outputWidth, int outputHeight, float whiteScale, bool toneMapHdr) =>
+        HasDesktopFrame && (HasPendingFrame || _outputWidth != outputWidth || _outputHeight != outputHeight ||
+            _whiteScale != whiteScale || _toneMapHdr != toneMapHdr);
+
     public ID3D11Texture2D? RenderLatestNv12(int outputWidth, int outputHeight, float whiteScale = 1f, bool toneMapHdr = true)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(outputWidth, 2);
@@ -199,12 +204,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         _context.Draw(3, 0);
         _context.PSUnsetShaderResource(0);
         _context.UnsetRenderTargets();
-        var stream = new VideoProcessorStream
-        {
-            Enable = true,
-            InputSurface = _videoInputView
-        };
-        _videoContext.VideoProcessorBlt(_videoProcessor!, _videoOutputView!, 0, [stream]).CheckError();
+        _videoContext.VideoProcessorBlt(_videoProcessor!, _videoOutputView!, 0, _processorStreams).CheckError();
         HasPendingFrame = false;
         return _nv12Target!;
     }
@@ -310,6 +310,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
             Texture2D = new Texture2DVideoProcessorInputView { MipSlice = 0, ArraySlice = 0 }
         };
         _videoInputView = _videoDevice.CreateVideoProcessorInputView(_renderTarget, _videoEnumerator, inputViewDescription);
+        _processorStreams[0] = new VideoProcessorStream { Enable = true, InputSurface = _videoInputView };
         var nv12Description = new Texture2DDescription(
             Format.NV12,
             (uint)width,

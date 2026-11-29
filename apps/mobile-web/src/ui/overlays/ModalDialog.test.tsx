@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModalDialog } from "./ModalDialog";
+import { ConfirmationDialog } from "./ConfirmationDialog";
 
 const originalVisualViewport = window.visualViewport;
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
@@ -130,7 +131,7 @@ describe("ModalDialog", () => {
       </ModalDialog>,
     );
     const dialog = screen.getByRole("dialog", { name: "Information" });
-    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+    const bounds = vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
       left: 100,
       right: 500,
       top: 100,
@@ -142,12 +143,95 @@ describe("ModalDialog", () => {
       clientY: 0,
     });
     expect(close).not.toHaveBeenCalled();
+    expect(bounds).not.toHaveBeenCalled();
     expect(dialog.hasAttribute("open")).toBe(true);
     fireEvent.pointerDown(screen.getByRole("button", { name: "Keep open" }));
     fireEvent.click(dialog, { clientX: 20, clientY: 20 });
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(dialog, { clientX: 20, clientY: 20 });
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a drag from content protected when a second touch presses the backdrop", () => {
+    const close = vi.fn();
+    render(
+      <ModalDialog dismissLabel="Done" isOpen onClose={close} title="Information">
+        <button type="button">Keep open</button>
+      </ModalDialog>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Information" });
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 400, 400));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Keep open" }), {
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+    });
+    fireEvent.pointerDown(dialog, {
+      pointerId: 2,
+      pointerType: "touch",
+      isPrimary: false,
+      clientX: 20,
+      clientY: 20,
+    });
+    const backdropClick = (pointerId: number) =>
+      fireEvent(
+        dialog,
+        new PointerEvent("click", {
+          bubbles: true,
+          pointerType: "touch",
+          pointerId,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    backdropClick(2);
+    backdropClick(1);
+    expect(close).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(dialog, {
+      pointerId: 3,
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: 20,
+      clientY: 20,
+    });
+    backdropClick(3);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("discards a canceled content press before the next dismissal", () => {
+    const close = vi.fn();
+    render(
+      <ModalDialog dismissLabel="Done" isOpen onClose={close} title="Information">
+        <button type="button">Keep open</button>
+      </ModalDialog>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Information" });
+    const button = screen.getByRole("button", { name: "Keep open" });
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 400, 400));
+    fireEvent.pointerDown(button, { pointerId: 4 });
+    fireEvent.pointerCancel(button, { pointerId: 4 });
+    fireEvent.click(dialog, { clientX: 20, clientY: 20 });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("exposes confirmation consequences as the dialog's accessible description", () => {
+    render(
+      <ConfirmationDialog
+        confirmLabel="Remove"
+        description="This device will need to pair again."
+        isOpen
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        title="Remove this PC?"
+      />,
+    );
+    expect(
+      screen.getByRole("dialog", {
+        name: "Remove this PC?",
+        description: "This device will need to pair again.",
+      }),
+    ).toBeTruthy();
   });
 
   it("keeps an inside press protected through a rerender while using the latest close callback", () => {

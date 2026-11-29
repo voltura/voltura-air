@@ -13,7 +13,7 @@ class FakeWorker {
   static instances: FakeWorker[] = [];
   onerror: ((event: Event) => void) | null = null;
   onmessageerror: ((event: Event) => void) | null = null;
-  onmessage: ((event: MessageEvent<{ id: number; data?: string }>) => void) | null = null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
   posted: PostedRequest[] = [];
   responses: (string | null)[] = [];
   terminated = false;
@@ -62,6 +62,7 @@ describe("QR decoder worker boundary", () => {
       inversionAttempts: "dontInvert",
       width: 2,
     });
+    expect(worker.posted[0]?.pixels).not.toBe(imageData.data.buffer);
 
     worker.onmessage?.(
       new MessageEvent("message", { data: { id: worker.posted[0]!.id, data: "pairing-link" } }),
@@ -69,6 +70,39 @@ describe("QR decoder worker boundary", () => {
     await expect(first).resolves.toBe("pairing-link");
     session.dispose();
     expect(worker.terminated).toBe(true);
+  });
+
+  it("transfers pixels directly only when the decoder owns the complete buffer", async () => {
+    const session = createQrDecoderSession();
+    const worker = FakeWorker.instances[0]!;
+    worker.responses.push(null, null);
+    const pixels = new Uint8ClampedArray(16);
+    const owned = { data: pixels, height: 2, width: 2 } as ImageData;
+    await expect(session.decode(owned, { transferPixels: true })).resolves.toBeNull();
+    expect(worker.posted[0]?.pixels).toBe(pixels.buffer);
+    const view = { data: pixels.subarray(4, 8), height: 1, width: 1 } as ImageData;
+    await expect(session.decode(view, { transferPixels: true })).resolves.toBeNull();
+    expect(worker.posted[1]?.pixels).not.toBe(pixels.buffer);
+    expect(worker.posted[1]?.pixels.byteLength).toBe(4);
+    session.dispose();
+  });
+
+  it("ignores malformed and unsolicited worker replies", async () => {
+    const session = createQrDecoderSession();
+    const worker = FakeWorker.instances[0]!;
+    worker.onmessage?.(new MessageEvent("message", { data: {} }));
+    const pending = session.decode({
+      data: new Uint8ClampedArray(4),
+      height: 1,
+      width: 1,
+    } as ImageData);
+    worker.onmessage?.(new MessageEvent("message", { data: null }));
+    const id = worker.posted[0]!.id;
+    worker.onmessage?.(new MessageEvent("message", { data: { id, data: 42 } }));
+    worker.onmessage?.(new MessageEvent("message", { data: { id, data: "pairing-link" } }));
+
+    await expect(pending).resolves.toBe("pairing-link");
+    session.dispose();
   });
 
   it("rejects pending work when its attempt owner disposes the worker", async () => {

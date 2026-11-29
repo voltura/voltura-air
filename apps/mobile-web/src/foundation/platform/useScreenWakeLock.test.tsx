@@ -150,7 +150,7 @@ describe("screen wake lock ownership", () => {
   });
 
   it("does not reacquire on a browser release or release another consumer's sentinel", async () => {
-    const appLock = Object.assign(new EventTarget(), lock());
+    const appLock = Object.assign(new EventTarget(), lock(), { released: false });
     const gyroLock = lock();
     appLock.release.mockRejectedValue(new Error("already released"));
     const request = vi.fn().mockResolvedValueOnce(appLock).mockResolvedValueOnce(gyroLock);
@@ -159,6 +159,7 @@ describe("screen wake lock ownership", () => {
     const gyro = renderHook(() => useScreenWakeLock(true));
     await act(() => Promise.resolve());
     act(() => {
+      appLock.released = true;
       appLock.dispatchEvent(new Event("release"));
     });
     gyro.unmount();
@@ -170,5 +171,6 @@ describe("screen wake lock ownership", () => {
       app.unmount();
       await Promise.resolve();
     });
+    expect(appLock.release).not.toHaveBeenCalled();
   });
 });

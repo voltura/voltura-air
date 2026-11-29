@@ -688,7 +688,9 @@ preferences, text snippets, and theme. App refresh clears caches owned by the cu
 unregisters the service worker at the app's own scope, and reloads the shell.
 When the service worker finishes installing, it caches the shell and the scripts
 and styles needed to start it offline. That startup snapshot stays together
-until the browser installs the next build.
+until the browser installs the next build. The installed snapshot can also
+serve the shell when the server is temporarily failing. Assets already cached
+by the active service worker remain available if a deployment removes their URLs.
 The app can also refresh its installed shell once per host build after reconnect.
 
 **Settings → App** offers **Keep this device’s screen on**, off by default and
@@ -1049,8 +1051,9 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
   keyboard's dictation in the field instead.
 - Dictation and the Assistant share a continuous speech session after the first
   explicit microphone start. **Pause** stops text delivery, not microphone capture.
-  Leaving either screen or hiding the app also pauses delivery; returning requires
-  another explicit Listen/microphone press. Results observed while paused are
+  Leaving either screen or hiding the app also pauses delivery. Replacing the
+  paired connection pauses delivery from Dictation. Resuming requires another
+  explicit Listen/microphone press. Results observed while paused are
   discarded, including subsequent final revisions, rather than replayed into the
   next screen. The browser may continue processing audio while paused and can
   independently end capture. The controls disclose this behavior.
@@ -1087,8 +1090,10 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
   clears the visible text and pending requests. Voltura Air never monitors or
   synchronizes either clipboard.
 - Managed destinations never expose executable paths, process/window IDs,
-  matching rules, or clipboard content to mobile. Generated drafts expire after
-  24 hours unless **Keep generated draft files** is enabled.
+  matching rules, or clipboard content to mobile. When an explicitly configured
+  executable is unavailable, Windows delivery falls back to the clipboard and
+  keeps the selected destination. Generated drafts expire after 24 hours unless
+  **Keep generated draft files** is enabled.
 
 ### Navigation and split layout
 

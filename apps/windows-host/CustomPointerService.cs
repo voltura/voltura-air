@@ -9,7 +9,6 @@ namespace VolturaAir.Host;
 public sealed partial class CustomPointerService : IDisposable
 {
     private const uint SpiSetCursors = 0x0057;
-    private const int TemplateSize = 256;
     private static readonly CursorRole[] Roles =
     [
         new("Arrow", 32512), new("IBeam", 32513), new("Wait", 32514), new("Crosshair", 32515),
@@ -266,7 +265,7 @@ public sealed partial class CustomPointerService : IDisposable
     private SafeCursorHandle CreateCursor(CursorRole role, CustomPointerSettings settings)
     {
         var path = Path.Combine(_templateDirectory, $"{role.TemplateName}.cur");
-        using var source = LoadTemplateBitmap(path, role.TemplateName);
+        using var source = CursorTemplateBitmap.Load(path, role.TemplateName, out var hotspot);
         var canvasSize = GetCanvasSize(settings.Size);
         using var bitmap = new Bitmap(canvasSize, canvasSize, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(bitmap))
@@ -274,7 +273,7 @@ public sealed partial class CustomPointerService : IDisposable
             graphics.DrawImage(source, new Rectangle(0, 0, canvasSize, canvasSize));
         }
         Recolor(bitmap, settings.Color);
-        var (hotspotX, hotspotY) = ReadHotspot(path, (uint)source.Width, canvasSize);
+        var (hotspotX, hotspotY) = ScaleHotspot(hotspot.X, hotspot.Y, (uint)source.Width, canvasSize);
         return CreateCursor(bitmap, hotspotX, hotspotY);
     }
 
@@ -378,75 +377,47 @@ public sealed partial class CustomPointerService : IDisposable
         _ => (168, 0, 8)
     };
 
-    internal static Bitmap LoadTemplateBitmap(string path, string name)
-    {
-        var bytes = File.ReadAllBytes(path);
-        if (bytes.Length < 22)
-        {
-            throw new InvalidOperationException($"The {name} cursor template is invalid.");
-        }
-
-        var width = bytes[6] == 0 ? TemplateSize : bytes[6];
-        var imageOffset = BitConverter.ToInt32(bytes, 18);
-        if (imageOffset < 0 || imageOffset + 40 > bytes.Length || BitConverter.ToUInt16(bytes, imageOffset + 14) != 32)
-        {
-            throw new InvalidOperationException($"The {name} cursor template is not a 32-bit cursor frame.");
-        }
-
-        var bitmapHeight = Math.Abs(BitConverter.ToInt32(bytes, imageOffset + 8)) / 2;
-        var pixelsOffset = imageOffset + BitConverter.ToInt32(bytes, imageOffset);
-        var stride = width * 4;
-        if (bitmapHeight != width || pixelsOffset < 0 || pixelsOffset + stride * bitmapHeight > bytes.Length)
-        {
-            throw new InvalidOperationException($"The {name} cursor template has unexpected frame dimensions.");
-        }
-
-        var bitmap = new Bitmap(width, bitmapHeight, PixelFormat.Format32bppArgb);
-        for (var y = 0; y < bitmapHeight; y++)
-        {
-            var rowOffset = pixelsOffset + (bitmapHeight - 1 - y) * stride;
-            for (var x = 0; x < width; x++)
-            {
-                var pixelOffset = rowOffset + x * 4;
-                bitmap.SetPixel(x, y, Color.FromArgb(bytes[pixelOffset + 3], bytes[pixelOffset + 2], bytes[pixelOffset + 1], bytes[pixelOffset]));
-            }
-        }
-
-        return bitmap;
-    }
-
     internal static int GetCanvasSize(int size) => 16 * (AppPointerSettings.NormalizeCustomPointerSize(size) + 1);
 
-    internal static void Recolor(Bitmap bitmap, uint color)
+    internal static unsafe void Recolor(Bitmap bitmap, uint color)
     {
-        var target = Color.FromArgb((int)(color >> 16) & 0xFF, (int)(color >> 8) & 0xFF, (int)color & 0xFF);
-        for (var y = 0; y < bitmap.Height; y++)
+        byte red = (byte)(color >> 16);
+        byte green = (byte)(color >> 8);
+        byte blue = (byte)color;
+        var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
         {
-            for (var x = 0; x < bitmap.Width; x++)
+            int rowLength = bitmap.Width * 4;
+            for (var y = 0; y < bitmap.Height; y++)
             {
-                var source = bitmap.GetPixel(x, y);
-                if (source.A == 0 || (source.R < 48 && source.G < 48 && source.B < 48))
+                var row = new Span<byte>((data.Scan0 + y * data.Stride).ToPointer(), rowLength);
+                for (var x = 0; x < rowLength; x += 4)
                 {
-                    continue;
-                }
+                    if (row[x + 3] == 0 || (row[x + 2] < 48 && row[x + 1] < 48 && row[x] < 48))
+                    {
+                        continue;
+                    }
 
-                bitmap.SetPixel(x, y, Color.FromArgb(source.A, target));
+                    row[x] = blue;
+                    row[x + 1] = green;
+                    row[x + 2] = red;
+                }
             }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
         }
     }
 
     internal static (uint X, uint Y) ScaleHotspot(uint sourceX, uint sourceY, uint sourceWidth, int canvasSize)
     {
-        return ((uint)Math.Round(sourceX * canvasSize / (double)sourceWidth), (uint)Math.Round(sourceY * canvasSize / (double)sourceWidth));
+        uint maximum = (uint)(canvasSize - 1);
+        return (Math.Min(maximum, (uint)Math.Round(sourceX * canvasSize / (double)sourceWidth)),
+            Math.Min(maximum, (uint)Math.Round(sourceY * canvasSize / (double)sourceWidth)));
     }
 
-    private static (uint X, uint Y) ReadHotspot(string path, uint loadedWidth, int canvasSize)
-    {
-        var bytes = File.ReadAllBytes(path);
-        return ScaleHotspot(BitConverter.ToUInt16(bytes, 10), BitConverter.ToUInt16(bytes, 12), loadedWidth, canvasSize);
-    }
-
-    private static nint CreateAlphaBitmap(Bitmap bitmap)
+    private static unsafe nint CreateAlphaBitmap(Bitmap bitmap)
     {
         var bitmapInfo = new BitmapInfo
         {
@@ -460,28 +431,39 @@ public sealed partial class CustomPointerService : IDisposable
             }
         };
         var handle = CreateDibSection(nint.Zero, in bitmapInfo, 0, out var pixels, nint.Zero, 0);
-        if (handle == nint.Zero || pixels == nint.Zero)
+        if (handle == nint.Zero)
         {
             throw new InvalidOperationException("Windows could not create an alpha-capable custom pointer bitmap.");
         }
 
-        var locked = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var byteCount = Math.Abs(locked.Stride) * bitmap.Height;
-            var bytes = new byte[byteCount];
-            Marshal.Copy(locked.Scan0, bytes, 0, byteCount);
-            Marshal.Copy(bytes, 0, pixels, byteCount);
+            if (pixels == nint.Zero)
+            {
+                throw new InvalidOperationException("Windows did not expose the custom pointer bitmap pixels.");
+            }
+
+            var locked = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int rowLength = bitmap.Width * 4;
+                for (var y = 0; y < bitmap.Height; y++)
+                {
+                    var source = new ReadOnlySpan<byte>((locked.Scan0 + y * locked.Stride).ToPointer(), rowLength);
+                    source.CopyTo(new Span<byte>((pixels + y * rowLength).ToPointer(), rowLength));
+                }
+            }
+            finally
+            {
+                bitmap.UnlockBits(locked);
+            }
+
             return handle;
         }
         catch
         {
             _ = DeleteObject(handle);
             throw;
-        }
-        finally
-        {
-            bitmap.UnlockBits(locked);
         }
     }
 

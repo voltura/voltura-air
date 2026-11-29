@@ -134,6 +134,30 @@ describe("Apps window card", () => {
     vi.useRealTimers();
   });
 
+  it("ignores a retired incoming image's load while the new image is decoding", () => {
+    vi.useFakeTimers();
+    const view = render(card("loading", vi.fn(), vi.fn(), "blob:painted"));
+    view.rerender(card("loading", vi.fn(), vi.fn(), "blob:retired"));
+    const retired = view.container.querySelector(".apps-preview-image-incoming")!;
+    view.rerender(card("loading", vi.fn(), vi.fn(), "blob:pending"));
+    fireEvent.load(retired);
+    act(() => {
+      vi.advanceTimersByTime(180);
+    });
+    expect(view.container.querySelector(".apps-preview-image-current")?.getAttribute("src")).toBe("blob:painted");
+    expect(view.container.querySelector(".apps-preview-image-incoming")?.classList.contains("is-ready")).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("releases an undecodable incoming image while keeping the successfully loaded frame", () => {
+    const view = render(card("loading", vi.fn(), vi.fn(), "blob:painted"));
+    fireEvent.load(view.container.querySelector(".apps-preview-image-current")!);
+    view.rerender(card("loading", vi.fn(), vi.fn(), "blob:invalid"));
+    fireEvent.error(view.container.querySelector(".apps-preview-image-incoming")!);
+    expect(view.container.querySelector(".apps-preview-image-incoming")).toBeNull();
+    expect(view.container.querySelector(".apps-preview-image-current.is-ready")?.getAttribute("src")).toBe("blob:painted");
+  });
+
   it("shows minimized state and keeps close available as a semantic action", () => {
     renderCard();
 

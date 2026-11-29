@@ -82,7 +82,8 @@ local-use passes or when the dialog closes. Automatic playback respects reduced
 motion; the explicit **Play flow** action replays the illustration. Enhanced
 Direct presents secure web-app loading once, followed by two normal local
 communication passes; Standard Local shows only the route without a stage heading.
-The Play flow coloured border glow appears only while the route is idle; normal
+The Play flow coloured border glow appears only while the route is idle and
+Windows allows animations outside High Contrast. Normal
 button chrome replaces it during playback so it does not compete with the route
 animation. Enhanced-device guidance
 appears only in the Direct view because Relay always includes those features.

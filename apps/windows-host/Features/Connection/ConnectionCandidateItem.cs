@@ -24,7 +24,7 @@ internal sealed record ConnectionCandidateItem(
                     : candidate == recommended
                         ? "Recommended"
                         : string.Empty;
-                var isSelected = candidate.Address.Equals(selectedCandidate?.Address);
+                var isSelected = candidate == selectedCandidate;
                 return new ConnectionCandidateItem(
                     candidate,
                     $"{GetAdapterTypeDisplayName(candidate)} — {GetAdapterDescription(candidate)}",

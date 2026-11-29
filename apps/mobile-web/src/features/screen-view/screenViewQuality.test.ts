@@ -62,6 +62,27 @@ describe("screenViewQualityFromStats", () => {
     expect(screenViewQualityFromStats(report, null, null, 1_000)).toBeNull();
   });
 
+  it.each([0, undefined])("uses the complete player size when RTCStats has height %s", (height) => {
+    const presentation = document.createElement("video");
+    Object.defineProperties(presentation, {
+      videoWidth: { value: 1920 },
+      videoHeight: { value: 1080 },
+    });
+    const report = new Map([
+      ["video", {
+        id: "video", type: "inbound-rtp", kind: "video", frameWidth: 640, frameHeight: height,
+      }],
+    ]) as unknown as RTCStatsReport;
+    const result = screenViewQualityFromStats(
+      report,
+      presentation,
+      { streamId: "video", sampledAt: 1_000 },
+      2_000,
+    );
+    expect(result?.text).toBe("1920×1080");
+    expect(result?.feedback).toMatchObject({ width: 1920, height: 1080 });
+  });
+
   it("uses only video counters when the peer also carries system audio", () => {
     const report = new Map([
       [

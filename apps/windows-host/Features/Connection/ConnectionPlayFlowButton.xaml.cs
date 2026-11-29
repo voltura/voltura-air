@@ -27,19 +27,33 @@ public partial class ConnectionPlayFlowButton : WpfUserControl
 
     internal bool AnimationRunning => _glowStoryboard is not null;
 
+    internal Func<bool> AllowsAutomaticMotion { get; set; } =
+        static () => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+
     internal bool ColorGlowVisible =>
         PlayFlowOuterGlow.Opacity > 0 && PlayFlowEdgeGlow.Opacity > 0;
 
     internal void StartAnimation()
     {
-        if (_glowStoryboard is not null || !IsLoaded)
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        PlayFlowButton.ClearValue(UIElement.FocusableProperty);
+        if (!AllowsAutomaticMotion())
+        {
+            RemoveGlow();
+            return;
+        }
+
+        if (_glowStoryboard is not null)
         {
             return;
         }
 
         PlayFlowOuterGlow.Opacity = 1;
         PlayFlowEdgeGlow.Opacity = 0.95;
-        PlayFlowButton.ClearValue(UIElement.FocusableProperty);
         PlayFlowButton.ClearValue(WpfControl.BorderBrushProperty);
         _glowStoryboard = (Storyboard)FindResource("PlayFlowEdgeGlowStoryboard");
         _glowStoryboard.Begin(
@@ -50,14 +64,19 @@ public partial class ConnectionPlayFlowButton : WpfUserControl
 
     internal void StopAnimation()
     {
-        PlayFlowOuterGlow.Opacity = 0;
-        PlayFlowEdgeGlow.Opacity = 0;
+        RemoveGlow();
         if (PlayFlowButton.IsKeyboardFocusWithin)
         {
             Keyboard.ClearFocus();
         }
 
         PlayFlowButton.SetCurrentValue(UIElement.FocusableProperty, false);
+    }
+
+    private void RemoveGlow()
+    {
+        PlayFlowOuterGlow.Opacity = 0;
+        PlayFlowEdgeGlow.Opacity = 0;
         PlayFlowButton.SetResourceReference(WpfControl.BorderBrushProperty, "BorderBrush");
         _glowStoryboard?.Remove(this);
         _glowStoryboard = null;

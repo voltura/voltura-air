@@ -31,6 +31,7 @@ export function useIntroductionInteraction(
         finish.current();
       }
     };
+    const leavingPage = () => finish.current();
     const keys = (event: KeyboardEvent) => {
       pauseRef.current();
       if (event.key === "Escape") {
@@ -45,8 +46,9 @@ export function useIntroductionInteraction(
           ),
         );
         const current = controls.indexOf(document.activeElement as HTMLButtonElement);
+        const focusIndex = current < 0 && event.shiftKey ? 0 : current;
         const next =
-          controls[(current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
+          controls[(focusIndex + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
         if (next) {
           event.preventDefault();
           next.focus();
@@ -94,6 +96,7 @@ export function useIntroductionInteraction(
       attributeFilter: ["open"],
     });
     document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", leavingPage);
     document.addEventListener("keydown", keys, true);
     document.addEventListener("click", block, true);
     document.addEventListener("pointerdown", block, true);
@@ -101,6 +104,7 @@ export function useIntroductionInteraction(
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", leavingPage);
       document.removeEventListener("keydown", keys, true);
       document.removeEventListener("click", block, true);
       document.removeEventListener("pointerdown", block, true);

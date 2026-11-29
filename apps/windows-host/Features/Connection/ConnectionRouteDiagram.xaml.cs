@@ -14,6 +14,7 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     private Storyboard? _activeStoryboard;
     private ConnectionTransportMode _method;
     private bool _enhancedCapabilitiesEnabled;
+    private bool _explicitPlayback;
     private bool _synchronizingEnhancedRouteToggle;
 
     public ConnectionRouteDiagram()
@@ -50,6 +51,21 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     internal bool PlayButtonGlowRunning => PlayFlowAction.AnimationRunning;
 
     internal bool PlayButtonColorGlowVisible => PlayFlowAction.ColorGlowVisible;
+
+    internal void SetAutomaticMotionPreference(Func<bool> allowsAutomaticMotion) =>
+        PlayFlowAction.AllowsAutomaticMotion = allowsAutomaticMotion;
+
+    internal void RefreshAutomaticMotionPreference()
+    {
+        if (!AnimationsRunning)
+        {
+            PlayFlowAction.StartAnimation();
+        }
+        else if (!_explicitPlayback && !PlayFlowAction.AllowsAutomaticMotion())
+        {
+            StopAnimations();
+        }
+    }
 
     internal void ShowRoute(
         ConnectionTransportMode method,
@@ -109,9 +125,7 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     internal void StartAnimations(bool ignoreReducedMotion = false)
     {
         StopAnimations();
-        if (!IsLoaded ||
-            (!ignoreReducedMotion &&
-             (!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)))
+        if (!IsLoaded || (!ignoreReducedMotion && !PlayFlowAction.AllowsAutomaticMotion()))
         {
             return;
         }
@@ -172,6 +186,7 @@ public partial class ConnectionRouteDiagram : WpfUserControl
             }
         };
         _activeStoryboard = storyboard;
+        _explicitPlayback = ignoreReducedMotion;
         AnimationsRunning = true;
         storyboard.Begin(this, HandoffBehavior.SnapshotAndReplace, isControllable: true);
     }
@@ -180,6 +195,7 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     {
         _activeStoryboard?.Remove(this);
         _activeStoryboard = null;
+        _explicitPlayback = false;
         InitialLoadPacket.Opacity = 0;
         MainRoutePacket.Opacity = 0;
         InitialLoadTrackGlow.Opacity = 0;

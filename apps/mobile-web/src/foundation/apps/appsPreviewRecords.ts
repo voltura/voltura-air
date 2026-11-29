@@ -4,6 +4,7 @@ const headerKind = 2;
 const dataKind = 3;
 const opaqueIdLength = 32;
 const maximumRequestedPreviews = 3;
+const maximumRememberedDiscardedPreviews = 48;
 const maximumPreviewBytes = 1536 * 1024;
 const maximumPreviewWidth = 1024;
 const maximumPreviewHeight = 640;
@@ -91,7 +92,7 @@ export function parseAppsPreviewRecord(data: ArrayBuffer): AppsPreviewRecord | n
     const windowId = decodeId(bytes.subarray(1, 1 + opaqueIdLength));
     const offset = new DataView(data).getUint32(1 + opaqueIdLength);
     return windowId
-      ? { kind: "data", windowId, offset, payload: bytes.slice(dataHeaderBytes) }
+      ? { kind: "data", windowId, offset, payload: bytes.subarray(dataHeaderBytes) }
       : null;
   }
 
@@ -103,10 +104,20 @@ export class AppsPreviewAssembler {
     string,
     { width: number; height: number; bytes: Uint8Array<ArrayBuffer>; received: number }
   >();
+  // The ordered channel can still deliver the tail of an image after its
+  // request retires. Track its remaining offsets without keeping the bytes.
+  readonly #discarded = new Map<string, { received: number; size: number }>();
 
-  accept(record: AppsPreviewRecord): AppsPreviewAssembly | null | undefined {
+  accept(record: AppsPreviewRecord, requested = true): AppsPreviewAssembly | null | undefined {
     if (record.kind === "header") {
       this.#pending.delete(record.windowId);
+      this.#discarded.delete(record.windowId);
+      if (!requested) {
+        if (record.available) {
+          this.rememberDiscarded(record.windowId, 0, record.encodedBytes);
+        }
+        return undefined;
+      }
       if (!record.available) {
         return { kind: "unavailable", windowId: record.windowId };
       }
@@ -122,9 +133,26 @@ export class AppsPreviewAssembler {
       return undefined;
     }
 
+    if (!requested) {
+      this.discard(record.windowId);
+    }
     const pending = this.#pending.get(record.windowId);
+    if (!pending) {
+      const discarded = this.#discarded.get(record.windowId);
+      if (
+        discarded &&
+        record.offset === discarded.received &&
+        record.payload.length <= discarded.size - discarded.received
+      ) {
+        discarded.received += record.payload.length;
+        if (discarded.received === discarded.size) {
+          this.#discarded.delete(record.windowId);
+        }
+        return undefined;
+      }
+      return requested ? null : undefined;
+    }
     if (
-      !pending ||
       record.offset !== pending.received ||
       record.payload.length > pending.bytes.length - pending.received
     ) {
@@ -148,6 +176,32 @@ export class AppsPreviewAssembler {
 
   clear(): void {
     this.#pending.clear();
+    this.#discarded.clear();
+  }
+
+  discard(windowId: string): void {
+    const pending = this.#pending.get(windowId);
+    if (!pending) {
+      return;
+    }
+    this.#pending.delete(windowId);
+    this.rememberDiscarded(windowId, pending.received, pending.bytes.length);
+  }
+
+  discardAll(): void {
+    for (const windowId of this.#pending.keys()) {
+      this.discard(windowId);
+    }
+  }
+
+  private rememberDiscarded(windowId: string, received: number, size: number): void {
+    this.#discarded.set(windowId, { received, size });
+    if (this.#discarded.size > maximumRememberedDiscardedPreviews) {
+      const oldest = this.#discarded.keys().next().value;
+      if (oldest !== undefined) {
+        this.#discarded.delete(oldest);
+      }
+    }
   }
 }
 

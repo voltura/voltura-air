@@ -73,6 +73,7 @@ export function RemoteMode({
       isConnected,
       mode: remoteSettings.mode,
       navigationRing: remoteSettings.navigationRing,
+      showUtilityPanel,
       onPointerButtonClick,
       onPointerMove,
       sendSpecial,

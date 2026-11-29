@@ -38,8 +38,11 @@ Direct-mode responsiveness.
 On HTTPS with browser camera access, **Scan QR code** opens one temporary
 rear-camera-preferred preview after explicit user activation. A capacity-one
 worker decodes bounded centered frames without blocking the command/UI loop.
-The camera, timer, listeners, and worker stop on a valid pairing code, cancel,
-photo fallback, hiding, track loss, replacement, or unmount. Declined,
+The scanner uses presented-frame progress where the browser exposes it and
+checks playback readiness and track mute state. It falls back to a photo when
+the preview stops progressing. The camera, frame callback, timer, listeners,
+and worker stop on a valid pairing code, cancellation, photo fallback, hiding,
+track loss, replacement, or unmount. Declined,
 cancelled, unavailable, or interrupted camera access changes the current page
 session to **Take photo of QR code**; HTTP and unsupported browsers use that
 photo action immediately. Camera frames and unrelated decoded QR contents are

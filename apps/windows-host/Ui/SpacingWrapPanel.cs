@@ -41,6 +41,7 @@ public sealed class SpacingWrapPanel : WpfPanel
         var desiredWidth = 0d;
         var desiredHeight = 0d;
         var hasLine = false;
+        var hasCompletedLine = false;
 
         foreach (UIElement child in InternalChildren)
         {
@@ -54,7 +55,8 @@ public sealed class SpacingWrapPanel : WpfPanel
             if (hasLine && proposedWidth > availableSize.Width)
             {
                 desiredWidth = Math.Max(desiredWidth, lineWidth);
-                desiredHeight += lineHeight + (desiredHeight > 0d ? VerticalSpacing : 0d);
+                desiredHeight += lineHeight + (hasCompletedLine ? VerticalSpacing : 0d);
+                hasCompletedLine = true;
                 lineWidth = child.DesiredSize.Width;
                 lineHeight = child.DesiredSize.Height;
             }
@@ -70,7 +72,7 @@ public sealed class SpacingWrapPanel : WpfPanel
         if (hasLine)
         {
             desiredWidth = Math.Max(desiredWidth, lineWidth);
-            desiredHeight += lineHeight + (desiredHeight > 0d ? VerticalSpacing : 0d);
+            desiredHeight += lineHeight + (hasCompletedLine ? VerticalSpacing : 0d);
         }
 
         return new WpfSize(desiredWidth, desiredHeight);

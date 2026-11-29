@@ -147,26 +147,30 @@ function tryLegacyCopy(value: string): boolean {
     return false;
   } finally {
     textarea.remove();
-    if (previousFocus?.isConnected) {
-      previousFocus.focus({ preventScroll: true });
-      if (
-        previousSelection?.start !== null &&
-        previousSelection?.start !== undefined &&
-        previousSelection.end !== null &&
-        (previousFocus instanceof HTMLInputElement || previousFocus instanceof HTMLTextAreaElement)
-      ) {
-        previousFocus.setSelectionRange(
-          previousSelection.start,
-          previousSelection.end,
-          previousSelection.direction ?? undefined,
-        );
+    try {
+      if (previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+        if (
+          previousSelection?.start !== null &&
+          previousSelection?.start !== undefined &&
+          previousSelection.end !== null &&
+          (previousFocus instanceof HTMLInputElement || previousFocus instanceof HTMLTextAreaElement)
+        ) {
+          previousFocus.setSelectionRange(
+            previousSelection.start,
+            previousSelection.end,
+            previousSelection.direction ?? undefined,
+          );
+        }
       }
-    }
-    if (selection && !previousSelection && ranges.length > 0) {
-      selection.removeAllRanges();
-      for (const range of ranges) {
-        selection.addRange(range);
+      if (selection && !previousSelection && ranges.length > 0) {
+        selection.removeAllRanges();
+        for (const range of ranges) {
+          selection.addRange(range);
+        }
       }
+    } catch {
+      // Restoring selection is best effort if the previous control changed during the copy.
     }
   }
 }

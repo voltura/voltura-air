@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createLocalId } from "../identity/localId";
 import type {
   ClientMessage,
@@ -15,8 +15,11 @@ export interface DiagnosticsFailure {
 export function useDiagnostics(
   state: ConnectionState,
   connectionEpoch: number,
+  permission: boolean | undefined,
   send: (payload: ClientMessage) => boolean | void,
 ) {
+  const canRead = state === "paired" && permission === true;
+  const [owner, setOwner] = useState({ canRead, epoch: connectionEpoch });
   const [snapshotState, setSnapshotState] = useState<{
     epoch: number;
     value: MobileHostDiagnosticsSnapshot;
@@ -30,15 +33,21 @@ export function useDiagnostics(
   );
   const pendingOperationRef = useRef<{ epoch: number; operationId: string } | null>(null);
 
-  useEffect(() => {
-    if (state !== "paired" || pendingOperationRef.current?.epoch !== connectionEpoch) {
+  if (owner.canRead !== canRead || owner.epoch !== connectionEpoch) {
+    setOwner({ canRead, epoch: connectionEpoch });
+    setPendingState(null);
+    setSnapshotState(null);
+    setFailureState(null);
+  }
+
+  useLayoutEffect(() => {
+    if (!canRead || pendingOperationRef.current?.epoch !== connectionEpoch) {
       pendingOperationRef.current = null;
-      setPendingState(null);
     }
-  }, [connectionEpoch, state]);
+  }, [canRead, connectionEpoch]);
 
   useEffect(() => {
-    if (!pendingState || state !== "paired" || pendingState.epoch !== connectionEpoch) {
+    if (!pendingState || !canRead || pendingState.epoch !== connectionEpoch) {
       return;
     }
     const timeout = window.setTimeout(() => {
@@ -56,15 +65,22 @@ export function useDiagnostics(
       });
     }, 15_000);
     return () => window.clearTimeout(timeout);
-  }, [connectionEpoch, pendingState, state]);
+  }, [canRead, connectionEpoch, pendingState]);
 
   const requestDiagnostics = useCallback((): string | null => {
-    if (state !== "paired" || pendingOperationRef.current?.epoch === connectionEpoch) {
+    if (!canRead || pendingOperationRef.current?.epoch === connectionEpoch) {
       return null;
     }
 
     const operationId = createLocalId();
     if (send({ type: "diagnostics.get", operationId }) === false) {
+      setFailureState({
+        epoch: connectionEpoch,
+        value: {
+          code: "diagnostics-unavailable",
+          message: "Could not send the diagnostics request. Check the connection and try again.",
+        },
+      });
       return null;
     }
     const pending = { epoch: connectionEpoch, operationId };
@@ -72,7 +88,7 @@ export function useDiagnostics(
     setPendingState(pending);
     setFailureState(null);
     return operationId;
-  }, [connectionEpoch, send, state]);
+  }, [canRead, connectionEpoch, send]);
 
   const completeDiagnostics = useCallback((result: DiagnosticsGetResultMessage): boolean => {
     const pending = pendingOperationRef.current;
@@ -86,6 +102,9 @@ export function useDiagnostics(
       setSnapshotState({ epoch: pending.epoch, value: result.snapshot });
       setFailureState(null);
     } else {
+      if (result.code === "permission-denied") {
+        setSnapshotState(null);
+      }
       setFailureState({
         epoch: pending.epoch,
         value: {
@@ -99,11 +118,9 @@ export function useDiagnostics(
 
   return {
     completeDiagnostics,
-    failure:
-      state === "paired" && failureState?.epoch === connectionEpoch ? failureState.value : null,
-    pending: state === "paired" && pendingState?.epoch === connectionEpoch,
+    failure: canRead && failureState?.epoch === connectionEpoch ? failureState.value : null,
+    pending: canRead && pendingState?.epoch === connectionEpoch,
     requestDiagnostics,
-    snapshot:
-      state === "paired" && snapshotState?.epoch === connectionEpoch ? snapshotState.value : null,
+    snapshot: canRead && snapshotState?.epoch === connectionEpoch ? snapshotState.value : null,
   };
 }

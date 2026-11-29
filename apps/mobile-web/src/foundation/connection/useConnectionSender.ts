@@ -87,24 +87,26 @@ export function useConnectionSender(options: ConnectionSenderOptions) {
         (!isMovement || pendingMovementAck === null)
       ) {
         sequence = nextInputSequenceRef.current;
-        nextInputSequenceRef.current = sequence >= Number.MAX_SAFE_INTEGER ? 1 : sequence + 1;
         payloadToSend = { ...payloadToSend, seq: sequence } as ClientMessage;
-        pendingInputAcksRef.current.set(sequence, Date.now());
-        trimPendingInputAcks(pendingInputAcksRef.current, pendingMovementAck?.sequence);
-        if (isMovement) {
-          lastMovementAckAtRef.current = now;
-          pendingMovementAckRef.current = { sequence, followingMovementCount: 0 };
-        }
       }
 
-      if (countsAsActivity) {
-        rescheduleHealthCheckRef.current?.();
-      }
       try {
         socket.send(JSON.stringify(payloadToSend));
-        if (
-          isMovement &&
-          sequence === undefined &&
+      } catch {
+        reconnectRef.current?.();
+        return false;
+      }
+
+      if (sequence !== undefined) {
+        nextInputSequenceRef.current = sequence >= Number.MAX_SAFE_INTEGER ? 1 : sequence + 1;
+        pendingInputAcksRef.current.set(sequence, now);
+        trimPendingInputAcks(pendingInputAcksRef.current, pendingMovementAck?.sequence);
+      }
+      if (isMovement) {
+        if (sequence !== undefined) {
+          lastMovementAckAtRef.current = now;
+          pendingMovementAckRef.current = { sequence, followingMovementCount: 0 };
+        } else if (
           pendingMovementAck !== null &&
           pendingMovementAckRef.current?.sequence === pendingMovementAck.sequence
         ) {
@@ -113,17 +115,11 @@ export function useConnectionSender(options: ConnectionSenderOptions) {
             followingMovementCount: pendingMovementAck.followingMovementCount + 1,
           };
         }
-        return true;
-      } catch {
-        if (sequence !== undefined) {
-          pendingInputAcksRef.current.delete(sequence);
-          if (pendingMovementAckRef.current?.sequence === sequence) {
-            pendingMovementAckRef.current = null;
-          }
-        }
-        reconnectRef.current?.();
-        return false;
       }
+      if (countsAsActivity) {
+        rescheduleHealthCheckRef.current?.();
+      }
+      return true;
     },
     [
       authenticatedSocketRef,

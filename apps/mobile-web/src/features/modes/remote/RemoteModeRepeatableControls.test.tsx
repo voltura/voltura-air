@@ -1,4 +1,5 @@
 import { act, fireEvent, screen } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultRemoteSettings } from "../../../foundation/settings/remoteSettings";
 import { renderRemote } from "./remoteModeTestUtils";
@@ -42,6 +43,65 @@ describe("RemoteMode repeatable controls", () => {
       vi.advanceTimersByTime(1000);
     });
     expect(sendSpecial).toHaveBeenCalledTimes(1);
+  });
+
+  it("retires repeats and delayed taps before adjacent layouts run on unmount", () => {
+    const sendSpecial = vi.fn();
+    const onPointerButtonClick = vi.fn();
+    const view = renderRemote({ sendSpecial, onPointerButtonClick });
+    function AfterRemoval({ shown }: { shown: boolean }) {
+      useLayoutEffect(() => {
+        if (!shown) {
+          vi.advanceTimersByTime(1000);
+        }
+      }, [shown]);
+      return null;
+    }
+    const tree = (shown: boolean) => (
+      <>
+        {shown && <RemoteMode {...view} />}
+        <AfterRemoval shown={shown} />
+      </>
+    );
+    view.rerender(tree(true));
+    const trackpad = screen.getByRole("button", { name: "Mini trackpad" });
+    fireEvent.pointerDown(trackpad, { button: 0, pointerId: 1, clientX: 10, clientY: 20 });
+    fireEvent.pointerUp(trackpad, { pointerId: 1, clientX: 10, clientY: 20 });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Volume up" }), {
+      button: 0,
+      pointerId: 2,
+    });
+    view.rerender(tree(false));
+    expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("VolumeUp", undefined, "media-controls");
+    expect(onPointerButtonClick).not.toHaveBeenCalled();
+  });
+
+  it("stops a held control when switching to the Fn panel", () => {
+    const sendSpecial = vi.fn();
+    renderRemote({ sendSpecial });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Volume up" }), {
+      button: 0,
+      pointerId: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fn" }));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("VolumeUp", undefined, "media-controls");
+  });
+
+  it("delivers a repeatable key even when the browser refuses pointer capture", () => {
+    const sendSpecial = vi.fn();
+    renderRemote({ sendSpecial });
+    const button = screen.getByRole("button", { name: "D-pad up" });
+    Object.defineProperty(button, "setPointerCapture", {
+      value: () => {
+        throw new DOMException("Capture unavailable", "NotFoundError");
+      },
+    });
+    fireEvent.pointerDown(button, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(button, { pointerId: 1 });
+    expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("ArrowUp");
   });
 
   it.each(["disconnect", "mode"])("cancels a held shortcut on %s", (boundary) => {

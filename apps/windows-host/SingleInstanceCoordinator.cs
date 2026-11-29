@@ -41,21 +41,12 @@ internal sealed class SingleInstanceCoordinator : IDisposable
     internal static SingleInstanceCoordinator? TryAcquire(string mutexName, string activationEventName, Action activationRequested)
     {
         Mutex? instanceMutex = new(initiallyOwned: false, mutexName);
-        bool ownsMutex;
+        var ownsMutex = false;
         try
         {
-            try
-            {
-                ownsMutex = instanceMutex.WaitOne(0);
-            }
-            catch (AbandonedMutexException)
-            {
-                ownsMutex = true;
-            }
-
+            ownsMutex = TryAcquireOrActivateExisting(instanceMutex, activationEventName);
             if (!ownsMutex)
             {
-                SignalExistingInstance(activationEventName);
                 return null;
             }
 
@@ -74,6 +65,7 @@ internal sealed class SingleInstanceCoordinator : IDisposable
         }
         finally
         {
+            if (ownsMutex) instanceMutex?.ReleaseMutex();
             instanceMutex?.Dispose();
         }
     }
@@ -92,25 +84,31 @@ internal sealed class SingleInstanceCoordinator : IDisposable
         _instanceMutex.Dispose();
     }
 
-    private static void SignalExistingInstance(string activationEventName)
+    private static bool TryAcquireOrActivateExisting(Mutex instanceMutex, string activationEventName)
     {
         for (var attempt = 0; attempt < 20; attempt += 1)
         {
             try
             {
+                if (instanceMutex.WaitOne(0)) return true;
+            }
+            catch (AbandonedMutexException)
+            {
+                return true;
+            }
+
+            try
+            {
                 using var activationEvent = EventWaitHandle.OpenExisting(activationEventName);
                 activationEvent.Set();
-                return;
+                return false;
             }
             catch (WaitHandleCannotBeOpenedException)
             {
-                if (attempt == 19)
-                {
-                    return;
-                }
-
-                Thread.Sleep(50);
+                if (attempt < 19) Thread.Sleep(50);
             }
         }
+
+        return false;
     }
 }

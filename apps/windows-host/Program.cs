@@ -15,6 +15,7 @@ internal static class Program
     private static readonly TimeSpan PhoneMicrophoneProbeTimeout = TimeSpan.FromSeconds(5);
     private static WpfHostRuntime? s_runtime;
     private static IDisposable? s_isolatedSettingsScope;
+    private static int s_runtimeReady;
     private static int s_activationRequested;
     private static int s_activationDispatchPending;
     private static int s_restartRequested;
@@ -68,7 +69,7 @@ internal static class Program
                 static exception => Console.Error.WriteLine("Voltura Air shutdown cleanup failed: {0}", exception.Message));
             app.Exit += OnApplicationExit;
 
-            var startupWindow = new StartupWindow();
+            var startupWindow = new StartupWindow(shutdownCoordinator.RequestShutdown);
 #if DEBUG
             var offscreenSiteScreenshot = !string.IsNullOrWhiteSpace(
                 GetOption(args, "--site-screenshot-output"));
@@ -134,9 +135,11 @@ internal static class Program
 
     internal static async Task<T> AwaitStartupReadinessAsync<T>(
         Func<Task<T>> initialize,
-        Task minimumSplashDisplayTask)
+        Task minimumSplashDisplayTask,
+        Action<T>? onInitialized = null)
     {
         var result = await initialize();
+        onInitialized?.Invoke(result);
         await minimumSplashDisplayTask;
         return result;
     }
@@ -185,23 +188,26 @@ internal static class Program
 #if DEBUG
             ConfigureSiteScreenshotSettings(args);
 #endif
-            s_runtime = await AwaitStartupReadinessAsync(
+            var runtime = await AwaitStartupReadinessAsync(
                 () => WpfHostRuntime.StartAsync(args, requestShutdown, requestRestart, requestUpdate),
-                minimumSplashDisplayTask);
+                minimumSplashDisplayTask,
+                initialized => s_runtime = initialized);
+            if (!ReferenceEquals(s_runtime, runtime)) return;
 #if DEBUG
             var requestedSiteScreenshotOutput = GetOption(args, "--site-screenshot-output");
             if (!string.IsNullOrWhiteSpace(requestedSiteScreenshotOutput))
             {
                 var siteScreenshotOutput = ResolveSiteScreenshotOutputPath(requestedSiteScreenshotOutput);
-                await s_runtime.MainWindow.RenderSiteScreenshotAsync(args, siteScreenshotOutput);
+                await runtime.MainWindow.RenderSiteScreenshotAsync(args, siteScreenshotOutput);
                 return;
             }
 #endif
             startupWindow.Close();
+            Volatile.Write(ref s_runtimeReady, 1);
             var catalogImportRequest = CatalogImportRequestStore.TryTake();
             if (catalogImportRequest is not null)
             {
-                _ = s_runtime.MainWindow.OpenCatalogImportAsync(catalogImportRequest);
+                _ = runtime.MainWindow.OpenCatalogImportAsync(catalogImportRequest);
                 return;
             }
 #if DEBUG
@@ -210,30 +216,30 @@ internal static class Program
                 : null;
             if (args.Contains("--site-screenshot-custom-screens", StringComparer.OrdinalIgnoreCase))
             {
-                s_runtime.MainWindow.ShowCustomScreenEditorForScreenshot();
+                runtime.MainWindow.ShowCustomScreenEditorForScreenshot();
             }
             else if (args.Contains("--site-screenshot-relay-connection", StringComparer.OrdinalIgnoreCase))
             {
-                s_runtime.MainWindow.ShowRelayConnectionForScreenshot();
+                runtime.MainWindow.ShowRelayConnectionForScreenshot();
             }
             else if (args.Contains("--presentation-demo-data", StringComparer.OrdinalIgnoreCase))
             {
-                s_runtime.MainWindow.ShowPage(HostPage.Presentations);
+                runtime.MainWindow.ShowPage(HostPage.Presentations);
             }
             else if (args.Contains("--preview-update-button", StringComparer.OrdinalIgnoreCase))
             {
-                s_runtime.MainWindow.ShowUpdateButtonForPreview();
+                runtime.MainWindow.ShowUpdateButtonForPreview();
             }
             else if (!string.IsNullOrWhiteSpace(screenshotPreferencesSection))
             {
-                s_runtime.MainWindow.ShowPreferencesSectionForScreenshot(screenshotPreferencesSection);
+                runtime.MainWindow.ShowPreferencesSectionForScreenshot(screenshotPreferencesSection);
             }
-            else if (ConsumeActivationRequest() || ShouldShowMainWindowOnStartup(args, AppWindowSettings.StartHiddenInTray(), s_runtime.PairingManager.HasActiveController))
+            else if (ConsumeActivationRequest() || ShouldShowMainWindowOnStartup(args, AppWindowSettings.StartHiddenInTray(), runtime.PairingManager.HasActiveController))
 #else
-            if (ConsumeActivationRequest() || ShouldShowMainWindowOnStartup(args, AppWindowSettings.StartHiddenInTray(), s_runtime.PairingManager.HasActiveController))
+            if (ConsumeActivationRequest() || ShouldShowMainWindowOnStartup(args, AppWindowSettings.StartHiddenInTray(), runtime.PairingManager.HasActiveController))
 #endif
             {
-                s_runtime.MainWindow.ShowPage(HostPage.Connect);
+                runtime.MainWindow.ShowPage(HostPage.Connect);
             }
         }
         catch (Exception ex)
@@ -262,6 +268,7 @@ internal static class Program
 
     private static void QueueActivationDispatch()
     {
+        if (Volatile.Read(ref s_runtimeReady) == 0) return;
         var runtime = s_runtime;
         if (runtime is not null && Interlocked.CompareExchange(ref s_activationDispatchPending, 1, 0) == 0)
         {
@@ -456,7 +463,7 @@ internal static class Program
                 startInfo.ArgumentList.Add(argument);
             }
 
-            _ = System.Diagnostics.Process.Start(startInfo);
+            using var process = System.Diagnostics.Process.Start(startInfo);
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
@@ -466,6 +473,7 @@ internal static class Program
 
     private static async ValueTask DisposeRuntimeAsync()
     {
+        Volatile.Write(ref s_runtimeReady, 0);
         var runtime = s_runtime;
         s_runtime = null;
         try

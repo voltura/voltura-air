@@ -64,4 +64,14 @@ describe("computeAnchoredHintLayout", () => {
     expect(layout.style.left).toBe("12px");
     expect(layout.style.top).toBe("12px");
   });
+
+  it("keeps the arrow centered when a hint is smaller than the normal pointer inset", () => {
+    const layout = computeAnchoredHintLayout({
+      anchorRect: rect(50, 40, 40, 44),
+      hintSize: { width: 12, height: 18 },
+      viewport,
+    });
+    expect(layout.style["--anchored-hint-arrow-x"]).toBe("6px");
+    expect(layout.style["--anchored-hint-arrow-y"]).toBe("9px");
+  });
 });

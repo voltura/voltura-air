@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveKeyboardSentinel, toLiveKeyboardValue } from "../../../foundation/input/keyboardDelta";
 import { KeyboardMode } from "./KeyboardMode";
@@ -15,6 +15,7 @@ interface HarnessProps {
   onLiveTypingInfoOpenChange?: (isOpen: boolean) => void;
   onSleep?: () => void;
   sendSpecial?: (key: string, modifiers?: string[]) => void;
+  sessionKey?: number;
   sendText?: (text: string) => void;
   showArrowKeys?: boolean;
   showControlKeys?: boolean;
@@ -31,6 +32,7 @@ function KeyboardModeHarness({
   onSleep = vi.fn(),
   sendSpecial = vi.fn(),
   sendText = vi.fn(),
+  sessionKey,
   showArrowKeys = true,
   showControlKeys = true,
   showFunctionKeys = false,
@@ -61,6 +63,7 @@ function KeyboardModeHarness({
       sendEmptyDelete={vi.fn(() => false)}
       sendSpecial={sendSpecial}
       sendText={sendText}
+      sessionKey={sessionKey}
       setKeyboardText={setKeyboardText}
       setLiveTyping={setIsLive}
       showArrowKeys={showArrowKeys}
@@ -98,6 +101,36 @@ function KeyboardOrientationHarness() {
 }
 
 describe("KeyboardMode live typing", () => {
+  it("applies navigation before another live edit even if no animation frame has run", () => {
+    vi.useFakeTimers();
+    const sendSpecial = vi.fn();
+    render(<KeyboardModeHarness initialText="abc" sendSpecial={sendSpecial} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Keyboard text" });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    fireEvent.click(screen.getByRole("button", { name: "Arrow left" }));
+    fireEvent.click(screen.getByRole("button", { name: "Backspace" }));
+    expect(sendSpecial.mock.calls).toEqual([["ArrowLeft"], ["Backspace"]]);
+    expect(textarea.value).toBe(toLiveKeyboardValue("ac"));
+    expect(textarea.selectionStart).toBe(liveKeyboardSentinel.length + 1);
+  });
+
+  it("releases live key repetition when the paired connection is replaced", () => {
+    vi.useFakeTimers();
+    const firstSend = vi.fn();
+    const nextSend = vi.fn();
+    const view = render(<KeyboardModeHarness sendSpecial={firstSend} sessionKey={1} />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Backspace" }), {
+      button: 0,
+      pointerId: 1,
+    });
+    view.rerender(<KeyboardModeHarness sendSpecial={nextSend} sessionKey={2} />);
+    act(() => {
+      vi.advanceTimersByTime(repeatStartDelayMs + repeatIntervalMs);
+    });
+    expect(firstSend).toHaveBeenCalledExactlyOnceWith("Backspace");
+    expect(nextSend).not.toHaveBeenCalled();
+  });
+
   it("keeps the replacement held key when the earlier finger releases", () => {
     vi.useFakeTimers();
     const sendSpecial = vi.fn();
@@ -315,6 +348,46 @@ describe("KeyboardMode live typing", () => {
 });
 
 describe("KeyboardMode repeatable keys", () => {
+  it("retires a held key before adjacent layouts run on unmount", () => {
+    vi.useFakeTimers();
+    const sendSpecial = vi.fn();
+    function AfterRemoval({ shown }: { shown: boolean }) {
+      useLayoutEffect(() => {
+        if (!shown) {
+          vi.advanceTimersByTime(1000);
+        }
+      }, [shown]);
+      return null;
+    }
+    const tree = (shown: boolean) => (
+      <>
+        {shown && <KeyboardModeHarness sendSpecial={sendSpecial} />}
+        <AfterRemoval shown={shown} />
+      </>
+    );
+    const view = render(tree(true));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Backspace" }), {
+      button: 0,
+      pointerId: 1,
+    });
+    view.rerender(tree(false));
+    expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("Backspace");
+  });
+
+  it("still handles a key press if the browser refuses pointer capture", () => {
+    const sendSpecial = vi.fn();
+    render(<KeyboardModeHarness sendSpecial={sendSpecial} />);
+    const key = screen.getByRole("button", { name: "Backspace" });
+    Object.defineProperty(key, "setPointerCapture", {
+      value: () => {
+        throw new DOMException("Capture unavailable", "NotFoundError");
+      },
+    });
+    fireEvent.pointerDown(key, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(key, { pointerId: 1 });
+    expect(sendSpecial).toHaveBeenCalledExactlyOnceWith("Backspace");
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });

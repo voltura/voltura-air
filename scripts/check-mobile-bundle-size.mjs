@@ -6,12 +6,10 @@ import { fileURLToPath } from "node:url";
 // guarded browser storage, destructive-action confirmation, result routing,
 // explicit secure-context clipboard actions, capability-gated input context,
 // and the bounded diagnostics, Terminal, AI Assistant, Apps, and host-synchronized
-// appearance routing. Kodi's core remote controls stay in the initial shell while
-// its advanced Functions grid, substantial workspaces, and color picker remain in
-// separate lazy chunks.
-// Introduction playback stays lazy. Eager eligibility must precede pairing writes;
-// its record, replay wiring and cached permission projection measure 646.3 KB raw
-// / 154.9 KB Brotli. Allow 2 KB raw growth; retain the existing compressed cap.
+// appearance routing. Remote controls, Kodi's advanced Functions grid, other
+// substantial workspaces, and the color picker remain in lazy chunks.
+// Introduction playback stays lazy. Only its eligibility, replay wiring and
+// cached permission projection belong in the initial shell.
 const maximumRawJavaScriptBytes = 647 * 1024;
 const maximumBrotliJavaScriptBytes = 160 * 1024;
 const distDirectory = fileURLToPath(new URL("../apps/mobile-web/dist/", import.meta.url));
@@ -21,10 +19,15 @@ const entries = await readdir(assetsDirectory, { withFileTypes: true });
 const javaScriptFiles = entries
   .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
   .map((entry) => entry.name);
-const initialJavaScriptFiles = Array.from(
+const entryJavaScriptFiles = Array.from(
   indexHtml.matchAll(/<script\b[^>]*\bsrc="\/assets\/([^"]+\.js)"/gu),
   (match) => match[1],
 );
+const preloadedJavaScriptFiles = Array.from(
+  indexHtml.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*>/gu),
+  ([tag]) => tag.match(/\bhref="\/assets\/([^"]+\.js)"/u)?.[1],
+).filter(Boolean);
+const initialJavaScriptFiles = [...new Set([...entryJavaScriptFiles, ...preloadedJavaScriptFiles])];
 
 if (javaScriptFiles.length === 0) {
   throw new Error(
@@ -32,7 +35,7 @@ if (javaScriptFiles.length === 0) {
   );
 }
 
-if (initialJavaScriptFiles.length === 0) {
+if (entryJavaScriptFiles.length === 0) {
   throw new Error("The mobile bundle index references no initial JavaScript assets.");
 }
 

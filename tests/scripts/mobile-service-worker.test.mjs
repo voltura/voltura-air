@@ -218,6 +218,84 @@ test("an online navigation to a newer build leaves the installed offline shell i
   assert.equal(await navigate(), "Shell with build A imports");
 });
 
+test("a healthy cache serves the installed shell during a server failure", async () => {
+  const listeners = createWorker(
+    {
+      match: async (_path, { cacheName }) => {
+        assert.equal(cacheName, stable);
+        return new Response("Installed shell");
+      },
+    },
+    async () => new Response("Temporarily unavailable", { status: 503 }),
+  );
+  let response;
+  listeners.get("fetch")({
+    request: { url: `${origin}/air/app/`, method: "GET", mode: "navigate" },
+    respondWith: (promise) => {
+      response = promise;
+    },
+  });
+  assert.equal(await (await response).text(), "Installed shell");
+});
+
+test("a partial network response is delivered without trying to cache it", async () => {
+  let writes = 0;
+  const listeners = createWorker(
+    {
+      has: async () => true,
+      open: async () => ({
+        put: async () => {
+          writes++;
+        },
+      }),
+    },
+    async () => new Response("Range content", { status: 206 }),
+  );
+  let response;
+  let cacheWork;
+  listeners.get("fetch")({
+    request: { url: `${origin}/air/app/preview.png`, method: "GET", destination: "image" },
+    waitUntil: (promise) => {
+      cacheWork = promise;
+    },
+    respondWith: (promise) => {
+      response = promise;
+    },
+  });
+  assert.equal((await response).status, 206);
+  await cacheWork;
+  assert.equal(writes, 0);
+});
+
+test("a retired static asset can use its cached version while an access error still passes through", async () => {
+  let status = 404;
+  let lookups = 0;
+  const listeners = createWorker(
+    {
+      match: async () => {
+        lookups++;
+        return new Response("Cached module");
+      },
+    },
+    async () => new Response("Network response", { status }),
+  );
+  const request = () => {
+    let response;
+    listeners.get("fetch")({
+      request: { url: `${origin}/air/app/assets/lazy.js`, method: "GET", destination: "script" },
+      waitUntil() {},
+      respondWith: (promise) => {
+        response = promise;
+      },
+    });
+    return response;
+  };
+  assert.equal(await (await request()).text(), "Cached module");
+  status = 403;
+  assert.equal((await request()).status, 403);
+  assert.equal(lookups, 1);
+});
+
 test("a late asset response uses its original cache handle after activation removes the name", async () => {
   const network = Promise.withResolvers();
   let cacheExists = true;

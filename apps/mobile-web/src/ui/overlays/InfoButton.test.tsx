@@ -41,11 +41,23 @@ describe("InfoButton", () => {
 
     const trigger = screen.getByRole("button", { name: "About Live typing" });
     fireEvent.pointerDown(trigger);
-    fireEvent.click(trigger);
+    fireEvent.click(trigger, { detail: 1 });
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).not.toBe(trigger);
+  });
+
+  it("returns focus after a non-pointer click following a canceled pointer gesture", () => {
+    render(<InfoButton {...props} />);
+
+    const trigger = screen.getByRole("button", { name: "About Live typing" });
+    fireEvent.pointerDown(trigger, { pointerId: 3 });
+    fireEvent.pointerCancel(trigger, { pointerId: 3 });
+    fireEvent.click(trigger, { detail: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("closes when the dialog backdrop is tapped", () => {

@@ -23,7 +23,9 @@ public sealed class SendInputInjectorTests
     [InlineData("screen.pointer.move", false)]
     [InlineData("screen.pointer.wheel", false)]
     [InlineData("screen.pointer.button", true)]
-    public void CommandLoggingSkipsHighRateScreenPointerEvents(string messageType, bool expected)
+    [InlineData("screen.view.ice.candidate", false)]
+    [InlineData("apps.preview.ice", false)]
+    public void CommandLoggingSkipsControlTrafficThatDoesNotRepresentAUserAction(string messageType, bool expected)
     {
         Assert.Equal(expected, HostCommandLog.ShouldRecord(messageType));
     }

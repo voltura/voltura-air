@@ -50,6 +50,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
     {
         lock (_gate)
         {
+            if (Volatile.Read(ref _disposed) != 0) return;
             if (!_status.CanPreviewOpenApps(clientId) ||
                 includesVolturaAir && !_status.CanControlHostApplication(clientId))
             {
@@ -74,7 +75,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                 {
                     current.IncludesVolturaAir |= includesVolturaAir;
                 }
-                if (current.Cancellation.IsCancellationRequested)
+                if (current.Retiring || current.Cancellation.IsCancellationRequested)
                 {
                     _pendingEnsure = new(socket, clientId, offerOperationId, includesVolturaAir);
                 }
@@ -120,6 +121,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
         string previewId,
         string answerSdp,
         string clientSignature,
+        bool relayTrickle,
         CancellationToken cancellationToken)
     {
         AppsPreviewSession? preview;
@@ -129,9 +131,12 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                 current.ClientId == clientId &&
                 ReferenceEquals(current.Socket, socket) &&
                 current.Id == previewId &&
-                current.OfferOperationId == offerOperationId
+                current.OfferOperationId == offerOperationId &&
+                current.Peer is not null && current.OfferHash is not null &&
+                !current.AnswerStarted && HasPreviewAccess(current)
                     ? current
                     : null;
+            preview?.AnswerStarted = true;
         }
 
         if (preview?.Peer is null || preview.OfferHash is null)
@@ -155,12 +160,13 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             previewId,
             preview.OfferHash,
             answerHash);
+        if (relayTrickle) transcript += "\ntrickle";
         if (!_pairingManager.VerifyClientSignature(
                 clientId,
                 Encoding.UTF8.GetBytes(transcript),
                 clientSignature))
         {
-            Cancel(clientId, socket);
+            Stop(clientId, socket, previewId);
             await SendAnswerResultAsync(
                 socket,
                 operationId,
@@ -173,7 +179,19 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
 
         try
         {
+            RelayIceCandidateUpdates? updates = relayTrickle
+                ? preview.ReadCandidateUpdates(operationId, answerSdp, answerHash,
+                    (candidate, mid) => TryApplyCandidate(preview, candidate, mid))
+                : null;
+            if (relayTrickle && updates is null)
+                throw new FileTransferWebRtcException("The Apps preview answer did not contain a valid Relay route.");
             preview.Peer.ApplyAnswer(answerSdp);
+            lock (_gate)
+            {
+                if (!ReferenceEquals(preview, _preview) || !HasPreviewAccess(preview))
+                    throw new FileTransferWebRtcException("The Apps preview ended while applying the answer.");
+                preview.CandidateUpdates = updates;
+            }
             preview.AnswerApplied.TrySetResult();
             await SendAnswerResultAsync(
                 socket,
@@ -185,7 +203,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
         }
         catch (Exception exception) when (exception is FileTransferWebRtcException or ObjectDisposedException)
         {
-            Cancel(clientId, socket);
+            Stop(clientId, socket, previewId);
             await SendAnswerResultAsync(
                 socket,
                 operationId,
@@ -194,6 +212,43 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                 "The PC rejected the Apps preview answer.",
                 cancellationToken);
         }
+    }
+
+    private bool HasPreviewAccess(AppsPreviewSession preview) =>
+        !preview.Retiring && !preview.Cancellation.IsCancellationRequested && _status.CanPreviewOpenApps(preview.ClientId) &&
+        (!preview.IncludesVolturaAir || _status.CanControlHostApplication(preview.ClientId));
+
+    private bool TryApplyCandidate(AppsPreviewSession preview, string candidate, string mid)
+    {
+        _sendGate.Wait();
+        try
+        {
+            return HasPreviewAccess(preview) && preview.Peer?.TryAddRemoteCandidate(candidate, mid) == true;
+        }
+        finally
+        {
+            _sendGate.Release();
+        }
+    }
+
+    internal void AddIceCandidate(WebSocket socket, string clientId, string operationId, string offerOperationId,
+        string previewId, string candidate, string sdpMid, string clientSignature)
+    {
+        RelayIceCandidateUpdates? updates;
+        lock (_gate) updates = CurrentUpdates();
+        if (updates is null || !updates.AcceptsCandidate(candidate, sdpMid)) return;
+        string transcript = $"VolturaAir apps-preview:ice:v1\n{clientId}\n{_pairingManager.HostIdentity.PublicKey}\n{offerOperationId}\n{operationId}\n{previewId}\n{updates.OfferHash}\n{updates.AnswerHash}\n{sdpMid}\n{candidate}";
+        if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(transcript), clientSignature)) return;
+        lock (_gate)
+        {
+            if (ReferenceEquals(updates, CurrentUpdates())) updates.TryQueue(candidate);
+        }
+
+        RelayIceCandidateUpdates? CurrentUpdates() =>
+            _preview is { CandidateUpdates: { } current } preview && preview.Id == previewId &&
+            preview.ClientId == clientId && preview.OfferOperationId == offerOperationId &&
+            current.OperationId == operationId && current.IsOwnedBy(socket) &&
+            current.IsOpen(DateTimeOffset.UtcNow) && HasPreviewAccess(preview) ? current : null;
     }
 
     internal void Stop(string clientId, WebSocket socket, string previewId)
@@ -276,11 +331,6 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             _pendingEnsure = null;
         }
 
-        if (preview is not null)
-        {
-            await preview.Cancellation.CancelAsync().ConfigureAwait(false);
-        }
-
         if (preview?.RunTask is { } runTask)
         {
             try
@@ -346,7 +396,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             using (var signaling = CancellationTokenSource.CreateLinkedTokenSource(preview.Token))
             {
                 signaling.CancelAfter(PreviewSignalingLifetime);
-                string offerSdp = await preview.Peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false);
+                string offerSdp = preview.PrepareOffer(await preview.Peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false));
                 preview.OfferHash = FileTransferNegotiation.HashSdp(offerSdp);
                 string transcript = OfferTranscript(
                     preview.ClientId,
@@ -364,8 +414,12 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                     iceServers = relay?.IceServers,
                     turnExpiresAt = relay?.ExpiresAt
                 }, signaling.Token).ConfigureAwait(false);
-                await preview.AnswerApplied.Task.WaitAsync(signaling.Token).ConfigureAwait(false);
-                await preview.Peer.Opened.WaitAsync(signaling.Token).ConfigureAwait(false);
+            }
+            using (var connecting = CancellationTokenSource.CreateLinkedTokenSource(preview.Token))
+            {
+                connecting.CancelAfter(PreviewSignalingLifetime);
+                await preview.AnswerApplied.Task.WaitAsync(connecting.Token).ConfigureAwait(false);
+                await preview.Peer.Opened.WaitAsync(connecting.Token).ConfigureAwait(false);
             }
 
             await foreach (byte[] message in preview.Peer.Messages.ReadAllAsync(preview.Token).ConfigureAwait(false))
@@ -393,6 +447,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
         }
         finally
         {
+            await RetireCandidateUpdates(preview).ConfigureAwait(false);
             if (preview.Peer is not null)
             {
                 await preview.Peer.DisposeAsync().ConfigureAwait(false);
@@ -555,6 +610,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
 
     private async Task PublishEndedAsync(AppsPreviewSession preview, string reason, string message)
     {
+        await RetireCandidateUpdates(preview).ConfigureAwait(false);
         try
         {
             await _transport.SendAsync(preview.Socket, new
@@ -568,6 +624,15 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
         catch (Exception exception) when (
             exception is WebSocketException or ObjectDisposedException or OperationCanceledException)
         {
+        }
+    }
+
+    private Task RetireCandidateUpdates(AppsPreviewSession preview)
+    {
+        lock (_gate)
+        {
+            preview.Retiring = true;
+            return preview.CandidateUpdates?.RetireAsync() ?? Task.CompletedTask;
         }
     }
 

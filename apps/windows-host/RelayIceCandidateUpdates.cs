@@ -6,8 +6,10 @@ using System.Net.WebSockets;
 namespace VolturaAir.Host;
 
 // One signed Relay answer owns this candidate stream, including during handover.
-internal sealed class ScreenViewRelayTrickle(
-    IScreenViewWebRtcPeer peer,
+internal sealed class RelayIceCandidateUpdates(
+    Func<string, string, bool> addRemoteCandidate,
+    Func<bool> transportStopped,
+    string mid,
     string operationId,
     string offerHash,
     string answerHash,
@@ -22,6 +24,7 @@ internal sealed class ScreenViewRelayTrickle(
     private readonly Queue<string> _queued = new();
     private bool _draining;
     private bool _retired;
+    private Task _drainTask = Task.CompletedTask;
 
     public string OperationId { get; } = operationId;
     public string OfferHash { get; } = offerHash;
@@ -29,13 +32,21 @@ internal sealed class ScreenViewRelayTrickle(
     public bool IsOpen(DateTimeOffset now) => now < expiresAt;
     public bool IsOwnedBy(WebSocket? socket) => ReferenceEquals(owner, socket);
 
-    public static ScreenViewRelayTrickle? FromAnswer(
+    public static RelayIceCandidateUpdates? FromAnswer(
         IScreenViewWebRtcPeer peer, string operationId, string offerHash, string answerHash, string sdp, WebSocket owner, DateTimeOffset now)
     {
         string[] lines = sdp.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         string? bundle = lines.FirstOrDefault(line => line.StartsWith("a=group:BUNDLE ", StringComparison.Ordinal));
         if (bundle?.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [_, BundleMid, ..]) return null;
 
+        return FromDescription(peer.TryAddRemoteCandidate, () => peer.TransportStopped,
+            BundleMid, lines, operationId, offerHash, answerHash, owner, now);
+    }
+
+    internal static RelayIceCandidateUpdates? FromDescription(
+        Func<string, string, bool> addRemoteCandidate, Func<bool> transportStopped, string mid,
+        string[] lines, string operationId, string offerHash, string answerHash, WebSocket owner, DateTimeOffset now)
+    {
         const string UfragPrefix = "a=ice-ufrag:";
         string[] ufrags = [.. lines.Where(line => line.StartsWith(UfragPrefix, StringComparison.Ordinal))
             .Select(line => line[UfragPrefix.Length..]).Distinct(StringComparer.Ordinal)];
@@ -50,17 +61,18 @@ internal sealed class ScreenViewRelayTrickle(
             initial.Add(value);
         }
         return initial.Count is > 0 and <= MaximumCandidates
-            ? new(peer, operationId, offerHash, answerHash, ufrag, initial, owner, now.AddSeconds(10))
+            ? new(addRemoteCandidate, transportStopped, mid, operationId, offerHash, answerHash,
+                ufrag, initial, owner, now.AddSeconds(10))
             : null;
     }
 
-    public bool AcceptsCandidate(string candidate, string mid)
+    public bool AcceptsCandidate(string candidate, string candidateMid)
     {
         lock (_gate)
         {
             if (_retired || candidates.Count >= MaximumCandidates || candidates.Contains(candidate)) return false;
         }
-        return string.Equals(mid, BundleMid, StringComparison.Ordinal) && IsRelayCandidate(candidate, iceUfrag);
+        return string.Equals(candidateMid, mid, StringComparison.Ordinal) && IsRelayCandidate(candidate, iceUfrag);
     }
 
     public bool TryQueue(string candidate)
@@ -71,23 +83,26 @@ internal sealed class ScreenViewRelayTrickle(
             _queued.Enqueue(candidate);
             if (_draining) return true;
             _draining = true;
+            _drainTask = Task.Run(Drain);
+            return true;
         }
-        _ = Task.Run(Drain);
-        return true;
     }
 
-    public void Retire()
+    public void Retire() => _ = RetireAsync();
+
+    internal Task RetireAsync()
     {
         lock (_gate)
         {
             _retired = true;
             _queued.Clear();
+            return _drainTask;
         }
     }
 
     private void Drain()
     {
-        while (!peer.TransportStopped)
+        while (!transportStopped())
         {
             string? candidate;
             lock (_gate)
@@ -98,9 +113,9 @@ internal sealed class ScreenViewRelayTrickle(
                     return;
                 }
             }
-            try { _ = peer.TryAddRemoteCandidate(candidate, BundleMid); }
+            try { _ = addRemoteCandidate(candidate, mid); }
             catch (Exception ex) when (
-                ex is ObjectDisposedException or ScreenViewWebRtcException or
+                ex is ObjectDisposedException or ScreenViewWebRtcException or FileTransferWebRtcException or
                 EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
             {
             }

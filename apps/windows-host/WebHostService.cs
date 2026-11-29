@@ -171,7 +171,8 @@ public sealed class WebHostService : IAsyncDisposable
         IAppsWindowAdapter? appsWindowAdapter = null,
         IScreenViewSystemAudioCaptureFactory? screenViewAudioCaptureFactory = null,
         bool useDevelopmentHostedApp = false,
-        TimeProvider? phoneWebcamTimeProvider = null)
+        TimeProvider? phoneWebcamTimeProvider = null,
+        RelayTurnConfiguration? isolatedAppsPreviewRelay = null)
     {
         _configureWebHost = configureWebHost;
 
@@ -180,6 +181,10 @@ public sealed class WebHostService : IAsyncDisposable
         EnhancedCapabilitiesEnabled =
             TransportMode == ConnectionTransportMode.Relay || settings.EnhancedCapabilitiesEnabled;
         var usesInMemoryTestServer = isolatedTestMode && configureWebHost is not null;
+        if (isolatedAppsPreviewRelay is not null && !usesInMemoryTestServer)
+        {
+            throw new ArgumentException("Simulated Apps Relay credentials require an isolated test server.", nameof(isolatedAppsPreviewRelay));
+        }
         var portSelection = SelectPort(
             settings,
             usesInMemoryTestServer,
@@ -413,8 +418,8 @@ public sealed class WebHostService : IAsyncDisposable
             pairingManager,
             _transport,
             appsWindowAdapter ?? (isolatedTestMode ? new UnavailableAppsWindowAdapter() : new WindowsAppsWindowAdapter()),
-            TransportMode == ConnectionTransportMode.Relay,
-            GetFileTransferRelayTurnConfigurationAsync,
+            TransportMode == ConnectionTransportMode.Relay || isolatedAppsPreviewRelay is not null,
+            isolatedAppsPreviewRelay is null ? GetFileTransferRelayTurnConfigurationAsync : _ => Task.FromResult<RelayTurnConfiguration?>(isolatedAppsPreviewRelay),
             resolvedFileTransferPeerFactory);
         _terminal = terminalCoordinator = new TerminalCoordinator(
             pairingManager,

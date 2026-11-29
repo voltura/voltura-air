@@ -18,6 +18,8 @@ internal interface IFileTransferWebRtcPeer : IAsyncDisposable
     ChannelReader<byte[]> Messages { get; }
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
     void ApplyAnswer(string answerSdp);
+    bool SupportsRemoteIceCandidates => false;
+    bool TryAddRemoteCandidate(string candidate, string mid) => false;
     bool TrySend(byte[] record);
 }
 
@@ -171,6 +173,15 @@ internal sealed class FileTransferWebRtcPeer : IFileTransferWebRtcPeer
 
     public Task Opened => _opened.Task;
     public ChannelReader<byte[]> Messages => _messages.Reader;
+    public bool SupportsRemoteIceCandidates => true;
+
+    public bool TryAddRemoteCandidate(string candidate, string mid)
+    {
+        lock (_gate)
+        {
+            return !_disposed && !_stopped && LibDataChannelNative.rtcAddRemoteCandidate(_peer, candidate, mid) >= 0;
+        }
+    }
 
     public async Task<string> CreateOfferAsync(CancellationToken cancellationToken)
     {
@@ -181,10 +192,13 @@ internal sealed class FileTransferWebRtcPeer : IFileTransferWebRtcPeer
 
     public void ApplyAnswer(string answerSdp)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(answerSdp) || answerSdp.Length > ScreenViewProtocol.MaxSdpLength)
             throw new FileTransferWebRtcException("The file-transfer answer was invalid.");
-        EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply the file-transfer answer");
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply the file-transfer answer");
+        }
     }
 
     public bool TrySend(byte[] record)

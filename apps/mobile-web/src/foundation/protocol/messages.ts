@@ -138,6 +138,17 @@ export interface AppsPreviewAnswerMessage {
   previewId: string;
   answerSdp: string;
   clientSignature: string;
+  relayTrickle?: true;
+}
+
+export interface AppsPreviewIceMessage {
+  type: "apps.preview.ice";
+  offerOperationId: string;
+  operationId: string;
+  previewId: string;
+  candidate: string;
+  sdpMid: string;
+  clientSignature: string;
 }
 
 export interface AppsPreviewStopMessage {
@@ -1728,6 +1739,7 @@ export type ClientMessage =
   | AppsListMessage
   | AppsWindowActionMessage
   | AppsPreviewAnswerMessage
+  | AppsPreviewIceMessage
   | AppsPreviewStopMessage
   | TerminalStartMessage
   | TerminalAttachMessage

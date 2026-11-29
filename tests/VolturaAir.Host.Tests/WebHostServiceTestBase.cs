@@ -192,7 +192,8 @@ public abstract class WebHostServiceTestBase : IsolatedHostSettingsTest
             IAppsWindowAdapter? appsWindowAdapter = null,
             IFileTransferWebRtcPeerFactory? fileTransferPeerFactory = null,
             IScreenViewSystemAudioCaptureFactory? screenViewAudioCaptureFactory = null,
-            TimeProvider? phoneWebcamTimeProvider = null)
+            TimeProvider? phoneWebcamTimeProvider = null,
+            RelayTurnConfiguration? isolatedAppsPreviewRelay = null)
         {
             var store = new TempPairingStore();
             var inputInjector = new FakeInputInjector();
@@ -230,7 +231,8 @@ public abstract class WebHostServiceTestBase : IsolatedHostSettingsTest
                 appsWindowAdapter: appsWindowAdapter,
                 fileTransferPeerFactory: fileTransferPeerFactory,
                 screenViewAudioCaptureFactory: screenViewAudioCaptureFactory,
-                phoneWebcamTimeProvider: phoneWebcamTimeProvider);
+                phoneWebcamTimeProvider: phoneWebcamTimeProvider,
+                isolatedAppsPreviewRelay: isolatedAppsPreviewRelay);
             await webHost.StartAsync();
             return new WebHostFixture(store, inputInjector, manager, webHost);
         }

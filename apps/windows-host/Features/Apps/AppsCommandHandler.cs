@@ -8,7 +8,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
     private readonly PairingManager _pairingManager;
     private readonly WebSocketTransport _transport;
     private readonly IAppsWindowAdapter _windows;
-    private readonly AppsPreviewSessionCoordinator _previews;
+    internal AppsPreviewSessionCoordinator Previews { get; }
     private readonly Lock _gate = new();
     private readonly Dictionary<(string ClientId, WebSocket Socket), AppsWindowMap> _windowMaps = [];
     private readonly HashSet<AppsListSendLease> _listSends = [];
@@ -27,7 +27,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
         _pairingManager = pairingManager;
         _transport = transport;
         _windows = windows;
-        _previews = new AppsPreviewSessionCoordinator(
+        Previews = new AppsPreviewSessionCoordinator(
             status,
             pairingManager,
             transport,
@@ -50,7 +50,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
         if (!_status.CanControlOpenApps(clientId))
         {
             RemoveMap(clientId, socket);
-            _previews.Cancel(clientId, socket);
+            Previews.Cancel(clientId, socket);
             await SendListResultAsync(
                 socket,
                 operationId,
@@ -162,7 +162,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
 
         if (!authorized)
         {
-            _previews.Cancel(clientId, socket);
+            Previews.Cancel(clientId, socket);
             await SendListResultAsync(
                 socket,
                 operationId,
@@ -199,11 +199,11 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
 
         if (_status.CanPreviewOpenApps(clientId))
         {
-            _previews.Ensure(socket, clientId, operationId, listSend!.IncludesVolturaAir);
+            Previews.Ensure(socket, clientId, operationId, listSend!.IncludesVolturaAir);
         }
         else
         {
-            _previews.Cancel(clientId, socket);
+            Previews.Cancel(clientId, socket);
         }
     }
 
@@ -241,34 +241,10 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
             static (adapter, window, includeVolturaAir) => adapter.Close(window, includeVolturaAir),
             cancellationToken);
 
-    internal Task AnswerPreviewAsync(
-        WebSocket socket,
-        string clientId,
-        string operationId,
-        string offerOperationId,
-        string previewId,
-        string answerSdp,
-        string clientSignature,
-        CancellationToken cancellationToken) =>
-        _previews.AnswerAsync(
-            socket,
-            clientId,
-            operationId,
-            offerOperationId,
-            previewId,
-            answerSdp,
-            clientSignature,
-            cancellationToken);
-
-    internal void StopPreview(string clientId, WebSocket socket, string previewId)
-    {
-        _previews.Stop(clientId, socket, previewId);
-    }
-
     internal void ClientDisconnected(string clientId, WebSocket socket)
     {
         RemoveMap(clientId, socket);
-        _previews.Cancel(clientId, socket);
+        Previews.Cancel(clientId, socket);
     }
 
     public async ValueTask DisposeAsync()
@@ -289,7 +265,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
             }
             _windowMaps.Clear();
         }
-        await _previews.DisposeAsync().ConfigureAwait(false);
+        await Previews.DisposeAsync().ConfigureAwait(false);
         _windows.Dispose();
     }
 
@@ -373,7 +349,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
             }
             CancelUnauthorizedListSendsLocked();
         }
-        _previews.PermissionsChanged();
+        Previews.PermissionsChanged();
     }
 
     private void OnHostControlChanged(object? sender, EventArgs eventArgs)
@@ -386,7 +362,7 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
                 listSend.Cancel();
             }
         }
-        _previews.PermissionsChanged();
+        Previews.PermissionsChanged();
     }
 
     private void RemoveMap(string clientId, WebSocket socket)

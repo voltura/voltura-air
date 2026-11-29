@@ -860,7 +860,7 @@ internal sealed class WebSocketSessionHandler(
                     cancellationToken);
                 return true;
             case "apps.preview.answer":
-                await appsCommands.AnswerPreviewAsync(
+                await appsCommands.Previews.AnswerAsync(
                     socket,
                     clientId,
                     ProtocolMessageFields.GetString(root, "operationId"),
@@ -868,10 +868,22 @@ internal sealed class WebSocketSessionHandler(
                     ProtocolMessageFields.GetString(root, "previewId"),
                     ProtocolMessageFields.GetString(root, "answerSdp"),
                     ProtocolMessageFields.GetString(root, "clientSignature"),
+                    root.TryGetProperty("relayTrickle", out _),
                     cancellationToken);
                 return true;
+            case "apps.preview.ice":
+                appsCommands.Previews.AddIceCandidate(
+                    socket,
+                    clientId,
+                    ProtocolMessageFields.GetString(root, "operationId"),
+                    ProtocolMessageFields.GetString(root, "offerOperationId"),
+                    ProtocolMessageFields.GetString(root, "previewId"),
+                    ProtocolMessageFields.GetString(root, "candidate"),
+                    ProtocolMessageFields.GetString(root, "sdpMid"),
+                    ProtocolMessageFields.GetString(root, "clientSignature"));
+                return true;
             case "apps.preview.stop":
-                appsCommands.StopPreview(
+                appsCommands.Previews.Stop(
                     clientId,
                     socket,
                     ProtocolMessageFields.GetString(root, "previewId"));

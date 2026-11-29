@@ -109,7 +109,8 @@ internal static class ClientMessageValidator
             ["apps.list"] = Fields("type", "operationId"),
             ["apps.activate"] = Fields("type", "operationId", "revision", "windowId"),
             ["apps.close"] = Fields("type", "operationId", "revision", "windowId"),
-            ["apps.preview.answer"] = Fields("type", "operationId", "offerOperationId", "previewId", "answerSdp", "clientSignature"),
+            ["apps.preview.answer"] = Fields("type", "operationId", "offerOperationId", "previewId", "answerSdp", "clientSignature", "relayTrickle"),
+            ["apps.preview.ice"] = Fields("type", "operationId", "offerOperationId", "previewId", "candidate", "sdpMid", "clientSignature"),
             ["apps.preview.stop"] = Fields("type", "operationId", "previewId"),
             ["file.session.open"] = Fields("type", "operationId"),
             ["file.page.get"] = Fields("type", "operationId", "sessionId", "panel", "revision", "continuation"),
@@ -156,8 +157,8 @@ internal static class ClientMessageValidator
     private const int MaxModifierCount = 8;
     private const int MaxRemoteActionLength = 80;
     private const int MaxOperationIdLength = 64;
-    private const int MaxScreenIceCandidateLength = 1024;
-    private const int MaxScreenIceMidLength = 16;
+    private const int MaxIceCandidateLength = 1024;
+    private const int MaxIceMidLength = 16;
     private const double MaxPointerDelta = 5000;
 
     public static bool TryReadType(JsonElement root, out string? type)
@@ -301,17 +302,12 @@ internal static class ClientMessageValidator
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenAnswerOperationId) &&
                 IsValidOperationId(screenAnswerOperationId) &&
                 TryGetRequiredString(root, "answerSdp", ScreenViewProtocol.MaxSdpLength, allowEmpty: false, out _) &&
-                (!root.TryGetProperty("relayTrickle", out var relayTrickle) || relayTrickle.ValueKind == JsonValueKind.True) &&
+                HasValidRelayTrickleFlag(root) &&
                 TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
             "screen.view.ice.candidate" =>
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenIceOperationId) &&
                 IsValidOperationId(screenIceOperationId) &&
-                TryGetRequiredString(root, "candidate", MaxScreenIceCandidateLength, allowEmpty: false, out var screenIceCandidate) &&
-                screenIceCandidate.StartsWith("candidate:", StringComparison.Ordinal) &&
-                screenIceCandidate.All(character => character is >= ' ' and <= '~') &&
-                TryGetRequiredString(root, "sdpMid", MaxScreenIceMidLength, allowEmpty: false, out var screenIceMid) &&
-                screenIceMid.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
-                TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
+                HasValidIceCandidateFields(root),
             "screen.view.quality" =>
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenQualityOperationId) &&
                 IsValidOperationId(screenQualityOperationId) &&
@@ -401,13 +397,10 @@ internal static class ClientMessageValidator
                 Features.Apps.AppsProtocol.IsOpaqueId(appsRevision) &&
                 TryGetRequiredString(root, "windowId", Features.Apps.AppsProtocol.OpaqueIdLength, allowEmpty: false, out var appsWindowId) &&
                 Features.Apps.AppsProtocol.IsOpaqueId(appsWindowId),
-            "apps.preview.answer" => IsValidFileOperationId(root) &&
-                TryGetRequiredString(root, "offerOperationId", MaxOperationIdLength, allowEmpty: false, out var appsOfferOperationId) &&
-                IsValidOperationId(appsOfferOperationId) &&
-                TryGetRequiredString(root, "previewId", Features.Apps.AppsProtocol.OpaqueIdLength, allowEmpty: false, out var appsPreviewId) &&
-                Features.Apps.AppsProtocol.IsOpaqueId(appsPreviewId) &&
+            "apps.preview.answer" => HasValidAppsPreviewIds(root) && HasValidRelayTrickleFlag(root) &&
                 TryGetRequiredString(root, "answerSdp", ScreenViewProtocol.MaxSdpLength, allowEmpty: false, out _) &&
                 TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
+            "apps.preview.ice" => HasValidAppsPreviewIds(root) && HasValidIceCandidateFields(root),
             "apps.preview.stop" => IsValidFileOperationId(root) &&
                 TryGetRequiredString(root, "previewId", Features.Apps.AppsProtocol.OpaqueIdLength, allowEmpty: false, out var appsStopPreviewId) &&
                 Features.Apps.AppsProtocol.IsOpaqueId(appsStopPreviewId),
@@ -844,6 +837,24 @@ internal static class ClientMessageValidator
                 IsValidOperationId(value)
             : !hasRuntimeId;
     }
+
+    private static bool HasValidAppsPreviewIds(JsonElement root) =>
+        IsValidFileOperationId(root) &&
+        TryGetRequiredString(root, "offerOperationId", MaxOperationIdLength, allowEmpty: false, out var offerOperationId) &&
+        IsValidOperationId(offerOperationId) &&
+        TryGetRequiredString(root, "previewId", Features.Apps.AppsProtocol.OpaqueIdLength, allowEmpty: false, out var previewId) &&
+        Features.Apps.AppsProtocol.IsOpaqueId(previewId);
+
+    private static bool HasValidRelayTrickleFlag(JsonElement root) =>
+        !root.TryGetProperty("relayTrickle", out var flag) || flag.ValueKind == JsonValueKind.True;
+
+    private static bool HasValidIceCandidateFields(JsonElement root) =>
+        TryGetRequiredString(root, "candidate", MaxIceCandidateLength, allowEmpty: false, out var candidate) &&
+        candidate.StartsWith("candidate:", StringComparison.Ordinal) &&
+        candidate.All(character => character is >= ' ' and <= '~') &&
+        TryGetRequiredString(root, "sdpMid", MaxIceMidLength, allowEmpty: false, out var mid) &&
+        mid.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
+        TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _);
 
     private static bool IsValidFileOperationId(JsonElement root) =>
         TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var operationId) &&

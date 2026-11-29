@@ -1529,7 +1529,8 @@ Apps uses exact authenticated JSON control messages. `apps.list` has only `type`
 and `operationId`. `apps.activate` and `apps.close` additionally contain one
 32-character lowercase hexadecimal `revision` and `windowId`.
 `apps.preview.answer` has `operationId`, `offerOperationId`, `previewId`, bounded
-`answerSdp`, and `clientSignature`; `apps.preview.stop` has `operationId` and
+`answerSdp`, and `clientSignature`. An early Relay answer also has
+`relayTrickle: true`. `apps.preview.stop` has `operationId` and
 `previewId`. Unknown fields, malformed IDs, and oversized values are rejected.
 
 `apps.list.result` contains `operationId`, `succeeded`, bounded `code` and
@@ -1563,6 +1564,29 @@ ICE/TURN and TLS bridge code but no Files session, transfer coordinator, or
 Screen/Phone lifecycle.
 Closing the preview ends its pending browser SDP and ICE waits. If the answer
 cannot be sent, the browser releases the peer and attempts to stop the preview.
+
+A Relay host that accepts incremental ICE candidates includes the session-level
+SDP attribute `a=x-voltura-apps-relay-trickle:1` in its signed offer. With a
+matching single data-channel media section, the browser can sign and send its
+answer as soon as it has a valid TURN candidate. An early answer appends one
+line, `trickle`, to the signed answer transcript. The host gives the browser
+its own signaling deadline after sending the offer.
+
+The browser can then send `apps.preview.ice` with `offerOperationId`,
+`operationId` (the original answer operation ID), `previewId`, `candidate`,
+`sdpMid`, and `clientSignature`. The signature covers these UTF-8 values on
+separate lines in order: `VolturaAir apps-preview:ice:v1`, client ID, pinned
+host public key, offer operation ID, answer operation ID, preview ID, offer
+hash, answer hash, media ID, and the exact candidate. Updates apply only to the
+authorized socket and its signed preview answer. The media ID must match the
+negotiated data channel. The host accepts component-1 UDP relay candidates
+with numeric addresses and permits up to 24 distinct candidates, including
+those in the answer, within ten seconds of accepting it. Updates receive no
+separate response.
+
+Direct connections and older peers retain the single signed answer. Older
+clients ignore the SDP attribute. New clients only send incremental updates
+when the signed Relay offer advertises support and the answer opts in.
 
 Binary Apps preview records place version `1` in byte zero's high nibble. A
 request (`kind 1`) is exactly the discriminator, 32 ASCII revision bytes, a

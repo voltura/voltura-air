@@ -10,6 +10,11 @@ public sealed class ClientMessageValidatorTests
     [InlineData("apps.activate", """{ "type": "apps.activate", "operationId": "apps-2", "revision": "0123456789abcdef0123456789abcdef", "windowId": "fedcba9876543210fedcba9876543210" }""", true)]
     [InlineData("apps.close", """{ "type": "apps.close", "operationId": "apps-3", "revision": "0123456789abcdef0123456789abcdef", "windowId": "42" }""", false)]
     [InlineData("apps.preview.answer", """{ "type": "apps.preview.answer", "operationId": "apps-4", "offerOperationId": "apps-1", "previewId": "0123456789abcdef0123456789abcdef", "answerSdp": "v=0\r\n", "clientSignature": "proof" }""", true)]
+    [InlineData("apps.preview.ice", """{ "type": "apps.preview.ice", "operationId": "apps-4", "previewId": "0123456789abcdef0123456789abcdef", "candidate": "candidate:1", "sdpMid": "data", "clientSignature": "proof" }""", false)]
+    [InlineData("apps.preview.ice", """{ "type": "apps.preview.ice", "operationId": "apps-4", "offerOperationId": "apps_1", "previewId": "0123456789abcdef0123456789abcdef", "candidate": "candidate:1", "sdpMid": "data", "clientSignature": "proof" }""", false)]
+    [InlineData("apps.preview.ice", """{ "type": "apps.preview.ice", "operationId": "apps-4", "offerOperationId": "apps-1", "previewId": "42", "candidate": "candidate:1", "sdpMid": "data", "clientSignature": "proof" }""", false)]
+    [InlineData("apps.preview.ice", """{ "type": "apps.preview.ice", "operationId": "apps-4", "offerOperationId": "apps-1", "previewId": "0123456789abcdef0123456789abcdef", "candidate": "candidate:1", "sdpMid": "data", "clientSignature": "proof", "relayTrickle": true }""", false)]
+    [InlineData("apps.preview.ice", """{ "type": "apps.preview.ice", "operationId": "apps-4", "offerOperationId": "apps-1", "previewId": "0123456789abcdef0123456789abcdef", "candidate": "candidate:1", "sdpMid": "data", "sdpMid": "data", "clientSignature": "proof" }""", false)]
     [InlineData("apps.preview.stop", """{ "type": "apps.preview.stop", "operationId": "apps-5", "previewId": "0123456789abcdef0123456789abcdef", "processId": 42 }""", false)]
     public void ValidatesExactAppsMessages(string type, string json, bool expected)
     {
@@ -155,13 +160,17 @@ public sealed class ClientMessageValidatorTests
     [InlineData(""", "relayTrickle": null""", false)]
     [InlineData(", \"relayTrickle\": \"true\"", false)]
     [InlineData(""", "relayTrickle": true, "relayTrickle": true""", false)]
-    public void AcceptsOnlyTheOptionalTrueScreenViewTrickleFlag(string extraFields, bool expected)
+    public void AcceptsOnlyTheOptionalTrueTrickleFlagOnScreenAndAppsAnswers(string extraFields, bool expected)
     {
         using var document = JsonDocument.Parse($$"""
             { "type": "screen.view.answer", "operationId": "screen-1", "answerSdp": "v=0\r\n", "clientSignature": "proof"{{extraFields}} }
             """);
 
         Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.answer"));
+        using var apps = JsonDocument.Parse($$"""
+            { "type": "apps.preview.answer", "operationId": "apps-answer", "offerOperationId": "apps-list", "previewId": "0123456789abcdef0123456789abcdef", "answerSdp": "v=0\r\n", "clientSignature": "proof"{{extraFields}} }
+            """);
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(apps.RootElement, "apps.preview.answer"));
     }
 
     [Theory]
@@ -177,7 +186,7 @@ public sealed class ClientMessageValidatorTests
     [InlineData("screen-1", "candidate:1", "é", "proof", false)]
     [InlineData("screen-1", "candidate:1", "0123456789abcdef0", "proof", false)]
     [InlineData("screen-1", "candidate:1", "0", "", false)]
-    public void ValidatesScreenViewIceCandidateEnvelope(
+    public void ValidatesScreenAndAppsIceCandidateFields(
         string operationId,
         string candidate,
         string sdpMid,
@@ -194,6 +203,17 @@ public sealed class ClientMessageValidatorTests
         }));
 
         Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, "screen.view.ice.candidate"));
+        var apps = JsonSerializer.SerializeToElement(new
+        {
+            type = "apps.preview.ice",
+            operationId,
+            offerOperationId = "apps-list",
+            previewId = "0123456789abcdef0123456789abcdef",
+            candidate,
+            sdpMid,
+            clientSignature
+        });
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(apps, "apps.preview.ice"));
     }
 
     [Theory]

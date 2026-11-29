@@ -260,7 +260,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             return new(false, "offer-expired", "The WebRTC screen offer expired. Start again.");
 
         bool renewalStarted = false;
-        ScreenViewRelayTrickle? trickle = null;
+        RelayIceCandidateUpdates? trickle = null;
         try
         {
             string answerHash = HashSdp(answerSdp);
@@ -277,7 +277,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 {
                     if (pending.MaximumBitrate is null || owner is not RelayVirtualWebSocket)
                         return new(false, "invalid-answer", "This Screen View connection cannot use Relay candidate updates.");
-                    trickle = ScreenViewRelayTrickle.FromAnswer(peer, operationId, pending.OfferHash!, answerHash,
+                    trickle = RelayIceCandidateUpdates.FromAnswer(peer, operationId, pending.OfferHash!, answerHash,
                         answerSdp, owner, now ?? DateTimeOffset.UtcNow);
                     if (trickle is null)
                         return new(false, "invalid-answer", "The WebRTC answer did not contain a valid Relay route.");
@@ -358,7 +358,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         string clientId, string operationId, string candidate, string sdpMid, string clientSignature,
         WebSocket? owner, DateTimeOffset? now = null)
     {
-        ScreenViewRelayTrickle? trickle;
+        RelayIceCandidateUpdates? trickle;
         lock (_gate) trickle = CurrentTrickle();
         if (trickle is null || !trickle.AcceptsCandidate(candidate, sdpMid)) return false;
 
@@ -369,10 +369,10 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         lock (_gate)
             return ReferenceEquals(trickle, CurrentTrickle()) && trickle.TryQueue(candidate);
 
-        ScreenViewRelayTrickle? CurrentTrickle()
+        RelayIceCandidateUpdates? CurrentTrickle()
         {
             if (!CanStart(clientId)) return null;
-            ScreenViewRelayTrickle? state = _answering is { StopRequested: false } pending &&
+            RelayIceCandidateUpdates? state = _answering is { StopRequested: false } pending &&
                 pending.ClientId == clientId && pending.OperationId == operationId ? pending.Trickle : null;
             if (state is null && _active is { IsStopping: false } active && active.ClientId == clientId &&
                 owner is not null && active.IsOwnedBy(owner))
@@ -1239,7 +1239,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 if (value) Trickle?.Retire();
             }
         }
-        public ScreenViewRelayTrickle? Trickle { get; set; }
+        public RelayIceCandidateUpdates? Trickle { get; set; }
         public CancellationTokenSource ExpiryCancellation { get; } = new();
         public Task? ExpiryTask { get; set; }
         private readonly TaskCompletionSource _answerCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1360,7 +1360,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public int? MaximumBitrate { get; } = maximumBitrate;
         public DirectScreenQualityMode DirectQuality { get; } = directQuality;
         public volatile PendingView? Renewal;
-        public ScreenViewRelayTrickle? Trickle { get; set; }
+        public RelayIceCandidateUpdates? Trickle { get; set; }
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsOwnedBy(WebSocket ownerSocket) => ReferenceEquals(Volatile.Read(ref _owner), ownerSocket);
         public void SetOwner(WebSocket? ownerSocket)

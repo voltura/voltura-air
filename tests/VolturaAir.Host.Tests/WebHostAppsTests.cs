@@ -6,7 +6,7 @@ using System.Threading.Channels;
 namespace VolturaAir.Host.Tests;
 
 [Collection(AppPermissionSettingsCollection.Name)]
-public sealed class WebHostAppsTests : WebHostServiceTestBase
+public sealed partial class WebHostAppsTests : WebHostServiceTestBase
 {
     [Fact]
     public async Task AuthorizedListUsesOpaqueIdentifiersAndRevalidatesActions()
@@ -435,20 +435,10 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         string clientId,
         string listOperationId)
     {
-        Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.RemoteControls));
-        _ = await ReceiveTextAsync(socket);
-        Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.MyDevice));
-        _ = await ReceiveTextAsync(socket);
-
-        JsonElement list = await SendAndReceiveAsync(socket, new
-        {
-            type = "apps.list",
-            operationId = listOperationId
-        });
+        var (list, offer) = await RequestPreviewOfferAsync(fixture, socket, clientId, listOperationId);
         string revision = list.GetProperty("revision").GetString()!;
         string[] windowIds = [.. list.GetProperty("windows").EnumerateArray()
             .Select(window => window.GetProperty("windowId").GetString()!)];
-        JsonElement offer = await ReceiveMessageOfTypeAsync(socket, "apps.preview.offer");
         string previewId = offer.GetProperty("previewId").GetString()!;
         string offerSdp = offer.GetProperty("offerSdp").GetString()!;
         string answerOperationId = $"{listOperationId}-answer";
@@ -466,6 +456,17 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         });
         Assert.True(answer.GetProperty("succeeded").GetBoolean());
         return (revision, windowIds, previewId);
+    }
+
+    private static async Task<(JsonElement List, JsonElement Offer)> RequestPreviewOfferAsync(
+        WebHostFixture fixture, WebSocket socket, string clientId, string listOperationId)
+    {
+        Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.RemoteControls));
+        _ = await ReceiveTextAsync(socket);
+        Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.MyDevice));
+        _ = await ReceiveTextAsync(socket);
+        JsonElement list = await SendAndReceiveAsync(socket, new { type = "apps.list", operationId = listOperationId });
+        return (list, await ReceiveMessageOfTypeAsync(socket, "apps.preview.offer"));
     }
 
     private static async Task<JsonElement> ReceiveMessageOfTypeAsync(WebSocket socket, string type)
@@ -563,6 +564,8 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
     private sealed class FakeAppsPreviewPeerFactory : IFileTransferWebRtcPeerFactory
     {
         public bool BlockFirstDisposal { get; init; }
+        public bool SupportsRemoteIceCandidates { get; init; }
+        public bool WaitForRemoteCandidate { get; init; }
         public List<FakeAppsPreviewPeer> Peers { get; } = [];
         public FakeAppsPreviewPeer Peer => Peers[0];
         public FileTransferPeerConfiguration? Configuration { get; private set; }
@@ -570,7 +573,11 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         public IFileTransferWebRtcPeer Create(FileTransferPeerConfiguration? configuration)
         {
             Configuration = configuration;
-            var peer = new FakeAppsPreviewPeer(BlockFirstDisposal && Peers.Count == 0);
+            var peer = new FakeAppsPreviewPeer(BlockFirstDisposal && Peers.Count == 0)
+            {
+                SupportsRemoteIceCandidates = SupportsRemoteIceCandidates,
+                WaitForRemoteCandidate = WaitForRemoteCandidate
+            };
             Peers.Add(peer);
             return peer;
         }
@@ -582,6 +589,11 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task Opened => _opened.Task;
+        public bool SupportsRemoteIceCandidates { get; init; }
+        public bool WaitForRemoteCandidate { get; init; }
+        public string? AppliedAnswer { get; private set; }
+        public Action? OnAddCandidate { get; set; }
+        public System.Collections.Concurrent.ConcurrentQueue<(string Candidate, string Mid)> Candidates { get; } = new();
         public ChannelReader<byte[]> Messages => _received.Reader;
         public List<byte[]> Sent { get; } = [];
         public TaskCompletionSource TwoRecordsSent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -594,9 +606,22 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         private int SendCount { get; set; }
 
         public Task<string> CreateOfferAsync(CancellationToken cancellationToken) =>
-            Task.FromResult("v=0\r\no=host 1 1 IN IP4 127.0.0.1\r\ns=apps offer\r\nt=0 0\r\n");
+            Task.FromResult("v=0\r\no=host 1 1 IN IP4 127.0.0.1\r\ns=apps offer\r\nt=0 0\r\n" +
+                "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:data\r\na=sctp-port:5000\r\n");
 
-        public void ApplyAnswer(string answerSdp) => _opened.TrySetResult();
+        public void ApplyAnswer(string answerSdp)
+        {
+            AppliedAnswer = answerSdp;
+            if (!WaitForRemoteCandidate) _opened.TrySetResult();
+        }
+
+        public bool TryAddRemoteCandidate(string candidate, string mid)
+        {
+            OnAddCandidate?.Invoke();
+            Candidates.Enqueue((candidate, mid));
+            _opened.TrySetResult();
+            return true;
+        }
 
         public bool TrySend(byte[] record)
         {

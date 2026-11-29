@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { gatherAppsPreviewAnswer } from "../../foundation/apps/appsPreviewAnswer";
 import {
   AppsPreviewAssembler,
   createAppsPreviewRequest,
@@ -6,6 +7,7 @@ import {
 } from "../../foundation/apps/appsPreviewRecords";
 import {
   appsPreviewAnswerTranscript,
+  appsPreviewIceTranscript,
   appsPreviewOfferTranscript,
 } from "../../foundation/apps/appsPreviewTranscripts";
 import type { ConnectionState } from "../../foundation/connection/connectionTypes";
@@ -19,8 +21,8 @@ import type {
   AppsWindowSummary,
   ClientMessage,
 } from "../../foundation/protocol/messages";
-import { hasOnlyRelayCandidates, waitForIceGathering } from "../../foundation/webrtc/iceGathering";
 import { runWebRtcSetupStep } from "../../foundation/webrtc/peerSetup";
+import { sendRelayCandidates } from "../../foundation/webrtc/relayIceCandidates";
 import {
   hashSessionDescription,
   verifyHostSessionSignature,
@@ -460,19 +462,17 @@ export function useAppsPreviews({
         );
         const answer = await runWebRtcSetupStep(setup.signal, () => connection.createAnswer());
         await runWebRtcSetupStep(setup.signal, () => connection.setLocalDescription(answer));
-        await waitForIceGathering(connection, relay, setup.signal);
+        const { answerSdp, trickleMid } = await gatherAppsPreviewAnswer(
+          connection,
+          offer.offerSdp,
+          relay,
+          setup.signal,
+        );
         if (peerRef.current !== peer) {
           return;
         }
-        const answerSdp = peer.localDescription?.sdp;
-        if (
-          !answerSdp ||
-          answerSdp.length > 32 * 1024 ||
-          (relay && !hasOnlyRelayCandidates(answerSdp))
-        ) {
-          throw new Error("Invalid Apps preview answer.");
-        }
         const operationId = createLocalId();
+        const answerHash = hashSessionDescription(answerSdp);
         const signature = signClientPayload(
           clientId,
           activePc.id,
@@ -483,7 +483,8 @@ export function useAppsPreviews({
             operationId,
             offer.previewId,
             offerHash,
-            hashSessionDescription(answerSdp),
+            answerHash,
+            trickleMid !== null,
           ),
         );
         if (!signature) {
@@ -497,6 +498,7 @@ export function useAppsPreviews({
           previewId: offer.previewId,
           answerSdp,
           clientSignature: signature,
+          ...(trickleMid !== null ? { relayTrickle: true } : {}),
         });
         if (sent === false) {
           throw new Error("The Apps preview answer could not be sent. Reconnect and try again.");
@@ -504,6 +506,30 @@ export function useAppsPreviews({
         if (peerRef.current === connection) {
           answerSent = true;
           completeSetup();
+          if (trickleMid !== null) {
+            sendRelayCandidates(
+              connection, answerSdp, "application", trickleMid, setup.signal,
+              (sdpMid, candidate) => {
+                if (peerRef.current !== connection) {
+                  return false;
+                }
+                const transcript = appsPreviewIceTranscript(
+                  clientId, hostPublicKey, offer.operationId, operationId, offer.previewId,
+                  offerHash, answerHash, sdpMid, candidate,
+                );
+                const clientSignature = signClientPayload(clientId, activePc.id, transcript);
+                return clientSignature !== null && send({
+                  type: "apps.preview.ice",
+                  offerOperationId: offer.operationId,
+                  operationId,
+                  previewId: offer.previewId,
+                  candidate,
+                  sdpMid,
+                  clientSignature,
+                }) !== false;
+              },
+            );
+          }
         }
       } catch (error) {
         if (peer && peerRef.current !== peer) {

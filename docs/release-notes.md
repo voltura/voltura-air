@@ -6,6 +6,13 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.4
+
+- Apps can show the first window preview over Cloud Relay as soon as the phone
+  finds a usable connection to the PC. This removes a wait of up to ten seconds
+  when the phone is still checking other routes. Update both the Windows host
+  and the web app to use the faster startup.
+
 ## v1.6.3
 
 - Apps opens the carousel sooner and loads the selected window's preview first,

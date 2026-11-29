@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <memory>
+
 class SimpleFrameGenerator
 {
 public:
@@ -11,7 +13,8 @@ public:
     SimpleFrameGenerator(const SimpleFrameGenerator&) = delete;
     SimpleFrameGenerator& operator=(const SimpleFrameGenerator&) = delete;
 
-    HRESULT Initialize(_In_ IMFMediaType* mediaType);
+    static HRESULT ValidateMediaType(_In_ IMFMediaType* mediaType);
+    HRESULT Start();
     HRESULT WriteSample(_In_ IMF2DBuffer2& buffer);
 
 private:
@@ -19,21 +22,20 @@ private:
     void ReadConnection(HANDLE pipe);
     bool ReadFrame(HANDLE pipe);
     bool VerifyServer(HANDLE pipe) const;
-    bool ReadExact(HANDLE pipe, BYTE* destination, DWORD length) const;
-    bool CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL completed, DWORD& transferred) const;
+    bool ReadExact(HANDLE pipe, BYTE* destination, DWORD length, bool allowIdle = false) const;
+    bool CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL completed, DWORD& transferred, DWORD timeout) const;
     HRESULT CreateFrame(_Inout_updates_bytes_(length) BYTE* buffer, _In_ DWORD length, _In_ LONG pitch);
     void FillWaitingFrame(BYTE* buffer, LONG pitch) const;
     bool CopyLatestFrame(BYTE* buffer, LONG pitch);
 
-    UINT32 m_width = 0;
-    UINT32 m_height = 0;
-    GUID m_subType = GUID_NULL;
     HANDLE m_stopEvent = nullptr;
     HANDLE m_ioEvent = nullptr;
+    HRESULT m_eventError = S_OK;
     std::thread m_reader;
     std::atomic<bool> m_stop = false;
     std::mutex m_frameLock;
-    std::vector<BYTE> m_latestFrame;
-    std::vector<BYTE> m_readFrame;
+    std::unique_ptr<BYTE[]> m_latestFrame;
+    std::unique_ptr<BYTE[]> m_readFrame;
+    bool m_hasFrame = false;
     uint64_t m_latestSequence = 0;
 };

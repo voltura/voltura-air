@@ -7,6 +7,7 @@ namespace VolturaAir.Host.Features.PhoneWebcam;
 [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "StopPreview atomically exchanges and disposes the dynamically replaceable preview session.")]
 internal sealed class PhoneWebcamPageController : IDisposable
 {
+    private const string MicrophoneCheckFailed = "Voltura Air could not check VB-CABLE. Try again.";
     private readonly Window _owner;
     private readonly IPhoneWebcamFeature _phoneWebcam;
     private readonly Action _refresh;
@@ -19,6 +20,8 @@ internal sealed class PhoneWebcamPageController : IDisposable
     private IPhoneWebcamAudioMonitor? _audioMonitor;
     private QueuedPreviewFrame? _pendingFrame;
     private PhoneWebcamPageView? _currentView;
+    private PhoneWebcamFeatureStatus? _renderedInstallationStatus;
+    private string? _renderedActivityState;
     private int _renderQueued;
     private int _previewGeneration;
     private Task _previewRetirement = Task.CompletedTask;
@@ -52,11 +55,15 @@ internal sealed class PhoneWebcamPageController : IDisposable
         var view = new PhoneWebcamPageView();
         _currentView = view;
         PhoneWebcamFeatureStatus status = _phoneWebcam.Status;
+        PhoneWebcamActivity activity = _phoneWebcam.Activity;
+        _renderedInstallationStatus = status;
+        _renderedActivityState = activity.State;
         view.InstallationStatusText.Text = DescribeInstallation(status);
-        RenderSessionStatus(view, status);
+        RenderSessionStatus(view, status, activity);
         RenderMicrophoneSetup(view);
         view.GetVbCableButton.Click += (_, _) =>
         {
+            if (_currentView != view) return;
             UrlOpenExecutionResult result = _urlOpenService.Execute("https://vb-audio.com/Cable/");
             if (!result.Succeeded)
             {
@@ -64,24 +71,18 @@ internal sealed class PhoneWebcamPageController : IDisposable
                 view.AudioTestStatusText.Visibility = Visibility.Visible;
             }
         };
-        view.CheckMicrophoneAgainButton.Click += async (_, _) =>
+        view.CheckMicrophoneAgainButton.Click += async (_, _) => await CheckMicrophoneAsync(view);
+        view.AudioTestButton.Click += (_, _) =>
         {
-            view.CheckMicrophoneAgainButton.IsEnabled = false;
-            await _phoneWebcam.RefreshAudioTargetAsync();
-            if (_currentView == view)
-            {
-                RenderMicrophoneSetup(view);
-                view.CheckMicrophoneAgainButton.IsEnabled = true;
-            }
+            if (_currentView == view) TrackAudioOperation(ToggleAudioMonitorAsync(view));
         };
-        view.AudioTestButton.Click += (_, _) => TrackAudioOperation(ToggleAudioMonitorAsync(view));
+        view.RetryPreviewButton.Click += (_, _) => RetryPreview(view);
         if (status.IsInstalled)
         {
-            switch (_phoneWebcam.Activity.State)
+            switch (activity.State)
             {
                 case "streaming":
                     view.ShowOpeningPreview();
-                    view.RetryPreviewButton.Click += (_, _) => RestartPreview();
                     _previewRequested = true;
                     TryStartPreview();
                     break;
@@ -111,6 +112,46 @@ internal sealed class PhoneWebcamPageController : IDisposable
         return view;
     }
 
+    private async Task CheckMicrophoneAsync(PhoneWebcamPageView view)
+    {
+        if (_currentView != view || !view.CheckMicrophoneAgainButton.IsEnabled) return;
+        view.CheckMicrophoneAgainButton.IsEnabled = false;
+        if (view.AudioTestStatusText.Text == MicrophoneCheckFailed)
+        {
+            view.AudioTestStatusText.Visibility = Visibility.Collapsed;
+        }
+        try
+        {
+            await _phoneWebcam.RefreshAudioTargetAsync();
+            if (_currentView == view) RenderAudioCapability(view);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (_currentView == view)
+            {
+                view.AudioTestStatusText.Text = MicrophoneCheckFailed;
+                view.AudioTestStatusText.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            if (_currentView == view) view.CheckMicrophoneAgainButton.IsEnabled = true;
+        }
+    }
+
+    private void RenderAudioCapability(PhoneWebcamPageView view)
+    {
+        if (!CanTestAudio())
+        {
+            StopAudioMonitor();
+            if (view.AudioTestButton.Visibility == Visibility.Visible)
+            {
+                view.AudioTestStatusText.Visibility = Visibility.Collapsed;
+            }
+        }
+        RenderMicrophoneSetup(view);
+    }
+
     private void RenderMicrophoneSetup(PhoneWebcamPageView view)
     {
         PhoneWebcamAudioTargetStatus status = _phoneWebcam.AudioTargetStatus;
@@ -137,11 +178,6 @@ internal sealed class PhoneWebcamPageController : IDisposable
             : audioOperationPending
                 ? "Opening audio…"
                 : "Test audio";
-        if (canTestAudio && audioOperationPending)
-        {
-            view.AudioTestStatusText.Text = "Windows is still opening the audio devices. Another audio test cannot start yet.";
-            view.AudioTestStatusText.Visibility = Visibility.Visible;
-        }
     }
 
     internal void StopPreview()
@@ -223,27 +259,39 @@ internal sealed class PhoneWebcamPageController : IDisposable
             }
 
             generation = Interlocked.Increment(ref _audioMonitorGeneration);
+            view.AudioTestButton.Content = "Opening audio…";
+            view.AudioTestStatusText.Visibility = Visibility.Collapsed;
             Task priorRetirement = GetAudioRetirement();
-            IPhoneWebcamAudioMonitor monitor = await Task.Run(async () =>
+            IPhoneWebcamAudioMonitor? monitor = await Task.Run(async () =>
             {
                 await priorRetirement.ConfigureAwait(false);
+                if (!IsCurrentAudioMonitorRequest(generation))
+                {
+                    return null;
+                }
+
                 IPhoneWebcamAudioMonitor created = await _audioMonitorFactory(
                     message => ReportAudioMonitorFailure(generation, message)).ConfigureAwait(false);
                 try
                 {
-                    created.Start();
-                    return created;
+                    if (IsCurrentAudioMonitorRequest(generation))
+                    {
+                        created.Start();
+                        return created;
+                    }
                 }
                 catch
                 {
-                    await created.DisposeAsync();
+                    await created.DisposeAsync().ConfigureAwait(false);
                     throw;
                 }
+
+                await created.DisposeAsync().ConfigureAwait(false);
+                return null;
             });
 
-            if (generation != Volatile.Read(ref _audioMonitorGeneration) ||
-                _currentView != view ||
-                !CanTestAudio())
+            if (monitor is null) return;
+            if (_currentView != view || !IsCurrentAudioMonitorRequest(generation))
             {
                 RetireAudioMonitor(monitor);
                 return;
@@ -262,19 +310,19 @@ internal sealed class PhoneWebcamPageController : IDisposable
                 view.AudioTestStatusText.Visibility = Visibility.Visible;
             }
         }
-        finally
-        {
-            if (_currentView == view)
-            {
-                view.AudioTestButton.IsEnabled = true;
-            }
-        }
     }
 
-    private bool CanTestAudio() =>
-        _phoneWebcam.AudioTargetStatus.IsReady &&
-        string.Equals(_phoneWebcam.Activity.State, "streaming", StringComparison.Ordinal) &&
-        _phoneWebcam.Activity.HasMicrophone;
+    private bool CanTestAudio()
+    {
+        PhoneWebcamActivity activity = _phoneWebcam.Activity;
+        return _phoneWebcam.Status.IsInstalled &&
+            activity.State == "streaming" &&
+            activity.HasMicrophone &&
+            _phoneWebcam.AudioTargetStatus.IsReady;
+    }
+
+    private bool IsCurrentAudioMonitorRequest(int generation) =>
+        generation == Volatile.Read(ref _audioMonitorGeneration) && CanTestAudio();
 
     private bool HasPendingAudioOperation()
     {
@@ -382,6 +430,9 @@ internal sealed class PhoneWebcamPageController : IDisposable
             }
             lock (_audioWorkLock)
             {
+                // The UI notification runs independently of shutdown. Completed
+                // operations have already handed any monitor off for retirement.
+                _audioOperations.RemoveWhere(static operation => operation.IsCompleted);
                 if (_audioOperations.Count == 0 && _audioRetirement.IsCompleted)
                 {
                     return;
@@ -421,13 +472,15 @@ internal sealed class PhoneWebcamPageController : IDisposable
     private IPhoneWebcamPreviewSession? DetachPreview()
     {
         Interlocked.Increment(ref _previewGeneration);
+        _currentView?.ClearPreviewFrame();
         _currentView = null;
+        _renderedInstallationStatus = null;
+        _renderedActivityState = null;
         _previewRequested = false;
         IPhoneWebcamPreviewSession? preview = Interlocked.Exchange(ref _preview, null);
         lock (_previewLock)
         {
-            _pendingFrame?.Dispose();
-            _pendingFrame = null;
+            ClearPendingPreviewFrame();
         }
         return preview;
     }
@@ -445,10 +498,17 @@ internal sealed class PhoneWebcamPageController : IDisposable
         StopPreview();
     }
 
-    private void RestartPreview()
+    private void RetryPreview(PhoneWebcamPageView view)
     {
-        StopPreview();
-        _refresh();
+        if (_currentView != view || _preview is not null || _previewRequested ||
+            !_phoneWebcam.Status.IsInstalled || _phoneWebcam.Activity.State != "streaming")
+        {
+            return;
+        }
+
+        view.ShowOpeningPreview();
+        _previewRequested = true;
+        TryStartPreview();
     }
 
     private void TryStartPreview()
@@ -518,11 +578,11 @@ internal sealed class PhoneWebcamPageController : IDisposable
 
         try
         {
-            if (queued is not null &&
-                queued.Generation == Volatile.Read(ref _previewGeneration) &&
+            if (queued is { } current &&
+                current.Generation == Volatile.Read(ref _previewGeneration) &&
                 _currentView is not null)
             {
-                _currentView.SetPreviewFrame(queued.Frame);
+                _currentView.SetPreviewFrame(current.Frame);
             }
         }
         finally
@@ -550,10 +610,15 @@ internal sealed class PhoneWebcamPageController : IDisposable
     {
         lock (_previewLock)
         {
-            _pendingFrame?.Dispose();
-            _pendingFrame = null;
+            ClearPendingPreviewFrame();
             Interlocked.Exchange(ref _renderQueued, 0);
         }
+    }
+
+    private void ClearPendingPreviewFrame()
+    {
+        _pendingFrame?.Dispose();
+        _pendingFrame = null;
     }
 
     private void ReportPreviewFailure(int generation, string message)
@@ -570,7 +635,7 @@ internal sealed class PhoneWebcamPageController : IDisposable
             }
 
             Interlocked.Increment(ref _previewGeneration);
-            DiscardPendingPreviewFrame();
+            lock (_previewLock) ClearPendingPreviewFrame();
             BeginPreviewRetirement(Interlocked.Exchange(ref _preview, null));
             _currentView.ShowPreviewFailure(message);
         });
@@ -592,37 +657,45 @@ internal sealed class PhoneWebcamPageController : IDisposable
             }
 
             PhoneWebcamFeatureStatus status = _phoneWebcam.Status;
-            if (wasStreaming && status.IsInstalled && _phoneWebcam.Activity.State == "streaming" &&
-                (_preview is not null || _previewRequested))
+            PhoneWebcamActivity activity = _phoneWebcam.Activity;
+            if (wasStreaming && status.IsInstalled && activity.State == "streaming" &&
+                _renderedActivityState == "streaming")
             {
-                RenderSessionStatus(view, status);
-                if (!CanTestAudio()) StopAudioMonitor();
-                RenderMicrophoneSetup(view);
+                RenderSessionStatus(view, status, activity);
+                RenderAudioCapability(view);
                 return;
             }
-            _refresh();
-        });
-    }
-
-    private void OnStatusChanged(object? sender, EventArgs args)
-    {
-        if (_owner.Dispatcher.HasShutdownStarted || _currentView is null)
-        {
-            return;
-        }
-
-        _owner.Dispatcher.BeginInvoke(() =>
-        {
-            if (_currentView is not null)
+            if (_renderedActivityState != activity.State || (!wasStreaming && activity.State == "streaming"))
             {
                 _refresh();
             }
         });
     }
 
-    private string DescribeActivity()
+    private void OnStatusChanged(object? sender, EventArgs args)
     {
-        PhoneWebcamActivity activity = _phoneWebcam.Activity;
+        if (_owner.Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        _owner.Dispatcher.BeginInvoke(() =>
+        {
+            if (_currentView is not { } view) return;
+
+            if (_renderedInstallationStatus != _phoneWebcam.Status)
+            {
+                _refresh();
+            }
+            else
+            {
+                RenderAudioCapability(view);
+            }
+        });
+    }
+
+    private static string DescribeActivity(PhoneWebcamActivity activity)
+    {
         return activity.State switch
         {
             "connecting" => "Connecting",
@@ -633,9 +706,12 @@ internal sealed class PhoneWebcamPageController : IDisposable
         };
     }
 
-    private void RenderSessionStatus(PhoneWebcamPageView view, PhoneWebcamFeatureStatus status)
+    private static void RenderSessionStatus(
+        PhoneWebcamPageView view,
+        PhoneWebcamFeatureStatus status,
+        PhoneWebcamActivity activity)
     {
-        string sessionStatus = status.IsInstalled ? DescribeActivity() : status.Message;
+        string sessionStatus = status.IsInstalled ? DescribeActivity(activity) : status.Message;
         view.SessionStatusText.Text = sessionStatus;
         view.SessionStatusText.Visibility = string.IsNullOrWhiteSpace(sessionStatus)
             ? Visibility.Collapsed
@@ -654,7 +730,7 @@ internal sealed class PhoneWebcamPageController : IDisposable
         _ => "Unavailable"
     };
 
-    private sealed record QueuedPreviewFrame(int Generation, PhoneWebcamPreviewFrame Frame) : IDisposable
+    private readonly record struct QueuedPreviewFrame(int Generation, PhoneWebcamPreviewFrame Frame) : IDisposable
     {
         public void Dispose() => Frame.Dispose();
     }

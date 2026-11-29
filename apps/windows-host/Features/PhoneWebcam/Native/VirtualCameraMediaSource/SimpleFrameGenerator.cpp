@@ -2,6 +2,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "pch.h"
+#include <new>
 
 namespace
 {
@@ -14,6 +15,7 @@ namespace
     constexpr DWORD FrameHeight = 1080;
     constexpr DWORD FrameBytes = FrameWidth * FrameHeight * 3 / 2;
     constexpr DWORD ReconnectDelayMilliseconds = 250;
+    constexpr DWORD RecordTransferTimeoutMilliseconds = 3000;
 
     DWORD ReadUInt32(const BYTE* value)
     {
@@ -46,7 +48,13 @@ namespace
 SimpleFrameGenerator::SimpleFrameGenerator()
 {
     m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (m_stopEvent == nullptr)
+    {
+        m_eventError = HRESULT_FROM_WIN32(GetLastError());
+        return;
+    }
     m_ioEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (m_ioEvent == nullptr) m_eventError = HRESULT_FROM_WIN32(GetLastError());
 }
 
 SimpleFrameGenerator::~SimpleFrameGenerator()
@@ -58,15 +66,42 @@ SimpleFrameGenerator::~SimpleFrameGenerator()
     if (m_stopEvent != nullptr) CloseHandle(m_stopEvent);
 }
 
-HRESULT SimpleFrameGenerator::Initialize(_In_ IMFMediaType* mediaType)
+HRESULT SimpleFrameGenerator::ValidateMediaType(_In_ IMFMediaType* mediaType)
 {
     RETURN_HR_IF_NULL(E_INVALIDARG, mediaType);
-    RETURN_HR_IF(E_OUTOFMEMORY, m_stopEvent == nullptr || m_ioEvent == nullptr);
-    RETURN_IF_FAILED(mediaType->GetGUID(MF_MT_SUBTYPE, &m_subType));
-    RETURN_HR_IF(MF_E_UNSUPPORTED_FORMAT, m_subType != MFVideoFormat_NV12);
-    RETURN_IF_FAILED(MFGetAttributeSize(mediaType, MF_MT_FRAME_SIZE, &m_width, &m_height));
-    RETURN_HR_IF(MF_E_INVALIDMEDIATYPE, m_width != FrameWidth || m_height != FrameHeight);
-    if (!m_reader.joinable()) m_reader = std::thread([this]() { RunPipeReader(); });
+    GUID majorType, subtype;
+    RETURN_IF_FAILED(mediaType->GetGUID(MF_MT_MAJOR_TYPE, &majorType));
+    RETURN_HR_IF(MF_E_INVALIDMEDIATYPE, majorType != MFMediaType_Video);
+    RETURN_IF_FAILED(mediaType->GetGUID(MF_MT_SUBTYPE, &subtype));
+    RETURN_HR_IF(MF_E_UNSUPPORTED_FORMAT, subtype != MFVideoFormat_NV12);
+    UINT32 width, height;
+    RETURN_IF_FAILED(MFGetAttributeSize(mediaType, MF_MT_FRAME_SIZE, &width, &height));
+    RETURN_HR_IF(MF_E_INVALIDMEDIATYPE, width != FrameWidth || height != FrameHeight);
+    UINT32 rateNumerator, rateDenominator;
+    RETURN_IF_FAILED(MFGetAttributeRatio(mediaType, MF_MT_FRAME_RATE, &rateNumerator, &rateDenominator));
+    RETURN_HR_IF(MF_E_INVALIDMEDIATYPE, rateDenominator == 0 ||
+        rateNumerator != 30ull * rateDenominator);
+    return S_OK;
+}
+
+HRESULT SimpleFrameGenerator::Start()
+{
+    RETURN_IF_FAILED(m_eventError);
+    if (!m_reader.joinable())
+    {
+        try
+        {
+            m_reader = std::thread([this]() { RunPipeReader(); });
+        }
+        catch (const std::system_error&)
+        {
+            return HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES);
+        }
+        catch (const std::bad_alloc&)
+        {
+            return E_OUTOFMEMORY;
+        }
+    }
     return S_OK;
 }
 
@@ -105,7 +140,9 @@ void SimpleFrameGenerator::RunPipeReader()
 {
     while (!m_stop)
     {
-        HANDLE pipe = CreateFileW(PipePath, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        // The host checks the Frame Server identity and does not need its privileges.
+        HANDLE pipe = CreateFileW(PipePath, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
         if (pipe != INVALID_HANDLE_VALUE)
         {
             if (!m_stop && VerifyServer(pipe)) ReadConnection(pipe);
@@ -122,26 +159,26 @@ void SimpleFrameGenerator::ReadConnection(HANDLE pipe)
     operation.hEvent = m_ioEvent;
     DWORD written = 0;
     const BOOL completed = WriteFile(pipe, handshake, sizeof(handshake), nullptr, &operation);
-    if (CompleteIo(pipe, operation, completed, written) &&
+    if (CompleteIo(pipe, operation, completed, written, RecordTransferTimeoutMilliseconds) &&
         written == sizeof(handshake))
     {
         while (!m_stop && ReadFrame(pipe)) { }
     }
 
     std::lock_guard guard(m_frameLock);
-    m_latestFrame.clear();
+    m_hasFrame = false;
     m_latestSequence = 0;
 }
 
 bool SimpleFrameGenerator::ReadFrame(HANDLE pipe)
 {
     BYTE header[HeaderBytes]{};
-    if (!ReadExact(pipe, header, HeaderBytes)) return false;
+    if (!ReadExact(pipe, header, HeaderBytes, true)) return false;
     if (ReadUInt32(header + 4) != ProtocolVersion) return false;
     if (memcmp(header, "VAWC", 4) == 0)
     {
         std::lock_guard guard(m_frameLock);
-        m_latestFrame.clear();
+        m_hasFrame = false;
         return true;
     }
     if (memcmp(header, "VAWF", 4) != 0 ||
@@ -152,11 +189,12 @@ bool SimpleFrameGenerator::ReadFrame(HANDLE pipe)
     }
     const uint64_t sequence = ReadUInt64(header + 8);
     if (sequence == 0 || sequence <= m_latestSequence) return false;
-    m_readFrame.resize(FrameBytes);
-    if (!ReadExact(pipe, m_readFrame.data(), FrameBytes)) return false;
+    if (!m_readFrame) m_readFrame.reset(new (std::nothrow) BYTE[FrameBytes]);
+    if (!m_readFrame || !ReadExact(pipe, m_readFrame.get(), FrameBytes)) return false;
     {
         std::lock_guard guard(m_frameLock);
         m_latestFrame.swap(m_readFrame);
+        m_hasFrame = true;
         m_latestSequence = sequence;
     }
     return true;
@@ -174,51 +212,57 @@ bool SimpleFrameGenerator::VerifyServer(HANDLE pipe) const
         CloseHandle(process);
         return false;
     }
+    alignas(TOKEN_USER) BYTE tokenBuffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD tokenBytes = 0;
-    GetTokenInformation(token, TokenUser, nullptr, 0, &tokenBytes);
-    std::vector<BYTE> tokenBuffer(tokenBytes);
-    const bool readToken = tokenBytes != 0 && GetTokenInformation(token, TokenUser, tokenBuffer.data(), tokenBytes, &tokenBytes);
+    const bool readToken = GetTokenInformation(token, TokenUser, tokenBuffer, sizeof(tokenBuffer), &tokenBytes);
     CloseHandle(token);
     CloseHandle(process);
     if (!readToken) return false;
 
     wchar_t ownerSid[184]{};
     DWORD ownerBytes = sizeof(ownerSid);
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, OwnerKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
-    DWORD type = 0;
-    const LSTATUS readOwner = RegQueryValueExW(key, L"OwnerSid", nullptr, &type, reinterpret_cast<BYTE*>(ownerSid), &ownerBytes);
-    RegCloseKey(key);
-    if (readOwner != ERROR_SUCCESS || type != REG_SZ) return false;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, OwnerKey, L"OwnerSid", RRF_RT_REG_SZ, nullptr,
+        ownerSid, &ownerBytes) != ERROR_SUCCESS) return false;
     PSID expectedSid = nullptr;
     if (!ConvertStringSidToSidW(ownerSid, &expectedSid)) return false;
-    const bool matches = EqualSid(reinterpret_cast<TOKEN_USER*>(tokenBuffer.data())->User.Sid, expectedSid) != FALSE;
+    const bool matches = EqualSid(reinterpret_cast<TOKEN_USER*>(tokenBuffer)->User.Sid, expectedSid) != FALSE;
     LocalFree(expectedSid);
     return matches;
 }
 
-bool SimpleFrameGenerator::ReadExact(HANDLE pipe, BYTE* destination, DWORD length) const
+bool SimpleFrameGenerator::ReadExact(HANDLE pipe, BYTE* destination, DWORD length, bool allowIdle) const
 {
+    ULONGLONG deadline = GetTickCount64() + RecordTransferTimeoutMilliseconds;
     DWORD offset = 0;
     while (offset < length && !m_stop)
     {
+        const ULONGLONG now = GetTickCount64();
+        if (!allowIdle && now >= deadline) return false;
+        const DWORD timeout = allowIdle ? INFINITE : static_cast<DWORD>(deadline - now);
         OVERLAPPED operation{};
         operation.hEvent = m_ioEvent;
         DWORD read = 0;
         const BOOL completed = ReadFile(pipe, destination + offset, length - offset, nullptr, &operation);
-        if (!CompleteIo(pipe, operation, completed, read) || read == 0) return false;
+        if (!CompleteIo(pipe, operation, completed, read, timeout) || read == 0) return false;
+        if (allowIdle)
+        {
+            // The server can sit idle without an active phone. Only incomplete
+            // records and their payloads need a transfer deadline.
+            allowIdle = false;
+            deadline = GetTickCount64() + RecordTransferTimeoutMilliseconds;
+        }
         offset += read;
     }
     return !m_stop && offset == length;
 }
 
-bool SimpleFrameGenerator::CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL completed, DWORD& transferred) const
+bool SimpleFrameGenerator::CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL completed, DWORD& transferred, DWORD timeout) const
 {
     if (!completed)
     {
         if (GetLastError() != ERROR_IO_PENDING) return false;
         const HANDLE events[] = { m_stopEvent, operation.hEvent };
-        if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+        if (WaitForMultipleObjects(2, events, FALSE, timeout) != WAIT_OBJECT_0 + 1)
         {
             CancelIoEx(pipe, &operation);
             // Cancellation must finish before the request and its buffer leave scope.
@@ -232,16 +276,16 @@ bool SimpleFrameGenerator::CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL c
 bool SimpleFrameGenerator::CopyLatestFrame(BYTE* buffer, LONG pitch)
 {
     std::lock_guard guard(m_frameLock);
-    if (m_latestFrame.size() != FrameBytes) return false;
+    if (!m_hasFrame) return false;
     if (pitch == static_cast<LONG>(FrameWidth))
     {
-        memcpy(buffer, m_latestFrame.data(), FrameBytes);
+        memcpy(buffer, m_latestFrame.get(), FrameBytes);
         return true;
     }
     for (DWORD row = 0; row < FrameHeight; ++row)
-        memcpy(buffer + row * pitch, m_latestFrame.data() + row * FrameWidth, FrameWidth);
+        memcpy(buffer + row * pitch, m_latestFrame.get() + row * FrameWidth, FrameWidth);
     BYTE* destinationUv = buffer + static_cast<size_t>(pitch) * FrameHeight;
-    const BYTE* sourceUv = m_latestFrame.data() + FrameWidth * FrameHeight;
+    const BYTE* sourceUv = m_latestFrame.get() + FrameWidth * FrameHeight;
     for (DWORD row = 0; row < FrameHeight / 2; ++row)
         memcpy(destinationUv + row * pitch, sourceUv + row * FrameWidth, FrameWidth);
     return true;

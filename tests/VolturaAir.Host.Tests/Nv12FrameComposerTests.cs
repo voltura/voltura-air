@@ -58,6 +58,31 @@ public sealed class Nv12FrameComposerTests
         Assert.Equal([128, 128, 52, 53, 128, 128, 128, 128], result.AsSpan(32, 8).ToArray());
     }
 
+    [Theory]
+    [InlineData(2148, 2, 1920, 2)]
+    [InlineData(2, 2140, 2, 1080)]
+    public void DownscalingUsesEveryPixelAlongTheLimitingDimension(
+        int sourceWidth, int sourceHeight, int targetWidth, int targetHeight)
+    {
+        byte[] source = new byte[sourceWidth * sourceHeight * 3 / 2];
+        Array.Fill(source, (byte)201);
+        byte[] result = new byte[targetWidth * targetHeight * 3 / 2];
+        Nv12FrameComposer.FitIntoCanvas(
+            source, sourceWidth, sourceHeight, sourceWidth, 0, 0, sourceHeight, result, targetWidth, targetHeight);
+
+        Assert.All(result, value => Assert.Equal(201, value));
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue - 1, 0, 2)]
+    [InlineData(0, int.MaxValue - 1, 2)]
+    [InlineData(0, 0, 3)]
+    public void RejectsOverflowingAperturesAndIncompleteChromaRows(int left, int top, int bufferHeight)
+    {
+        Assert.Throws<ArgumentException>(() =>
+            Nv12FrameComposer.FitIntoCanvas(new byte[12], 2, 2, 2, left, top, bufferHeight, new byte[6], 2, 2));
+    }
+
     [Fact]
     public void ExcludesCodecPaddingFromVisibleFrame()
     {

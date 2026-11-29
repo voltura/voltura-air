@@ -237,6 +237,132 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public async Task TheFirstKeyFrameCanArriveWhileThePeerAppliesTheAnswer()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        const uint firstTimestamp = 123;
+        byte[] keyframe = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        FakePhoneWebcamPeer? peer = null;
+        peer = new FakePhoneWebcamPeer(applyAnswer: _ => peer!.CaptureReceiver()(keyframe, firstTimestamp, false));
+        var feature = new InstalledPhoneWebcamFeature();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: feature, phoneWebcamPeerFactory: new FakePhoneWebcamPeerFactory(peer));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+
+        const string operationId = "first-key-frame-during-answer";
+        await CompleteSessionAsync(control, key, operationId);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Equal((ulong)firstTimestamp, await feature.PublishedVideo.Reader.ReadAsync(deadline.Token));
+
+        peer.Stop();
+        peer.Stop();
+        JsonElement ended = await ReceiveUntilTypeAsync(control, "phone.webcam.ended");
+        Assert.Equal(operationId, ended.GetProperty("operationId").GetString());
+        Assert.Equal("transport-lost", ended.GetProperty("reason").GetString());
+        Assert.True(peer.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AResultThatCannotReachTheSocketReleasesItsWebcamOperation(bool answering)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        using var store = new TempPairingStore();
+        using var identity = ScreenViewHostIdentity.CreateEphemeral();
+        var manager = new PairingManager(store.Store, identity);
+        using var key = new PairingTestKey();
+        const string clientId = "client-webcam";
+        const string operationId = "webcam-result-no-recipient";
+        Assert.True(manager.AcceptPairing(clientId, "Test phone", manager.CreatePairingToken(),
+            reconnectPublicKey: key.PublicKey).Accepted);
+        var feature = new InstalledPhoneWebcamFeature();
+        var status = new HostStatusPayloadFactory(manager, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!, null!, null!, getPhoneWebcamStatus: () => feature.Status);
+        var peer = new FakePhoneWebcamPeer();
+        var coordinator = new PhoneWebcamCoordinator(manager, status, feature, new QueuePhoneWebcamPeerFactory(peer));
+        using var transport = new WebSocketTransport();
+        await using var handler = new PhoneWebcamCommandHandler(
+            coordinator, transport, _ => Task.FromResult<RelayTurnConfiguration?>(null), new RecordingAppLog());
+        using WebSocket socket = WebSocket.CreateFromStream(Stream.Null, true, null, Timeout.InfiniteTimeSpan);
+        var terminal = new TaskCompletionSource<PhoneWebcamActivityChangedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.Ended += (_, args) => terminal.TrySetResult(args);
+        string signature = key.SignPayload(PhoneWebcamCoordinator.StartTranscript(clientId, operationId, 1920, 1080, 30, false));
+
+        // The registry can retire the socket before its outstanding start or answer result is written.
+        long? previousGeneration = null;
+        if (answering)
+        {
+            PhoneWebcamStartResult offer = await coordinator.StartAsync(socket, clientId, operationId, 1920, 1080, 30, false,
+                signature, null, CancellationToken.None);
+            Assert.True(offer.Succeeded);
+            previousGeneration = offer.SessionGeneration;
+            Assert.NotNull(previousGeneration);
+            signature = key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(clientId, operationId,
+                HashSdp(offer.OfferSdp!), HashSdp(FakePhoneWebcamPeer.Answer)));
+            await handler.AnswerAsync(socket, clientId, operationId, FakePhoneWebcamPeer.Answer, signature, CancellationToken.None);
+        }
+        else
+        {
+            await handler.StartAsync(socket, clientId, operationId, 1920, 1080, 30, false, signature, CancellationToken.None);
+        }
+
+        PhoneWebcamActivityChangedEventArgs ended = await terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(operationId, ended.OperationId);
+        Assert.Equal("connection-lost", ended.State);
+        Assert.True(peer.Disposed);
+
+        signature = key.SignPayload(PhoneWebcamCoordinator.StartTranscript(clientId, operationId, 1920, 1080, 30, false));
+        Assert.True((await coordinator.StartAsync(socket, clientId, operationId, 1920, 1080, 30, false,
+            signature, null, CancellationToken.None)).Succeeded);
+        if (previousGeneration is { } retired)
+            Assert.False(await coordinator.StopAsync(clientId, "connection-lost", socket, retired));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LosingTheFramePipeDuringNegotiationRejectsTheOperation(bool duringAnswer)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var feature = new InstalledPhoneWebcamFeature();
+        var unavailable = new PhoneWebcamFeatureStatus(PhoneWebcamFeatureState.Removing, "Removing.");
+        var peer = new FakePhoneWebcamPeer(
+            createOffer: _ =>
+            {
+                if (!duringAnswer) feature.Status = unavailable;
+                return Task.FromResult(FakePhoneWebcamPeer.Offer);
+            },
+            applyAnswer: _ => feature.Status = unavailable);
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: feature, phoneWebcamPeerFactory: new FakePhoneWebcamPeerFactory(peer));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+
+        const string operationId = "webcam-removal-during-negotiation";
+        JsonElement result = await StartAsync(control, key, operationId);
+        if (duringAnswer)
+        {
+            string offerHash = HashSdp(result.GetProperty("offerSdp").GetString()!);
+            result = await SendUntilTypeAsync(control, new
+            {
+                type = "phone.webcam.answer",
+                operationId,
+                answerSdp = FakePhoneWebcamPeer.Answer,
+                clientSignature = key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(
+                    "client-webcam", operationId, offerHash, HashSdp(FakePhoneWebcamPeer.Answer)))
+            }, "phone.webcam.answer.result");
+        }
+
+        Assert.False(result.GetProperty("succeeded").GetBoolean());
+        Assert.Equal("permission-denied", result.GetProperty("code").GetString());
+        Assert.True(peer.Disposed);
+    }
+
+    [Fact]
     public async Task SilentVideoRequestsAKeyFrameAndEndsOnlyIfDecodedFramesDoNotReturn()
     {
         AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
@@ -301,6 +427,72 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         Assert.Equal("webrtc-unavailable", failed.GetProperty("code").GetString());
         Assert.True(timedOut.Disposed);
         await CompleteSessionAsync(control, key, "after-slow-offer");
+        Assert.False(replacement.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OfferExpiryUsesElapsedTimeEvenWhenTheSystemClockChanges(bool delayPastDeadline)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var time = new WebcamTimeProvider();
+        var peer = new FakePhoneWebcamPeer();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: new InstalledPhoneWebcamFeature(),
+            phoneWebcamPeerFactory: new FakePhoneWebcamPeerFactory(peer),
+            phoneWebcamTimeProvider: time);
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+
+        const string operationId = "offer-across-clock-change";
+        JsonElement start = await StartAsync(control, key, operationId);
+        string offerHash = HashSdp(start.GetProperty("offerSdp").GetString()!);
+        time.UtcOffset = TimeSpan.FromHours(delayPastDeadline ? -1 : 1);
+        if (delayPastDeadline)
+            time.AdvanceTimestamp(TimeSpan.FromSeconds(21));
+        JsonElement answer = await SendUntilTypeAsync(control, new
+        {
+            type = "phone.webcam.answer",
+            operationId,
+            answerSdp = FakePhoneWebcamPeer.Answer,
+            clientSignature = key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(
+                "client-webcam", operationId, offerHash, HashSdp(FakePhoneWebcamPeer.Answer)))
+        }, "phone.webcam.answer.result");
+
+        Assert.Equal(!delayPastDeadline, answer.GetProperty("succeeded").GetBoolean());
+        Assert.Equal(delayPastDeadline, peer.Disposed);
+    }
+
+    [Fact]
+    public async Task UnexpectedAnswerFailureDisposesThePeerAndAllowsRetry()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var broken = new FakePhoneWebcamPeer(applyAnswer: _ => throw new EntryPointNotFoundException("Injected native error."));
+        var replacement = new FakePhoneWebcamPeer();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: new InstalledPhoneWebcamFeature(),
+            phoneWebcamPeerFactory: new QueuePhoneWebcamPeerFactory(broken, replacement));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+
+        const string operationId = "unexpected-answer-failure";
+        JsonElement start = await StartAsync(control, key, operationId);
+        string offerHash = HashSdp(start.GetProperty("offerSdp").GetString()!);
+        JsonElement answer = await SendUntilTypeAsync(control, new
+        {
+            type = "phone.webcam.answer",
+            operationId,
+            answerSdp = FakePhoneWebcamPeer.Answer,
+            clientSignature = key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(
+                "client-webcam", operationId, offerHash, HashSdp(FakePhoneWebcamPeer.Answer)))
+        }, "phone.webcam.answer.result");
+
+        Assert.Equal("webrtc-unavailable", answer.GetProperty("code").GetString());
+        Assert.True(broken.Disposed);
+        await CompleteSessionAsync(control, key, "after-unexpected-answer-failure");
         Assert.False(replacement.Disposed);
     }
 
@@ -375,6 +567,63 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         finally
         {
             releaseCreation.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThrowingCancellationCallbackCannotInterruptPeerRetirement(bool hostStop)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callbackFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var broken = new FakePhoneWebcamPeer(createOffer: async cancellationToken =>
+        {
+            Task<string> wait = held.Task.WaitAsync(cancellationToken);
+            using var registered = cancellationToken.Register(() =>
+            {
+                callbackFailed.TrySetResult();
+                throw new InvalidOperationException("Injected cancellation callback failure.");
+            });
+            entered.TrySetResult();
+            return await wait;
+        });
+        var replacement = new FakePhoneWebcamPeer();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: new InstalledPhoneWebcamFeature(),
+            phoneWebcamPeerFactory: new QueuePhoneWebcamPeerFactory(broken, replacement));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        try
+        {
+            await PairAsync(control, fixture.Manager, key);
+            await SendAsync(control, CreateStartRequest(key, "webcam-cancellation-failure"));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (hostStop)
+            {
+                await fixture.WebHost.StopPhoneWebcamFromHostAsync("client-webcam").WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.False((await ReceiveUntilTypeAsync(control, "phone.webcam.start.result")).GetProperty("succeeded").GetBoolean());
+            }
+            else
+            {
+                JsonElement stop = await SendUntilTypeAsync(control, new
+                {
+                    type = "phone.webcam.stop",
+                    operationId = "webcam-cancel-stop"
+                }, "phone.webcam.stop.result");
+                Assert.True(stop.GetProperty("succeeded").GetBoolean());
+            }
+
+            Assert.True(callbackFailed.Task.IsCompletedSuccessfully);
+            Assert.True(broken.Disposed);
+            await CompleteSessionAsync(control, key, "webcam-after-cancellation-failure");
+            Assert.False(replacement.Disposed);
+        }
+        finally
+        {
+            held.TrySetResult(FakePhoneWebcamPeer.Offer);
         }
     }
 
@@ -830,6 +1079,115 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyMicrophoneOffersWaitForThePreviousAudioDeviceToRetire(bool replacementUsesMicrophone)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        using var store = new TempPairingStore();
+        using var identity = ScreenViewHostIdentity.CreateEphemeral();
+        var manager = new PairingManager(store.Store, identity);
+        using var key = new PairingTestKey();
+        const string clientId = "client-webcam";
+        Assert.True(manager.AcceptPairing(clientId, "Test phone", manager.CreatePairingToken(),
+            reconnectPublicKey: key.PublicKey).Accepted);
+        var feature = new InstalledPhoneWebcamFeature();
+        var status = new HostStatusPayloadFactory(manager, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!, null!, null!, getPhoneWebcamStatus: () => feature.Status);
+        var audioTarget = new PhoneWebcamAudioTarget(() => [new("cable", true, "CABLE Input", "VB-Audio Virtual Cable")]);
+        Assert.True(audioTarget.Refresh().IsReady);
+        var releaseAudio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audioRetiring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePeer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldPeer = new FakePhoneWebcamPeer(dispose: async () => await releasePeer.Task);
+        var devices = new WebcamMicrophoneDevices(() =>
+        {
+            audioRetiring.TrySetResult();
+            return new ValueTask(releaseAudio.Task);
+        });
+        await using var coordinator = new PhoneWebcamCoordinator(manager, status, feature,
+            new QueuePhoneWebcamPeerFactory(oldPeer), audioTarget, audioDevices: devices);
+        var owner = new object();
+        const string first = "first-microphone";
+        const string second = "replacement-webcam";
+        Assert.True((await Answer(first, await Start(first, true))).Succeeded);
+        Assert.Equal(1, devices.Opened);
+        Task retiring = coordinator.StopAsync(clientId);
+        try
+        {
+            await audioRetiring.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<PhoneWebcamStartResult> next = Start(second, replacementUsesMicrophone);
+            if (replacementUsesMicrophone)
+            {
+                Assert.False(next.IsCompleted);
+                Assert.Equal(1, devices.Opened);
+                releaseAudio.TrySetResult();
+            }
+
+            Assert.True((await Answer(second, await next.WaitAsync(TimeSpan.FromSeconds(5)))).Succeeded);
+            Assert.Equal(replacementUsesMicrophone ? 2 : 1, devices.Opened);
+            Assert.False(oldPeer.Disposed);
+            if (!replacementUsesMicrophone)
+                Assert.False(releaseAudio.Task.IsCompleted);
+        }
+        finally
+        {
+            releaseAudio.TrySetResult();
+            releasePeer.TrySetResult();
+        }
+        await retiring.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Task<PhoneWebcamStartResult> Start(string operationId, bool microphone) =>
+            coordinator.StartAsync(owner, clientId, operationId, 1920, 1080, 30, microphone,
+                key.SignPayload(PhoneWebcamCoordinator.StartTranscript(clientId, operationId, 1920, 1080, 30, microphone)),
+                null, CancellationToken.None);
+
+        Task<PhoneWebcamOperationResult> Answer(string operationId, PhoneWebcamStartResult offer)
+        {
+            Assert.True(offer.Succeeded);
+            return coordinator.CompleteAnswerAsync(owner, clientId, operationId, FakePhoneWebcamPeer.Answer,
+                key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(clientId, operationId,
+                    HashSdp(offer.OfferSdp!), HashSdp(FakePhoneWebcamPeer.Answer))));
+        }
+    }
+
+    [Fact]
+    public async Task ARefusedAnswerFromAnOldSocketCannotStopTheCurrentSession()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        using var store = new TempPairingStore();
+        using var identity = ScreenViewHostIdentity.CreateEphemeral();
+        var manager = new PairingManager(store.Store, identity);
+        using var key = new PairingTestKey();
+        const string clientId = "client-webcam";
+        Assert.True(manager.AcceptPairing(clientId, "Test phone", manager.CreatePairingToken(),
+            reconnectPublicKey: key.PublicKey).Accepted);
+        var feature = new InstalledPhoneWebcamFeature();
+        var unavailable = new PhoneWebcamFeatureStatus(PhoneWebcamFeatureState.Removing, "Removing.");
+        int denyNextStatus = 0;
+        var status = new HostStatusPayloadFactory(manager, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!, null!, null!, getPhoneWebcamStatus: () =>
+                Interlocked.Exchange(ref denyNextStatus, 0) == 1 ? unavailable : feature.Status);
+        var peer = new FakePhoneWebcamPeer();
+        await using var coordinator = new PhoneWebcamCoordinator(manager, status, feature, new FakePhoneWebcamPeerFactory(peer));
+        var owner = new object();
+        const string operationId = "current-webcam";
+        PhoneWebcamStartResult offer = await coordinator.StartAsync(owner, clientId, operationId, 1920, 1080, 30, false,
+            key.SignPayload(PhoneWebcamCoordinator.StartTranscript(clientId, operationId, 1920, 1080, 30, false)),
+            null, CancellationToken.None);
+        Assert.True(offer.Succeeded);
+        Assert.True((await coordinator.CompleteAnswerAsync(owner, clientId, operationId, FakePhoneWebcamPeer.Answer,
+            key.SignPayload(PhoneWebcamCoordinator.AnswerTranscript(clientId, operationId,
+                HashSdp(offer.OfferSdp!), HashSdp(FakePhoneWebcamPeer.Answer))))).Succeeded);
+
+        Volatile.Write(ref denyNextStatus, 1);
+        PhoneWebcamOperationResult oldResult = await coordinator.CompleteAnswerAsync(
+            new object(), clientId, "old-webcam", FakePhoneWebcamPeer.Answer, "unused-proof");
+        Assert.Equal("permission-denied", oldResult.Code);
+        Assert.False(peer.Disposed);
+    }
+
     private static object CreateStartRequest(PairingTestKey reconnectKey, string operationId) =>
         new
         {
@@ -944,12 +1302,35 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
                 PublishedVideo.Writer.TryWrite(frame.SourceTimestamp90Khz);
             }
         }
-        public PhoneWebcamFeatureStatus Status { get; } = new(PhoneWebcamFeatureState.Installed, "Installed.");
+        public PhoneWebcamFeatureStatus Status { get; set; } = new(PhoneWebcamFeatureState.Installed, "Installed.");
         public PhoneWebcamActivity Activity { get; } = new("idle");
         public event EventHandler? ActivityChanged { add { } remove { } }
         public event EventHandler? StatusChanged { add { } remove { } }
         public Task<PhoneWebcamFeatureStatus> EnableAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<PhoneWebcamFeatureStatus> RemoveAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status);
+    }
+
+    private sealed class WebcamMicrophoneDevices(Func<ValueTask> retireFirst) : IPhoneWebcamAudioDeviceFactory
+    {
+        private int _opened;
+        internal int Opened => Volatile.Read(ref _opened);
+
+        public Task<IPhoneWebcamAudioPlayer> CreateCablePlayerAsync(
+            IPhoneWebcamAudioTarget target, NAudio.Wave.IWaveProvider source) =>
+            Task.FromResult<IPhoneWebcamAudioPlayer>(new Player(Interlocked.Increment(ref _opened) == 1 ? retireFirst : null));
+
+        public Task<IPhoneWebcamAudioRecorder> CreateCableRecorderAsync() => throw new NotSupportedException();
+
+        public Task<IPhoneWebcamAudioPlayer> CreateDefaultPlayerAsync(NAudio.Wave.IWaveProvider source) =>
+            throw new NotSupportedException();
+
+        private sealed class Player(Func<ValueTask>? retire) : IPhoneWebcamAudioPlayer
+        {
+            public event EventHandler<PhoneWebcamAudioStoppedEventArgs>? Stopped { add { } remove { } }
+            public void Play() { }
+            public void Stop() { }
+            public ValueTask DisposeAsync() => retire?.Invoke() ?? ValueTask.CompletedTask;
+        }
     }
 
     private sealed class SuccessfulPhoneWebcamSetup : IPhoneWebcamSetup
@@ -1067,6 +1448,8 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         internal bool TimerDisposed => _timer?.Disposed == true;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + UtcOffset;
+        internal TimeSpan UtcOffset { get; set; }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -1076,9 +1459,11 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
             return timer;
         }
 
+        internal void AdvanceTimestamp(TimeSpan time) => Interlocked.Add(ref _timestamp, time.Ticks);
+
         internal void Advance(TimeSpan time)
         {
-            Interlocked.Add(ref _timestamp, time.Ticks);
+            AdvanceTimestamp(time);
             _timer?.Tick();
         }
 

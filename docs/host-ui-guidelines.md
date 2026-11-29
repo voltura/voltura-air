@@ -112,7 +112,9 @@ streaming, it consumes the registered virtual camera exactly like another
 Windows application and stops that preview on navigation, removal, or shutdown.
 A replacement opens once the previous reader has stopped. Updates to streaming
 dimensions keep the existing preview visible. The page keeps one pending frame
-and skips a draw when the compositor is still using the bitmap.
+and skips a draw when the compositor is still using the bitmap. Retrying the
+camera preview keeps the audio test running. Microphone readiness updates keep
+the camera preview open.
 An active microphone-enabled session exposes one explicit **Test audio** action;
 starting it monitors `CABLE Output` through the default speakers, and stopping,
 navigation, or session teardown releases it. The page warns that audible speakers

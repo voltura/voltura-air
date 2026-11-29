@@ -15,32 +15,18 @@ namespace winrt::WindowsSample::implementation
     HRESULT SimpleMediaSource::Initialize(_In_ IMFAttributes* pAttributes)
     {
         winrt::slim_lock_guard lock(m_Lock);
-
-        if (m_initalized)
-        {
-            return MF_E_ALREADY_INITIALIZED;
-        }
+        RETURN_HR_IF(MF_E_ALREADY_INITIALIZED, m_sourceState != SourceState::Invalid);
 
         RETURN_IF_FAILED(_CreateSourceAttributes(pAttributes));
         RETURN_IF_FAILED(MFCreateEventQueue(&m_spEventQueue));
 
-        m_streamList = wilEx::make_unique_cotaskmem_array<wil::com_ptr_nothrow<SimpleMediaStream>>(NUM_STREAMS);
-        RETURN_IF_NULL_ALLOC(m_streamList.get());
-
-        wil::unique_cotaskmem_array_ptr<wil::com_ptr_nothrow<IMFStreamDescriptor>> streamDescriptorList = wilEx::make_unique_cotaskmem_array<wil::com_ptr_nothrow<IMFStreamDescriptor>>(NUM_STREAMS);
-
-        // This example showcase one stream (i.e. NUM_STREAMS == 1),
-        // it can be extended to multiple streams by changing NUM_STREAMS
-        for (unsigned int i = 0; i < NUM_STREAMS; i++)
-        {
-            auto ptr = winrt::make_self<SimpleMediaStream>();
-            m_streamList[i] = ptr.detach();
-            RETURN_IF_FAILED(m_streamList[i]->Initialize(this, i, MFSampleAllocatorUsage_UsesProvidedAllocator));
-
-            RETURN_IF_FAILED(m_streamList[i]->GetStreamDescriptor(&streamDescriptorList[i]));
-        }
-
-        RETURN_IF_FAILED(MFCreatePresentationDescriptor((DWORD)m_streamList.size(), streamDescriptorList.get(), &m_spPresentationDescriptor));
+        m_stream = winrt::make_self<SimpleMediaStream>();
+        RETURN_IF_FAILED(m_stream->Initialize(this, StreamId, MFSampleAllocatorUsage_UsesProvidedAllocator));
+        wil::com_ptr_nothrow<IMFStreamDescriptor> descriptor;
+        RETURN_IF_FAILED(m_stream->GetStreamDescriptor(&descriptor));
+        IMFStreamDescriptor* descriptors[] = { descriptor.get() };
+        RETURN_IF_FAILED(MFCreatePresentationDescriptor(ARRAYSIZE(descriptors), descriptors, &m_spPresentationDescriptor));
+        RETURN_IF_FAILED(m_spPresentationDescriptor->SelectStream(StreamId));
 
         m_sourceState = SourceState::Stopped;
 
@@ -145,6 +131,8 @@ namespace winrt::WindowsSample::implementation
 
     IFACEMETHODIMP SimpleMediaSource::Pause()
     {
+        winrt::slim_lock_guard lock(m_Lock);
+        RETURN_IF_FAILED(_CheckShutdownRequiresLock());
         // Pause() not required/needed
         return MF_E_INVALID_STATE_TRANSITION;
     }
@@ -165,11 +153,11 @@ namespace winrt::WindowsSample::implementation
             m_spEventQueue.reset();
         }
 
-        for(unsigned int i = 0; i < m_streamList.size(); i++)
+        if (m_stream)
         {
-            m_streamList[i]->Shutdown();
+            auto stream = std::move(m_stream);
+            return stream->Shutdown();
         }
-        m_streamList.reset();
 
         return S_OK;
     }
@@ -193,120 +181,30 @@ namespace winrt::WindowsSample::implementation
             return MF_E_UNSUPPORTED_TIME_FORMAT;
         }
 
-        RETURN_IF_FAILED(_CheckShutdownRequiresLock());
-
-        if (m_sourceState == SourceState::Invalid)
-        {
-            return MF_E_INVALID_STATE_TRANSITION;
-        }
-
-        // This checks the passed in PresentationDescriptor matches the member of streams we
-        // have defined internally and that at least one stream is selected
         DWORD count = 0;
-        wil::unique_prop_variant startTime;
-        RETURN_IF_FAILED(_ValidatePresentationDescriptor(pPresentationDescriptor));
         RETURN_IF_FAILED(pPresentationDescriptor->GetStreamDescriptorCount(&count));
+        RETURN_HR_IF(E_INVALIDARG, count != 1);
+
+        BOOL selected = FALSE;
+        wil::com_ptr_nothrow<IMFStreamDescriptor> streamDescriptor;
+        RETURN_IF_FAILED(pPresentationDescriptor->GetStreamDescriptorByIndex(0, &selected, &streamDescriptor));
+        RETURN_HR_IF(MF_E_INVALIDREQUEST, !selected);
+        DWORD id = 0;
+        RETURN_IF_FAILED(streamDescriptor->GetStreamIdentifier(&id));
+        RETURN_HR_IF(MF_E_NOT_FOUND, id != StreamId);
+
+        wil::com_ptr_nothrow<IMFMediaTypeHandler> handler;
+        wil::com_ptr_nothrow<IMFMediaType> mediaType;
+        RETURN_IF_FAILED(streamDescriptor->GetMediaTypeHandler(&handler));
+        RETURN_IF_FAILED(handler->GetCurrentMediaType(&mediaType));
+        wil::unique_prop_variant startTime;
         RETURN_IF_FAILED(InitPropVariantFromInt64(MFGetSystemTime(), &startTime));
 
-        // Walk the list of streams.
-        // For each selected stream, send the MEUpdatedStream or MENewStream event along
-        // with the MEStreamStarted event.
-        // For each deslectStream, if was selected, stop stream.
-        for (unsigned int i = 0; i < count; i++)
-        {
-            BOOL selected = false;
-            wil::com_ptr_nothrow<IMFStreamDescriptor> streamDesc;
-            RETURN_IF_FAILED(pPresentationDescriptor->GetStreamDescriptorByIndex(
-                i,
-                &selected,
-                &streamDesc));
-
-            DWORD streamId = 0;
-            RETURN_IF_FAILED(streamDesc->GetStreamIdentifier(&streamId));
-
-            DWORD streamIdx = 0;
-            bool wasSelected = false;
-            wil::com_ptr_nothrow<IMFStreamDescriptor> spLocalStreamDescriptor;
-            RETURN_IF_FAILED(_GetStreamDescriptorByStreamId(streamId, &streamIdx, &wasSelected, &spLocalStreamDescriptor));
-
-            if (selected)
-            {
-                // Update our internal PresentationDescriptor
-                RETURN_IF_FAILED(m_spPresentationDescriptor->SelectStream(streamIdx));
-
-                wil::com_ptr_nothrow<IMFMediaTypeHandler> spMTHandler;
-                wil::com_ptr_nothrow<IMFMediaType> spMediaType;
-                RETURN_IF_FAILED(streamDesc->GetMediaTypeHandler(&spMTHandler));
-                RETURN_IF_FAILED(spMTHandler->GetCurrentMediaType(&spMediaType));
-
-                // Send the MEUpdatedStream/MENewStream to our source event queue.
-                wil::com_ptr_nothrow<IUnknown> spunkStream;
-                MediaEventType met = (wasSelected ? MEUpdatedStream : MENewStream);
-                RETURN_IF_FAILED(m_streamList[streamIdx]->QueryInterface(IID_PPV_ARGS(&spunkStream)));
-                RETURN_IF_FAILED(m_spEventQueue->QueueEventParamUnk(
-                    met,
-                    GUID_NULL,
-                    S_OK,
-                    spunkStream.get()));
-
-                // Start Stream will send MEStreamStart event
-                RETURN_IF_FAILED(m_streamList[streamIdx]->Start(spMediaType.get()));
-            }
-            else if(wasSelected)
-            {
-                // stream was previously selected but not selected this time.
-                RETURN_IF_FAILED(m_spPresentationDescriptor->DeselectStream(streamIdx));
-                RETURN_IF_FAILED(m_streamList[streamIdx]->Stop(false));
-            }
-        }
-
-        // Send event that the source started. Include error code in case it failed.
-        RETURN_IF_FAILED(m_spEventQueue->QueueEventParamVar(
-            MESourceStarted,
-            GUID_NULL,
-            S_OK,
-            &startTime));
-
+        const bool wasStarted = m_sourceState == SourceState::Started;
+        RETURN_IF_FAILED(m_stream->Start(mediaType.get(), *m_spEventQueue.get(),
+            wasStarted ? MEUpdatedStream : MENewStream, startTime));
         m_sourceState = SourceState::Started;
-
         return S_OK;
-    }
-
-    _Requires_lock_held_(m_Lock)
-    HRESULT SimpleMediaSource::_GetStreamDescriptorByStreamId(DWORD dwStreamId, DWORD* pdwStreamIdx, bool* pSelected, IMFStreamDescriptor** ppStreamDescriptor)
-    {
-        RETURN_HR_IF_NULL(E_POINTER, ppStreamDescriptor);
-        *ppStreamDescriptor = nullptr;
-
-        RETURN_HR_IF_NULL(E_POINTER, pdwStreamIdx);
-        *pdwStreamIdx = 0;
-
-        RETURN_HR_IF_NULL(E_POINTER, pSelected);
-        *pSelected = false;
-
-        DWORD streamCount = 0;
-        RETURN_IF_FAILED(m_spPresentationDescriptor->GetStreamDescriptorCount(&streamCount));
-        for (unsigned int i = 0; i < streamCount; i++)
-        {
-            wil::com_ptr_nothrow<IMFStreamDescriptor> spStreamDescriptor;
-            BOOL selected = FALSE;
-
-            RETURN_IF_FAILED(m_spPresentationDescriptor->GetStreamDescriptorByIndex(i, &selected, &spStreamDescriptor));
-
-            DWORD id = 0;
-            RETURN_IF_FAILED(spStreamDescriptor->GetStreamIdentifier(&id));
-
-            if (dwStreamId == id)
-            {
-                // Found the streamDescriptor with matching streamId
-                *pdwStreamIdx = i;
-                *pSelected = !!selected;
-                RETURN_IF_FAILED(spStreamDescriptor.copy_to(ppStreamDescriptor));
-                return S_OK;
-            }
-        }
-
-        return MF_E_NOT_FOUND;
     }
 
     IFACEMETHODIMP SimpleMediaSource::Stop()
@@ -319,21 +217,13 @@ namespace winrt::WindowsSample::implementation
         {
             return MF_E_INVALID_STATE_TRANSITION;
         }
-        m_sourceState = SourceState::Stopped;
-
         wil::unique_prop_variant stopTime;
         RETURN_IF_FAILED(InitPropVariantFromInt64(MFGetSystemTime(), &stopTime));
 
-        // Deselect the streams and send the stream stopped events.
-        for (unsigned int i = 0; i < m_streamList.size(); i++)
-        {
-            RETURN_IF_FAILED(m_streamList[i]->Stop(true));
-            RETURN_IF_FAILED(m_spPresentationDescriptor->DeselectStream(i));
-        }
-
-        RETURN_IF_FAILED(m_spEventQueue->QueueEventParamVar(MESourceStopped, GUID_NULL, S_OK, &stopTime));
-
-        return S_OK;
+        const HRESULT stopped = m_stream->Stop(true);
+        m_sourceState = SourceState::Stopped;
+        const HRESULT notified = m_spEventQueue->QueueEventParamVar(MESourceStopped, GUID_NULL, stopped, &stopTime);
+        return FAILED(stopped) ? stopped : notified;
     }
 
     // IMFMediaSourceEx
@@ -364,11 +254,8 @@ namespace winrt::WindowsSample::implementation
 
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
 
-        wil::com_ptr_nothrow<SimpleMediaStream> spStream;
-        RETURN_IF_FAILED(_GetMediaStreamById(dwStreamIdentifier, &spStream));
-        RETURN_IF_FAILED(spStream->m_spAttributes.copy_to(ppAttributes));
-
-        return S_OK;
+        RETURN_HR_IF(MF_E_NOT_FOUND, dwStreamIdentifier != StreamId);
+        return m_stream->m_spAttributes.copy_to(ppAttributes);
     }
 
     IFACEMETHODIMP SimpleMediaSource::SetD3DManager(
@@ -412,6 +299,9 @@ namespace winrt::WindowsSample::implementation
         _Out_ ULONG* pBytesReturned
         )
     {
+        winrt::slim_lock_guard lock(m_Lock);
+        RETURN_IF_FAILED(_CheckShutdownRequiresLock());
+        RETURN_HR_IF_NULL(E_POINTER, pProperty);
         if (ulPropertyLength < sizeof(KSPROPERTY))
         {
             return E_INVALIDARG;
@@ -473,16 +363,13 @@ namespace winrt::WindowsSample::implementation
                 {
                     DEBUG_MSG(L"Set filter level KSProperty");
                     *pBytesReturned = 0;
-                    for (size_t i = 0; i < m_streamList.size(); i++)
-                    {
-                        m_streamList[i]->SetRGBMask(pPayload->ColorMode);
-                    }
+                    m_stream->SetRGBMask(pPayload->ColorMode);
                 }
                 // Get operation
                 else if (0 != (pProperty->Flags & (KSPROPERTY_TYPE_GET)))
                 {
                     DEBUG_MSG(L"Get filter level KSProperty");
-                    pPayload->ColorMode = m_streamList[0]->GetRGBMask();
+                    pPayload->ColorMode = m_stream->GetRGBMask();
                     *pBytesReturned = sizeof(KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S);
                 }
                 else
@@ -538,15 +425,13 @@ namespace winrt::WindowsSample::implementation
     {
         winrt::slim_lock_guard lock(m_Lock);
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
+        RETURN_HR_IF_NULL(E_POINTER, pAllocator);
+        RETURN_HR_IF(MF_E_NOT_FOUND, dwOutputStreamID != StreamId);
 
         wil::com_ptr_nothrow<IMFVideoSampleAllocator> spAllocator;
         RETURN_IF_FAILED(pAllocator->QueryInterface(IID_PPV_ARGS(&spAllocator)));
 
-        wil::com_ptr_nothrow<SimpleMediaStream> spStream;
-        RETURN_IF_FAILED(_GetMediaStreamById(dwOutputStreamID, &spStream));
-        RETURN_IF_FAILED(spStream->SetSampleAllocator(spAllocator.get()));
-
-        return S_OK;
+        return m_stream->SetSampleAllocator(spAllocator.get());
     }
 
     IFACEMETHODIMP SimpleMediaSource::GetAllocatorUsage(
@@ -560,10 +445,8 @@ namespace winrt::WindowsSample::implementation
         RETURN_HR_IF_NULL(E_POINTER, pdwInputStreamID);
         RETURN_HR_IF_NULL(E_POINTER, peUsage);
 
-        wil::com_ptr_nothrow<SimpleMediaStream> spStream;
-        RETURN_IF_FAILED(_GetMediaStreamById(dwOutputStreamID, &spStream));
-
-        *peUsage = spStream->SampleAlloactorUsage();
+        RETURN_HR_IF(MF_E_NOT_FOUND, dwOutputStreamID != StreamId);
+        *peUsage = m_stream->SampleAllocatorUsage();
         *pdwInputStreamID = dwOutputStreamID;
 
         return S_OK;
@@ -578,25 +461,9 @@ namespace winrt::WindowsSample::implementation
             return MF_E_SHUTDOWN;
         }
 
-        if (m_spEventQueue == nullptr || m_streamList.get() == nullptr)
+        if (m_sourceState == SourceState::Invalid)
         {
             return E_UNEXPECTED;
-        }
-
-        return S_OK;
-    }
-
-    _Requires_lock_held_(m_Lock)
-    HRESULT SimpleMediaSource::_ValidatePresentationDescriptor(_In_ IMFPresentationDescriptor* pPD)
-    {
-        DWORD cStreams = 0;
-        RETURN_HR_IF_NULL(E_INVALIDARG, pPD);
-
-        // The caller's PD must have the same number of streams as ours.
-        RETURN_IF_FAILED(pPD->GetStreamDescriptorCount(&cStreams));
-        if (cStreams != m_streamList.size())
-        {
-            return E_INVALIDARG;
         }
 
         return S_OK;
@@ -624,18 +491,10 @@ namespace winrt::WindowsSample::implementation
         // Legacy profile is mandatory.  This is to ensure non-profile
         // aware applications can still function, but with degraded
         // feature sets.
-        const DWORD STREAM_ID = 0;
         RETURN_IF_FAILED(MFCreateSensorProfile(KSCAMERAPROFILE_Legacy, 0 /*ProfileIndex*/, nullptr,
             &profile));
-        RETURN_IF_FAILED(profile->AddProfileFilter(STREAM_ID, L"((RES==;FRT<=30,1;SUT==))"));
+        RETURN_IF_FAILED(profile->AddProfileFilter(StreamId, L"((RES==;FRT<=30,1;SUT==))"));
         RETURN_IF_FAILED(profileCollection->AddProfile(profile.get()));
-
-        // High Frame Rate profile will only allow >=60fps.
-        RETURN_IF_FAILED(MFCreateSensorProfile(KSCAMERAPROFILE_HighFrameRate, 0 /*ProfileIndex*/, nullptr,
-            &profile));
-        RETURN_IF_FAILED(profile->AddProfileFilter(STREAM_ID, L"((RES==;FRT>=60,1;SUT==))"));
-        RETURN_IF_FAILED(profileCollection->AddProfile(profile.get()));
-
 
         // Se the profile collection to the attribute store of the IMFTransform.
         RETURN_IF_FAILED(m_spAttributes->SetUnknown(
@@ -664,21 +523,4 @@ namespace winrt::WindowsSample::implementation
         return S_OK;
     }
 
-    _Requires_lock_held_(m_Lock)
-    HRESULT SimpleMediaSource::_GetMediaStreamById(_In_ DWORD dwStreamId, _COM_Outptr_ SimpleMediaStream** ppStream)
-    {
-        RETURN_HR_IF_NULL(E_POINTER, ppStream);
-        *ppStream = nullptr;
-
-        for (unsigned int i = 0; i < m_streamList.size(); i++)
-        {
-            if (m_streamList[i]->Id() == dwStreamId)
-            {
-                *ppStream = m_streamList[i];
-                (*ppStream)->AddRef();
-                return S_OK;
-            }
-        }
-        return MF_E_NOT_FOUND;
-    }
 }

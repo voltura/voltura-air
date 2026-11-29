@@ -15,9 +15,10 @@ internal sealed record PhoneWebcamStartResult(
     long? RelayUsageBytes = null,
     DateTimeOffset? RelayUsageCheckedAt = null,
     RelayScreenQuality? RelayQuality = null,
-    int? MaximumBitrate = null);
+    int? MaximumBitrate = null,
+    long? SessionGeneration = null);
 
-internal sealed record PhoneWebcamOperationResult(bool Succeeded, string Code, string Message);
+internal sealed record PhoneWebcamOperationResult(bool Succeeded, string Code, string Message, long? SessionGeneration = null);
 
 internal sealed class PhoneWebcamActivityChangedEventArgs(
     string? clientId,
@@ -40,6 +41,7 @@ internal sealed class PhoneWebcamActivityChangedEventArgs(
 internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
 {
     private static readonly TimeSpan SignalingLifetime = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan MicrophoneRetirementWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TransportOpenLifetime = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan VideoCheckInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan VideoKeyFrameThreshold = TimeSpan.FromSeconds(4);
@@ -52,9 +54,11 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
     private readonly IPhoneWebcamFeature _feature;
     private readonly IPhoneWebcamWebRtcPeerFactory _peerFactory;
     private readonly IPhoneWebcamAudioTarget _audioTarget;
+    private readonly IPhoneWebcamAudioDeviceFactory _audioDevices;
     private readonly TimeProvider _timeProvider;
     private readonly PhoneWebcamFrameSequence _frameSequence = new();
     private readonly HashSet<Task> _retiring = [];
+    private Task _microphoneRetirement = Task.CompletedTask;
     private PendingSession? _pending;
     private PendingSession? _answering;
     private ActiveSession? _active;
@@ -67,13 +71,15 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         IPhoneWebcamFeature feature,
         IPhoneWebcamWebRtcPeerFactory? peerFactory = null,
         IPhoneWebcamAudioTarget? audioTarget = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IPhoneWebcamAudioDeviceFactory? audioDevices = null)
     {
         _pairingManager = pairingManager;
         _statusFactory = statusFactory;
         _feature = feature;
         _peerFactory = peerFactory ?? new PhoneWebcamWebRtcPeerFactory();
         _audioTarget = audioTarget ?? new PhoneWebcamAudioTarget();
+        _audioDevices = audioDevices ?? PhoneWebcamAudioDeviceFactory.Instance;
         _timeProvider = timeProvider ?? TimeProvider.System;
         pairingManager.PairingRevoked += OnPairingRevoked;
         pairingManager.PermissionsChanged += OnPermissionsChanged;
@@ -93,8 +99,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         bool useMicrophone,
         string clientSignature,
         Func<CancellationToken, Task<RelayTurnConfiguration?>>? getRelayTurnConfiguration,
-        CancellationToken cancellationToken,
-        DateTimeOffset? now = null)
+        CancellationToken cancellationToken)
     {
         if (!CanStart(clientId))
         {
@@ -119,9 +124,11 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
 
         PendingSession? pending = null;
         PendingSession? expired;
+        Task precedingMicrophoneRetirement;
         lock (_gate)
         {
-            expired = TakeExpiredPending(now ?? _timeProvider.GetUtcNow());
+            expired = TakeExpiredPending();
+            precedingMicrophoneRetirement = useMicrophone ? _microphoneRetirement : Task.CompletedTask;
             if (Volatile.Read(ref _disposed) == 0 && _pending is null && _answering is null && _active is null)
             {
                 _pending = pending = new PendingSession(owner, clientId, operationId, useMicrophone)
@@ -146,6 +153,15 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 await FinishExpiredPendingAsync(expired).ConfigureAwait(false);
             using var offerLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, pending.Lifetime);
             offerLifetime.Token.ThrowIfCancellationRequested();
+            try
+            {
+                await precedingMicrophoneRetirement.WaitAsync(MicrophoneRetirementWait, _timeProvider, offerLifetime.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                return Failure("busy", "The previous Phone webcam microphone output is still stopping.");
+            }
             if (!CanStart(clientId))
                 return Failure("permission-denied", "Phone webcam is not enabled for this device on the PC.");
             RelayTurnConfiguration? relay = null;
@@ -169,8 +185,10 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             {
                 if (!ReferenceEquals(_pending, pending) || offerLifetime.IsCancellationRequested)
                     return Failure("offer-expired", "The Phone webcam offer is no longer active.");
+                if (!CanStart(clientId))
+                    return Failure("permission-denied", "Phone webcam is not enabled for this device on the PC.");
                 pending.OfferHash = offerHash;
-                pending.ExpiresAt = (now ?? _timeProvider.GetUtcNow()) + SignalingLifetime;
+                pending.PreparedTimestamp = _timeProvider.GetTimestamp();
                 offerReady = true;
             }
             _ = ExpirePendingAsync(pending);
@@ -185,7 +203,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 relay?.UsageBytes,
                 relay?.CheckedAt,
                 ToWireRelayQuality(relay?.EffectiveQuality),
-                relay?.MaximumBitrate ?? DirectMaximumBitrate);
+                relay?.MaximumBitrate ?? DirectMaximumBitrate,
+                pending.Generation);
         }
         catch (Exception exception) when (exception is OperationCanceledException or TimeoutException or InvalidOperationException or
             DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -197,10 +216,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             pending.CompleteOfferCreation();
             if (!offerReady)
             {
-                bool removed = RemovePending(pending);
+                RemovePending(pending, activityReported);
                 await pending.DisposeAsync().ConfigureAwait(false);
-                if (removed && activityReported)
-                    ReportTerminalActivity(pending.Generation, clientId, "idle");
             }
         }
     }
@@ -213,12 +230,10 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         string clientId,
         string operationId,
         string answerSdp,
-        string clientSignature,
-        DateTimeOffset? now = null)
+        string clientSignature)
     {
         if (!CanStart(clientId))
         {
-            await StopAsync(clientId, "permission-revoked").ConfigureAwait(false);
             return new(false, "permission-denied", "Phone webcam is not enabled for this device on the PC.");
         }
 
@@ -231,7 +246,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         PendingSession? expired;
         lock (_gate)
         {
-            expired = TakeExpiredPending(now ?? _timeProvider.GetUtcNow());
+            expired = TakeExpiredPending();
             pending = _pending is { } candidate &&
                 ReferenceEquals(candidate.Owner, owner) &&
                 candidate.ClientId == clientId &&
@@ -256,82 +271,104 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             return new(false, "offer-expired", "The Phone webcam offer expired. Start again.");
         }
 
-        string answerHash = HashSdp(answerSdp);
-        string answerTranscript = AnswerTranscript(clientId, operationId, pending.OfferHash!, answerHash);
-        if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(answerTranscript), clientSignature))
-        {
-            await RejectAnsweringAsync(pending).ConfigureAwait(false);
-            return new(false, "invalid-proof", "The Phone webcam answer could not be authenticated.");
-        }
-
+        ActiveSession? active = null;
+        bool accepted = false;
         try
         {
-            pending.Peer.ApplyAnswer(answerSdp);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException)
-        {
-            await RejectAnsweringAsync(pending).ConfigureAwait(false);
-            return new(false, "invalid-answer", "The PC rejected the Phone webcam answer.");
-        }
+            string answerHash = HashSdp(answerSdp);
+            string answerTranscript = AnswerTranscript(clientId, operationId, pending.OfferHash!, answerHash);
+            if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(answerTranscript), clientSignature))
+                return new(false, "invalid-proof", "The Phone webcam answer could not be authenticated.");
 
-        ActiveSession createdActive;
-        try
-        {
-            long generation = pending.Generation;
-            createdActive = await ActiveSession.CreateAsync(
-                pending, frame => PublishActiveFrame(generation, frame), _frameSequence, _audioTarget).ConfigureAwait(false);
-            pending.DetachPeer();
-            await pending.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            await RejectAnsweringAsync(pending).ConfigureAwait(false);
-            return pending.UseMicrophone
-                ? new(false, "microphone-unavailable", "The PC could not open the VB-CABLE audio endpoint.")
-                : new(false, "decoder-unavailable", "The PC could not start its H.264 Phone webcam decoder.");
-        }
-
-        ActiveSession active = createdActive;
-        active.Pipeline.QualityChanged += quality =>
-            ReportSessionActivity(
-                active.Generation,
-                clientId,
-                "streaming",
-                quality.Width,
-                quality.Height,
-                active.HasMicrophone);
-        active.PipelineFailed += (_, _) => OnActiveFailure(active, "decoder-failed");
-        active.AudioPipelineFailed += (_, _) => OnActiveFailure(active, "audio-failed");
-        active.PeerStopped += (_, _) => OnActiveFailure(active, "transport-lost");
-
-        try
-        {
-            createdActive.StartAudioPipeline();
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            await RejectAnsweringAsync(pending, createdActive).ConfigureAwait(false);
-            return pending.UseMicrophone
-                ? new(false, "microphone-unavailable", "The PC could not start the VB-CABLE audio endpoint.")
-                : new(false, "decoder-unavailable", "The PC could not start its H.264 Phone webcam decoder.");
-        }
-
-        var accepted = false;
-        string? startupFailure;
-        lock (_gate)
-        {
-            startupFailure = createdActive.FailureReason;
-            if (ReferenceEquals(_answering, pending) && !pending.StopRequested && _active is null && startupFailure is null)
+            IPhoneWebcamWebRtcPeer peer = pending.Peer;
+            try
             {
-                _answering = null;
-                _active = createdActive;
-                createdActive.Pipeline.Start();
-                accepted = true;
+                peer.ValidateAnswer(answerSdp);
             }
-        }
-        if (!accepted)
-        {
-            await RejectAnsweringAsync(pending, createdActive).ConfigureAwait(false);
+            catch (InvalidOperationException)
+            {
+                return new(false, "invalid-answer", "The PC rejected the Phone webcam answer.");
+            }
+
+            if (pending.StopRequested || peer.TransportStopped)
+                return new(false, "offer-expired", "The Phone webcam offer is no longer active.");
+
+            long generation = pending.Generation;
+            ActiveSession created;
+            try
+            {
+                created = await ActiveSession.CreateAsync(
+                    pending, frame => PublishActiveFrame(generation, frame), _frameSequence, _audioTarget, _audioDevices)
+                    .ConfigureAwait(false);
+                active = created;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return pending.UseMicrophone
+                    ? new(false, "microphone-unavailable", "The PC could not open the VB-CABLE audio endpoint.")
+                    : new(false, "decoder-unavailable", "The PC could not start its H.264 Phone webcam decoder.");
+            }
+            pending.DetachPeer();
+
+            created.Pipeline.QualityChanged += quality =>
+                ReportSessionActivity(
+                    generation,
+                    clientId,
+                    "streaming",
+                    quality.Width,
+                    quality.Height,
+                    created.HasMicrophone);
+            created.PipelineFailed += (_, _) => OnActiveFailure(created, "decoder-failed");
+            created.AudioPipelineFailed += (_, _) => OnActiveFailure(created, "audio-failed");
+            created.PeerStopped += (_, _) => OnActiveFailure(created, "transport-lost");
+
+            if (pending.StopRequested || created.FailureReason == "transport-lost")
+                return new(false, "offer-expired", "The Phone webcam offer is no longer active.");
+
+            // Applying the answer can deliver RTP before it returns. The bounded receivers must already be attached.
+            try
+            {
+                peer.ApplyAnswer(answerSdp);
+            }
+            catch (InvalidOperationException)
+            {
+                return created.FailureReason == "transport-lost"
+                    ? new(false, "offer-expired", "The Phone webcam transport stopped while starting.")
+                    : new(false, "invalid-answer", "The PC rejected the Phone webcam answer.");
+            }
+
+            if (pending.StopRequested)
+                return new(false, "offer-expired", "The Phone webcam offer is no longer active.");
+            if (!CanStart(clientId))
+                return new(false, "permission-denied", "Phone webcam is not enabled for this device on the PC.");
+
+            try
+            {
+                created.StartAudioPipeline();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return new(false, "microphone-unavailable", "The PC could not start the VB-CABLE audio endpoint.");
+            }
+
+            string? startupFailure;
+            lock (_gate)
+            {
+                startupFailure = created.FailureReason;
+                if (ReferenceEquals(_answering, pending) && !pending.StopRequested && _active is null && startupFailure is null)
+                {
+                    if (!CanStart(clientId))
+                        return new(false, "permission-denied", "Phone webcam is not enabled for this device on the PC.");
+                    created.Pipeline.Start();
+                    _answering = null;
+                    _active = created;
+                    accepted = true;
+                }
+            }
+
+            if (accepted)
+                return new(true, "accepted", "Phone webcam is connecting to the PC.", generation);
+
             return startupFailure switch
             {
                 "audio-failed" => new(false, "microphone-unavailable", "The PC could not start the VB-CABLE audio endpoint."),
@@ -339,37 +376,40 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 _ => new(false, "offer-expired", "The Phone webcam offer is no longer active.")
             };
         }
-
-        pending.CompleteAnswering();
-
-        _ = MonitorVideoAsync(active);
-        return new(true, "accepted", "Phone webcam is connecting to the PC.");
+        finally
+        {
+            if (accepted)
+            {
+                await pending.DisposeAsync().ConfigureAwait(false);
+                pending.CompleteAnswering();
+                _ = MonitorVideoAsync(active!);
+            }
+            else
+            {
+                await RejectAnsweringAsync(pending, active).ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task RejectAnsweringAsync(PendingSession pending, ActiveSession? active = null)
     {
         try
         {
-            if (active is null)
-                await pending.DisposeAsync().ConfigureAwait(false);
-            else
+            await pending.DisposeAsync().ConfigureAwait(false);
+            if (active is not null)
                 await active.DisposeAsync().ConfigureAwait(false);
         }
         finally
         {
-            bool resetActivity = false;
             lock (_gate)
             {
                 if (ReferenceEquals(_answering, pending))
                 {
                     _answering = null;
-                    resetActivity = !pending.StopRequested;
+                    ReportTerminalActivityLocked(pending.Generation, pending.ClientId, pending.StopReason ?? "idle");
                 }
                 pending.CompleteAnswering();
             }
-
-            if (resetActivity)
-                ReportTerminalActivity(pending.Generation, pending.ClientId, "idle");
         }
     }
 
@@ -412,7 +452,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
 
     private async Task ExpirePendingAsync(PendingSession pending)
     {
-        TimeSpan delay = pending.ExpiresAt - _timeProvider.GetUtcNow();
+        TimeSpan delay = SignalingLifetime - _timeProvider.GetElapsedTime(pending.PreparedTimestamp!.Value);
         try
         {
             if (delay > TimeSpan.Zero)
@@ -431,6 +471,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             }
 
             DetachPendingLocked();
+            ReportTerminalActivityLocked(pending.Generation, pending.ClientId, "offer-expired");
         }
 
         await FinishExpiredPendingAsync(pending).ConfigureAwait(false);
@@ -439,7 +480,6 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
     private async Task FinishExpiredPendingAsync(PendingSession pending)
     {
         await pending.DisposeAsync().ConfigureAwait(false);
-        ReportTerminalActivity(pending.Generation, pending.ClientId, "offer-expired");
         Ended?.Invoke(this, new PhoneWebcamActivityChangedEventArgs(
             pending.ClientId,
             "offer-expired",
@@ -447,7 +487,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             operationId: pending.OperationId));
     }
 
-    internal async Task<bool> StopAsync(string clientId, string reason = "stopped", object? owner = null)
+    internal async Task<bool> StopAsync(
+        string clientId, string reason = "stopped", object? owner = null, long? generation = null)
     {
         PendingSession? pending = null;
         PendingSession? answering = null;
@@ -455,55 +496,37 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         bool claimedAnswering = false;
         lock (_gate)
         {
-            if (_pending?.ClientId == clientId && (owner is null || ReferenceEquals(_pending.Owner, owner)))
+            if (_pending?.ClientId == clientId && (owner is null || ReferenceEquals(_pending.Owner, owner)) &&
+                (generation is null || _pending.Generation == generation))
             {
                 pending = DetachPendingLocked();
             }
 
-            if (_active?.ClientId == clientId && (owner is null || ReferenceEquals(_active.Owner, owner)))
+            if (_active?.ClientId == clientId && (owner is null || ReferenceEquals(_active.Owner, owner)) &&
+                (generation is null || _active.Generation == generation))
             {
                 active = _active;
-                _active = null;
-                TrackRetirementLocked(active.Retirement);
+                DetachActiveLocked(active);
             }
 
             if (_answering?.ClientId == clientId &&
-                (owner is null || ReferenceEquals(_answering.Owner, owner)))
+                (owner is null || ReferenceEquals(_answering.Owner, owner)) &&
+                (generation is null || _answering.Generation == generation))
             {
                 answering = _answering;
-                claimedAnswering = answering.RequestStop();
-            }
-        }
-
-        long? retiredGeneration = active?.Generation ?? pending?.Generation;
-        try
-        {
-            if (retiredGeneration is { } generation)
-            {
-                ReportTerminalActivity(generation, clientId, reason);
-            }
-        }
-        finally
-        {
-            if (pending is not null)
-            {
-                await pending.DisposeAsync().ConfigureAwait(false);
+                claimedAnswering = answering.RequestStop(reason);
             }
 
-            if (active is not null)
-            {
-                await active.DisposeAsync().ConfigureAwait(false);
-            }
+            if ((active?.Generation ?? pending?.Generation) is { } retiredGeneration)
+                ReportTerminalActivityLocked(retiredGeneration, clientId, reason);
         }
 
+        if (pending is not null)
+            await pending.DisposeAsync().ConfigureAwait(false);
+        if (active is not null)
+            await active.DisposeAsync().ConfigureAwait(false);
         if (answering is not null)
-        {
             await answering.AnsweringCompleted.ConfigureAwait(false);
-            if (retiredGeneration is null && claimedAnswering)
-            {
-                ReportTerminalActivity(answering.Generation, clientId, reason);
-            }
-        }
 
         PendingSession? endedPending = pending;
         ActiveSession? endedActive = active;
@@ -530,18 +553,11 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 return;
             }
 
-            _active = null;
-            TrackRetirementLocked(active.Retirement);
+            DetachActiveLocked(active);
+            ReportTerminalActivityLocked(active.Generation, active.ClientId, reason);
         }
 
-        try
-        {
-            ReportTerminalActivity(active.Generation, active.ClientId, reason);
-        }
-        finally
-        {
-            await active.DisposeAsync().ConfigureAwait(false);
-        }
+        await active.DisposeAsync().ConfigureAwait(false);
         Ended?.Invoke(this, new PhoneWebcamActivityChangedEventArgs(
             active.ClientId,
             reason,
@@ -558,23 +574,28 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
     private bool CanStart(string clientId) =>
         Volatile.Read(ref _disposed) == 0 && _statusFactory.CanUsePhoneWebcam(clientId);
 
-    private PendingSession? TakeExpiredPending(DateTimeOffset now)
+    private PendingSession? TakeExpiredPending()
     {
-        if (_pending is null || _pending.ExpiresAt > now)
+        if (_pending?.PreparedTimestamp is not { } prepared ||
+            _timeProvider.GetElapsedTime(prepared) < SignalingLifetime)
         {
             return null;
         }
 
-        return DetachPendingLocked();
+        PendingSession? expired = DetachPendingLocked();
+        if (expired is not null)
+            ReportTerminalActivityLocked(expired.Generation, expired.ClientId, "offer-expired");
+        return expired;
     }
 
-    private bool RemovePending(PendingSession pending)
+    private void RemovePending(PendingSession pending, bool activityReported)
     {
         lock (_gate)
         {
-            if (!ReferenceEquals(_pending, pending)) return false;
+            if (!ReferenceEquals(_pending, pending)) return;
             DetachPendingLocked();
-            return true;
+            if (activityReported)
+                ReportTerminalActivityLocked(pending.Generation, pending.ClientId, "idle");
         }
     }
 
@@ -584,6 +605,14 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         _pending = null;
         if (pending is not null) TrackRetirementLocked(pending.Retirement);
         return pending;
+    }
+
+    private void DetachActiveLocked(ActiveSession active)
+    {
+        _active = null;
+        TrackRetirementLocked(active.Retirement);
+        if (active.HasMicrophone)
+            _microphoneRetirement = active.MicrophoneRetirement;
     }
 
     private void TrackRetirementLocked(Task completion)
@@ -615,31 +644,31 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
     private async Task StopUnauthorizedAsync()
     {
         string? clientId;
+        long? generation;
         lock (_gate)
         {
             clientId = _active?.ClientId ?? _answering?.ClientId ?? _pending?.ClientId;
+            generation = _active?.Generation ?? _answering?.Generation ?? _pending?.Generation;
         }
 
         if (clientId is not null && !CanStart(clientId))
         {
-            await StopAsync(clientId, "permission-revoked").ConfigureAwait(false);
+            await StopAsync(clientId, "permission-revoked", generation: generation).ConfigureAwait(false);
         }
     }
 
     internal async Task StopAllAsync(string reason)
     {
-        string[] clients;
+        string? clientId;
+        long? generation;
         lock (_gate)
         {
-            clients = [.. new[] { _pending?.ClientId, _answering?.ClientId, _active?.ClientId }
-                .OfType<string>()
-                .Distinct(StringComparer.Ordinal)];
+            clientId = _active?.ClientId ?? _answering?.ClientId ?? _pending?.ClientId;
+            generation = _active?.Generation ?? _answering?.Generation ?? _pending?.Generation;
         }
 
-        foreach (string client in clients)
-        {
-            await StopAsync(client, reason).ConfigureAwait(false);
-        }
+        if (clientId is not null)
+            await StopAsync(clientId, reason, generation: generation).ConfigureAwait(false);
 
         Task[] retiring;
         lock (_gate) retiring = [.. _retiring];
@@ -718,23 +747,20 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         }
     }
 
-    private void ReportTerminalActivity(long generation, string clientId, string state)
+    private void ReportTerminalActivityLocked(long generation, string clientId, string state)
     {
-        lock (_gate)
+        if (generation != _sessionGeneration || _pending is not null || _answering is not null || _active is not null)
         {
-            if (generation != _sessionGeneration || _pending is not null || _answering is not null || _active is not null)
-            {
-                return;
-            }
+            return;
+        }
 
-            try
-            {
-                ReportActivityCore(clientId, state);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                Console.Error.WriteLine("Voltura Air Phone webcam activity notification failed ({0}).", exception.GetType().Name);
-            }
+        try
+        {
+            ReportActivityCore(clientId, state);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine("Voltura Air Phone webcam activity notification failed ({0}).", exception.GetType().Name);
         }
     }
 
@@ -761,6 +787,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         private readonly TaskCompletionSource _cleanupCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private IPhoneWebcamWebRtcPeer? _peer;
         private int _disposing;
+        private string? _stopReason;
 
         internal PendingSession(object owner, string clientId, string operationId, bool useMicrophone)
         {
@@ -776,23 +803,15 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         internal string OperationId { get; }
         internal bool UseMicrophone { get; }
         internal CancellationToken Lifetime { get; }
-        internal DateTimeOffset ExpiresAt { get; set; } = DateTimeOffset.MaxValue;
+        internal long? PreparedTimestamp { get; set; }
         internal string? OfferHash { get; set; }
         internal long Generation { get; set; }
         internal Task AnsweringCompleted => _answeringCompleted.Task;
         internal Task Retirement => _cleanupCompleted.Task;
-        internal bool StopRequested { get; private set; }
+        internal string? StopReason => Volatile.Read(ref _stopReason);
+        internal bool StopRequested => StopReason is not null;
         internal IPhoneWebcamWebRtcPeer Peer => _peer ?? throw new ObjectDisposedException(nameof(PendingSession));
-        internal bool RequestStop()
-        {
-            if (StopRequested)
-            {
-                return false;
-            }
-
-            StopRequested = true;
-            return true;
-        }
+        internal bool RequestStop(string reason) => Interlocked.CompareExchange(ref _stopReason, reason, null) is null;
         internal void AttachPeer(IPhoneWebcamWebRtcPeer peer) => _peer = peer;
         internal void CompleteOfferCreation() => _offerCreationCompleted.TrySetResult();
         internal void CompleteAnswering() => _answeringCompleted.TrySetResult();
@@ -806,7 +825,16 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             }
             try
             {
-                await _lifetime.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await _lifetime.CancelAsync().ConfigureAwait(false);
+                }
+                catch (AggregateException exception)
+                {
+                    await Console.Error.WriteLineAsync(
+                        $"Voltura Air Phone webcam offer cancellation callback failed ({exception.GetType().Name}).")
+                        .ConfigureAwait(false);
+                }
                 await _offerCreationCompleted.Task.ConfigureAwait(false);
                 IPhoneWebcamWebRtcPeer? released = Interlocked.Exchange(ref _peer, null);
                 if (released is not null)
@@ -827,6 +855,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         private readonly PhoneWebcamAudioPipeline? _audioPipeline;
         private readonly CancellationTokenSource _retired = new();
         private readonly TaskCompletionSource _cleanupCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource? _microphoneRetired;
         private long _lastVideoTimestamp = long.MinValue;
         private string? _failureReason;
         private int _disposed;
@@ -842,14 +871,15 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             Generation = pending.Generation;
             _peer = pending.Peer;
             Pipeline = pipeline;
-            _peer.AccessUnitReceived += Pipeline.Submit;
             Pipeline.KeyFrameRequested += OnKeyFrameRequested;
             Pipeline.Failed += OnPipelineFailed;
+            _peer.AccessUnitReceived += Pipeline.Submit;
             _audioPipeline = audioPipeline;
             if (_audioPipeline is not null)
             {
-                _peer.OpusPacketReceived += _audioPipeline.Submit;
+                _microphoneRetired = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _audioPipeline.Failed += OnAudioPipelineFailed;
+                _peer.OpusPacketReceived += _audioPipeline.Submit;
             }
             _stopped = (_, _) =>
             {
@@ -865,7 +895,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             PendingSession pending,
             Action<PhoneWebcamFrame> publish,
             PhoneWebcamFrameSequence frameSequence,
-            IPhoneWebcamAudioTarget audioTarget)
+            IPhoneWebcamAudioTarget audioTarget,
+            IPhoneWebcamAudioDeviceFactory audioDevices)
         {
             PhoneWebcamAudioPipeline? audio = null;
             PhoneWebcamVideoPipeline? video = null;
@@ -873,7 +904,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             {
                 if (pending.UseMicrophone)
                 {
-                    audio = await PhoneWebcamAudioPipeline.CreateAsync(audioTarget).ConfigureAwait(false);
+                    audio = await PhoneWebcamAudioPipeline.CreateAsync(audioTarget, audioDevices).ConfigureAwait(false);
                 }
                 video = new PhoneWebcamVideoPipeline(publish, frameSequence);
                 return new ActiveSession(pending, video, audio);
@@ -893,6 +924,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         internal Task MediaOpen => _peer.MediaOpen;
         internal CancellationToken Retired { get; }
         internal Task Retirement => _cleanupCompleted.Task;
+        internal Task MicrophoneRetirement => _microphoneRetired?.Task ?? Task.CompletedTask;
         internal long LastVideoTimestamp => Volatile.Read(ref _lastVideoTimestamp);
         internal PhoneWebcamVideoPipeline Pipeline { get; }
         internal bool HasMicrophone => _audioPipeline is not null;
@@ -944,7 +976,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 Pipeline.KeyFrameRequested -= OnKeyFrameRequested;
                 Pipeline.Failed -= OnPipelineFailed;
                 Task videoStopped = Pipeline.DisposeAsync().AsTask();
-                Task audioStopped = _audioPipeline?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+                Task audioStopped = _audioPipeline is null ? Task.CompletedTask : StopMicrophoneAsync(_audioPipeline);
                 // Native peer deletion can wait for the callback that reported the failure.
                 Task peerStopped = Task.Run(() => DisposePeerAsync(_peer).AsTask());
                 await Task.WhenAll(videoStopped, audioStopped, peerStopped).ConfigureAwait(false);
@@ -952,6 +984,18 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             finally
             {
                 _cleanupCompleted.TrySetResult();
+            }
+        }
+
+        private async Task StopMicrophoneAsync(PhoneWebcamAudioPipeline audioPipeline)
+        {
+            try
+            {
+                await audioPipeline.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _microphoneRetired!.TrySetResult();
             }
         }
     }

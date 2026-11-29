@@ -14,22 +14,39 @@ internal static class Nv12FrameComposer
         int targetWidth,
         int targetHeight)
     {
-        if (sourceWidth <= 0 || sourceHeight <= 0 || sourceStride < sourceLeft + sourceWidth ||
-            sourceLeft < 0 || sourceTop < 0 || sourceBufferHeight < sourceTop + sourceHeight ||
+        if (sourceWidth <= 0 || sourceHeight <= 0 || sourceStride < sourceWidth || sourceBufferHeight < sourceHeight ||
+            sourceLeft < 0 || sourceTop < 0 || sourceLeft > sourceStride - sourceWidth ||
+            sourceTop > sourceBufferHeight - sourceHeight || (sourceBufferHeight & 1) != 0 ||
             (sourceLeft & 1) != 0 || (sourceTop & 1) != 0 ||
             (sourceWidth & 1) != 0 || (sourceHeight & 1) != 0 ||
             targetWidth <= 0 || targetHeight <= 0 || (targetWidth & 1) != 0 || (targetHeight & 1) != 0)
         {
-            throw new ArgumentException("NV12 dimensions and strides must be positive and even.");
+            throw new ArgumentException("NV12 dimensions and apertures must be even and fit within their buffers.");
         }
         int required = checked(sourceStride * sourceBufferHeight * 3 / 2);
         if (source.Length < required) throw new ArgumentException("The NV12 source buffer is truncated.", nameof(source));
 
         int targetBytes = checked(targetWidth * targetHeight * 3 / 2);
         if (target.Length < targetBytes) throw new ArgumentException("The NV12 target buffer is truncated.", nameof(target));
-        double scale = Math.Min(1.0, Math.Min((double)targetWidth / sourceWidth, (double)targetHeight / sourceHeight));
-        int fittedWidth = Math.Max(2, ((int)(sourceWidth * scale)) & ~1);
-        int fittedHeight = Math.Max(2, ((int)(sourceHeight * scale)) & ~1);
+        int fittedWidth = sourceWidth;
+        int fittedHeight = sourceHeight;
+        if (sourceWidth > targetWidth || sourceHeight > targetHeight)
+        {
+            // Keep the limiting dimension exact. Floating-point rounding could
+            // otherwise turn an exact fit into a two-pixel letterbox after alignment.
+            long scaledWidth = (long)targetHeight * sourceWidth;
+            long scaledHeight = (long)targetWidth * sourceHeight;
+            if (scaledHeight <= scaledWidth)
+            {
+                fittedWidth = targetWidth;
+                fittedHeight = Math.Max(2, (int)(scaledHeight / sourceWidth) & ~1);
+            }
+            else
+            {
+                fittedWidth = Math.Max(2, (int)(scaledWidth / sourceHeight) & ~1);
+                fittedHeight = targetHeight;
+            }
+        }
         int left = ((targetWidth - fittedWidth) / 2) & ~1;
         int top = ((targetHeight - fittedHeight) / 2) & ~1;
 

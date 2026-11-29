@@ -6,6 +6,20 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.1
+
+- Phone webcam handles camera permission changes, disconnected cameras, and
+  rejoining the same PC more reliably. The expanded view keeps microphone mute
+  within reach, and camera controls stay reachable on short screens.
+- The Windows host releases failed webcam connections sooner, preserves the
+  first video frame when a connection starts, and recovers more reliably from
+  lost video packets or damaged microphone audio. Video uses fewer copies and
+  fits the virtual camera frame more accurately.
+- The Windows preview releases the phone image when closed, keeps the audio
+  test running when you retry the camera, and reports when the camera stops
+  returning frames. Updating the optional virtual camera may prompt for Windows
+  permission.
+
 ## v1.6.0
 
 - View PC Screen can start connecting over Relay as soon as the phone finds a

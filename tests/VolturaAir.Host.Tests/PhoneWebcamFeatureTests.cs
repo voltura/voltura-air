@@ -279,19 +279,6 @@ public sealed class PhoneWebcamFeatureTests
     }
 
     [Fact]
-    public void TrackErrorAfterOpenStillReportsTerminalStop()
-    {
-        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        opened.SetResult();
-        var stopped = false;
-
-        PhoneWebcamWebRtcPeer.ReportTrackError(opened, () => stopped = true, "injected");
-
-        Assert.True(stopped);
-        Assert.True(opened.Task.IsCompletedSuccessfully);
-    }
-
-    [Fact]
     public async Task FramePipeFailureBeforeSubscriptionDisablesTheFeature()
     {
         string pipeName = $"voltura-air-webcam-test-{Guid.NewGuid():N}";
@@ -382,10 +369,12 @@ public sealed class PhoneWebcamFeatureTests
         await retirementStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         Task disposal = feature.DisposeAsync().AsTask();
+        Task simultaneousDisposal = feature.DisposeAsync().AsTask();
 
         Assert.False(disposal.IsCompleted);
+        Assert.False(simultaneousDisposal.IsCompleted);
         releaseRetirement.TrySetResult();
-        await disposal.WaitAsync(TimeSpan.FromSeconds(2));
+        await Task.WhenAll(disposal, simultaneousDisposal).WaitAsync(TimeSpan.FromSeconds(2));
     }
 
     private sealed class FailedInstallSetup : IPhoneWebcamSetup

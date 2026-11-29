@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -34,13 +35,17 @@ internal sealed class PhoneWebcamFrame(
     ulong sourceTimestamp90Khz,
     IMemoryOwner<byte> owner) : IDisposable
 {
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Dispose atomically detaches and releases the frame buffer owner.")]
+    private IMemoryOwner<byte>? _owner = owner;
+
     internal ulong Sequence { get; } = sequence;
 
     internal ulong SourceTimestamp90Khz { get; } = sourceTimestamp90Khz;
 
-    internal Memory<byte> Payload { get; } = owner.Memory;
+    internal Memory<byte> Payload => (Volatile.Read(ref _owner) ??
+        throw new ObjectDisposedException(nameof(PhoneWebcamFrame))).Memory;
 
-    public void Dispose() => owner.Dispose();
+    public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Dispose();
 }
 
 internal sealed class PhoneWebcamLatestFrameQueue : IDisposable
@@ -115,33 +120,38 @@ internal sealed class PhoneWebcamLatestFrameQueue : IDisposable
         lock (_frameLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_frameReady.Wait(0, CancellationToken.None)) return TakeReadyRecord();
             _activeWaiters += 1;
         }
 
-        CancellationTokenSource? wait = null;
         try
         {
-            wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposedSignal.Token);
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposedSignal.Token);
             await _frameReady.WaitAsync(wait.Token).ConfigureAwait(false);
             lock (_frameLock)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                if (!_hasLatestRecord)
-                {
-                    throw new InvalidOperationException("The latest-record signal had no record.");
-                }
-
-                PhoneWebcamFrame? frame = _latestFrame;
-                _latestFrame = null;
-                _hasLatestRecord = false;
-                return frame;
+                return TakeReadyRecord();
             }
         }
         finally
         {
-            wait?.Dispose();
             ReleaseWaiter();
         }
+    }
+
+    private PhoneWebcamFrame? TakeReadyRecord()
+    {
+        if (!_hasLatestRecord)
+        {
+            throw new InvalidOperationException("The latest-record signal had no record.");
+        }
+
+        PhoneWebcamFrame? frame = _latestFrame;
+        _latestFrame = null;
+        _hasLatestRecord = false;
+        return frame;
     }
 
     public void Dispose()
@@ -160,13 +170,19 @@ internal sealed class PhoneWebcamLatestFrameQueue : IDisposable
             _hasLatestRecord = false;
         }
 
-        pending?.Dispose();
-        _disposedSignal.Cancel();
-        lock (_frameLock)
+        try
         {
-            _disposeCancellationCompleted = true;
+            pending?.Dispose();
         }
-        DisposeWaitResourcesIfIdle();
+        finally
+        {
+            try { _disposedSignal.Cancel(); }
+            finally
+            {
+                lock (_frameLock) _disposeCancellationCompleted = true;
+                DisposeWaitResourcesIfIdle();
+            }
+        }
     }
 
     private void ReleaseWaiter()
@@ -199,8 +215,7 @@ internal sealed class PhoneWebcamFramePipeServer : IAsyncDisposable
     private static readonly byte[] Handshake = "VAWH"u8.ToArray();
     private static readonly byte[] RecordMagic = "VAWF"u8.ToArray();
     private static readonly byte[] ClearMagic = "VAWC"u8.ToArray();
-    private readonly SecurityIdentifier _userSid = WindowsIdentity.GetCurrent().User
-        ?? throw new InvalidOperationException("The current Windows user has no SID.");
+    private readonly SecurityIdentifier _userSid = GetCurrentUserSid();
     private readonly SecurityIdentifier _frameServerSid = (SecurityIdentifier)new NTAccount("NT SERVICE", "FrameServer")
         .Translate(typeof(SecurityIdentifier));
     private readonly PhoneWebcamLatestFrameQueue _frames = new();
@@ -235,9 +250,7 @@ internal sealed class PhoneWebcamFramePipeServer : IAsyncDisposable
         }
         catch
         {
-            _frames.Dispose();
-            _shutdown.Dispose();
-            _tokenAccessLease.Dispose();
+            DisposeResources();
             throw;
         }
     }
@@ -283,7 +296,15 @@ internal sealed class PhoneWebcamFramePipeServer : IAsyncDisposable
         }
         finally
         {
-            _frames.Dispose();
+            DisposeResources();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        try { _frames.Dispose(); }
+        finally
+        {
             _shutdown.Dispose();
             _tokenAccessLease.Dispose();
         }
@@ -315,13 +336,13 @@ internal sealed class PhoneWebcamFramePipeServer : IAsyncDisposable
                         }
                     }
 
-                    _authenticateClient(pipe);
                     if (!handshake.AsSpan(0, 4).SequenceEqual(Handshake) ||
                         BinaryPrimitives.ReadInt32LittleEndian(handshake.AsSpan(4)) != PhoneWebcamFrameContract.ProtocolVersion)
                     {
                         throw new InvalidDataException("The virtual camera sent an invalid pipe handshake.");
                     }
 
+                    _authenticateClient(pipe);
                     await ServeClientAsync(pipe, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -423,6 +444,12 @@ internal sealed class PhoneWebcamFramePipeServer : IAsyncDisposable
             security,
             HandleInheritability.None,
             PipeAccessRights.ChangePermissions);
+    }
+
+    private static SecurityIdentifier GetCurrentUserSid()
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        return identity.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
     }
 
     private void AuthenticateClient(NamedPipeServerStream pipe)

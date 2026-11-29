@@ -18,6 +18,7 @@ internal interface IPhoneWebcamWebRtcPeer : IAsyncDisposable
     Task MediaOpen => TrackOpen;
     bool TransportStopped => false;
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
+    void ValidateAnswer(string answerSdp) { }
     void ApplyAnswer(string answerSdp);
     void RequestKeyFrame();
 }
@@ -40,12 +41,13 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     private const int MaximumSdpLength = 32 * 1024;
     private const int CandidateBufferLength = 4096;
     private const int H264PayloadType = 102;
-    private const int OpusPayloadType = 111;
+    internal const int OpusPayloadType = 111;
     private const string H264Profile = "profile-level-id=42e028;packetization-mode=1;level-asymmetry-allowed=1";
     private static readonly TimeSpan KeyFrameRequestSpacing = TimeSpan.FromMilliseconds(250);
     private readonly TaskCompletionSource<string> _offer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _trackOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource? _audioTrackOpen;
+    private readonly Task _mediaOpen;
     private readonly LibDataChannelNative.DescriptionCallback _descriptionCallback;
     private readonly LibDataChannelNative.StateCallback _stateCallback;
     private readonly LibDataChannelNative.GatheringCallback _gatheringCallback;
@@ -62,15 +64,15 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     private int _track;
     private int _audioTrack;
     private long _lastKeyFrameRequest = long.MinValue;
-    private bool _receiveFailureReported;
     private int _transportStopped;
-    private bool _disposed;
+    private int _disposed;
 
     internal PhoneWebcamWebRtcPeer(RelayTurnConfiguration? relay = null, bool useMicrophone = false)
     {
         _audioTrackOpen = useMicrophone
             ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
             : null;
+        _mediaOpen = _audioTrackOpen is null ? _trackOpen.Task : Task.WhenAll(_trackOpen.Task, _audioTrackOpen.Task);
         _useMicrophone = useMicrophone;
         _relayOnly = relay is not null;
         _descriptionCallback = OnDescription;
@@ -175,9 +177,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     public event Action<byte[]>? OpusPacketReceived;
     public event EventHandler? Stopped;
     public Task TrackOpen => _trackOpen.Task;
-    public Task MediaOpen => _audioTrackOpen is null
-        ? _trackOpen.Task
-        : Task.WhenAll(_trackOpen.Task, _audioTrackOpen.Task);
+    public Task MediaOpen => _mediaOpen;
     public bool TransportStopped => Volatile.Read(ref _transportStopped) != 0;
 
     public void RequestKeyFrame()
@@ -197,26 +197,30 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
 
     public async Task<string> CreateOfferAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         EnsureSuccess(LibDataChannelNative.rtcSetLocalDescription(_peer, "offer"), "create complete offer");
         return await _offer.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
     }
 
-    public void ApplyAnswer(string answerSdp)
+    public void ValidateAnswer(string answerSdp)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(answerSdp) || answerSdp.Length > MaximumSdpLength || !answerSdp.StartsWith("v=0", StringComparison.Ordinal))
             throw new InvalidOperationException("The browser answer was empty, invalid, or too large.");
         if (!HasExpectedMedia(answerSdp, _useMicrophone))
             throw new InvalidOperationException("The browser answer did not contain the expected H.264 and Opus media sections.");
         if (_relayOnly && !HasOnlyRelayCandidates(answerSdp))
             throw new InvalidOperationException("The browser answer was not relay-only.");
+    }
+
+    public void ApplyAnswer(string answerSdp)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply browser answer");
     }
 
     internal string GetSelectedRouteDescription()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         nint local = Marshal.AllocHGlobal(CandidateBufferLength);
         nint remote = Marshal.AllocHGlobal(CandidateBufferLength);
         try
@@ -246,15 +250,16 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
 
     private void ReceiveRtp(nint message, int size)
     {
-        H264DepacketizeResult result = DepacketizeVideoRtpPacket(_depacketizer, message, size, AccessUnitReceived);
+        Action<byte[], uint, bool>? receive = AccessUnitReceived;
+        if (receive is null) return;
+        H264DepacketizeResult result = DepacketizeVideoRtpPacket(_depacketizer, message, size, receive);
         if (result.RequestKeyFrame) RequestKeyFrame();
-        if (result.AccessUnit is not null) _receiveFailureReported = false;
     }
 
     internal static H264DepacketizeResult DepacketizeVideoRtpPacket(
         H264RtpDepacketizer depacketizer, nint message, int size, Action<byte[], uint, bool>? receive = null)
     {
-        if (size <= 0 || size > 64 * 1024) return default;
+        if (message == 0 || size <= 0 || size > 64 * 1024) return default;
         lock (depacketizer)
         {
             // Push copies accepted payloads into its owned access unit before this callback returns.
@@ -268,30 +273,24 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
 
     private void ReceiveAudioRtp(nint message, int size)
     {
+        Action<byte[]>? receive = OpusPacketReceived;
+        if (receive is null) return;
         byte[]? packet = CopyAudioRtpPacket(message, size);
         if (packet is null) return;
-        OpusPacketReceived?.Invoke(packet);
+        receive(packet);
     }
 
     internal static byte[]? CopyAudioRtpPacket(nint message, int size)
     {
-        if (size <= 0 || size > MaximumAudioRtpPacketBytes) return null;
+        if (message == 0 || size <= 0 || size > MaximumAudioRtpPacketBytes) return null;
         var packet = new byte[size];
         Marshal.Copy(message, packet, 0, size);
         return packet;
     }
 
-    private void ReportReceiveFailure(Exception exception)
-    {
-        if (_receiveFailureReported) return;
-        _receiveFailureReported = true;
-        _ = exception;
-    }
-
     private void DisposeNative()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _offer.TrySetCanceled();
         _trackOpen.TrySetCanceled();
         _audioTrackOpen?.TrySetCanceled();
@@ -337,7 +336,12 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         try
         {
             int result = LibDataChannelNative.rtcGetLocalDescription(_peer, buffer, size);
-            string? sdp = result > 1 ? Marshal.PtrToStringUTF8(buffer) : null;
+            string? sdp = null;
+            if (result > 1 && result <= size)
+            {
+                int length = Marshal.ReadByte(buffer, result - 1) == 0 ? result - 1 : result;
+                sdp = Marshal.PtrToStringUTF8(buffer, length);
+            }
             if (string.IsNullOrWhiteSpace(sdp) || sdp.Length > MaximumSdpLength ||
                 !HasDistinctMediaSsrcs(sdp, _useMicrophone) ||
                 _relayOnly && !HasOnlyRelayCandidates(sdp))
@@ -445,14 +449,23 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         if (owner is null) return;
         if (state is LibDataChannelNative.PeerState.Failed or LibDataChannelNative.PeerState.Closed)
         {
-            owner.StopTransport("The Phone webcam WebRTC transport stopped.");
+            owner.StopTransport();
         }
     }
     private static void OnGathering(int peer, LibDataChannelNative.GatheringState state, nint pointer)
     {
         _ = peer;
         PhoneWebcamWebRtcPeer? owner = From(pointer);
-        if (owner is not null && state == LibDataChannelNative.GatheringState.Complete) owner.CompleteOffer();
+        if (owner is null || state != LibDataChannelNative.GatheringState.Complete ||
+            Volatile.Read(ref owner._disposed) != 0) return;
+        try
+        {
+            owner.CompleteOffer();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            owner._offer.TrySetException(exception);
+        }
     }
     private static void OnOpen(int id, nint pointer)
     {
@@ -466,43 +479,37 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         PhoneWebcamWebRtcPeer? owner = From(pointer);
         if (owner is not null && (id == owner._track || id == owner._audioTrack))
         {
-            owner.StopTransport("The Phone webcam media track closed.");
+            owner.StopTransport();
         }
     }
     private static void OnError(int id, nint message, nint pointer)
     {
         PhoneWebcamWebRtcPeer? owner = From(pointer);
         if (owner is null || id != owner._track && id != owner._audioTrack) return;
-        string detail = Marshal.PtrToStringUTF8(message) ?? "unknown native error";
-        TaskCompletionSource open = id == owner._track ? owner._trackOpen : owner._audioTrackOpen!;
-        ReportTrackError(open, () => owner.StopTransport("The Phone webcam media track stopped."), detail);
+        _ = message;
+        owner.StopTransport();
     }
 
-    private void StopTransport(string message)
+    private void StopTransport()
     {
         if (Interlocked.Exchange(ref _transportStopped, 1) != 0) return;
-        _trackOpen.TrySetException(new InvalidOperationException(message));
-        _audioTrackOpen?.TrySetException(new InvalidOperationException(message));
+        _offer.TrySetCanceled();
+        _trackOpen.TrySetCanceled();
+        _audioTrackOpen?.TrySetCanceled();
         Stopped?.Invoke(this, EventArgs.Empty);
-    }
-
-    internal static void ReportTrackError(TaskCompletionSource trackOpen, Action stopped, string detail)
-    {
-        trackOpen.TrySetException(new InvalidOperationException($"Video track error: {detail}"));
-        stopped();
     }
     private static void OnMessage(int id, nint message, int size, nint pointer)
     {
         PhoneWebcamWebRtcPeer? owner = From(pointer);
-        if (owner is null || id != owner._track && id != owner._audioTrack) return;
+        if (owner is null || Volatile.Read(ref owner._disposed) != 0) return;
         try
         {
-            if (id == owner._track) owner.ReceiveRtp(message, size);
-            else owner.ReceiveAudioRtp(message, size);
+            if (id == Volatile.Read(ref owner._track)) owner.ReceiveRtp(message, size);
+            else if (id == Volatile.Read(ref owner._audioTrack)) owner.ReceiveAudioRtp(message, size);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            owner.ReportReceiveFailure(exception);
+            owner.StopTransport();
         }
     }
     private static int EnsureCreated(int result, string operation)

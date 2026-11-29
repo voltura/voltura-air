@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
@@ -36,6 +37,8 @@ internal interface IPhoneWebcamPreviewSession : IDisposable
 internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
 {
     private const string CameraName = "Voltura Air Webcam";
+    private const int ExactCameraNamePriority = 3;
+    private static readonly TimeSpan PreviewSampleTimeout = TimeSpan.FromSeconds(5);
     private const int SourceWidth = 1920;
     private const int SourceHeight = 1080;
     private const int SourceBytes = SourceWidth * SourceHeight * 3 / 2;
@@ -118,8 +121,7 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
         try
         {
             using IMFActivateCollection devices = MFEnumVideoDeviceSources();
-            IMFActivate activate = devices.FirstOrDefault(device =>
-                    device.FriendlyName.StartsWith(CameraName, StringComparison.Ordinal))
+            IMFActivate activate = FindLocalCamera(devices)
                 ?? throw new InvalidOperationException("Voltura Air Webcam is not available to Windows camera consumers.");
             cancellationToken.ThrowIfCancellationRequested();
             using IMFMediaSource source = activate.ActivateObject<IMFMediaSource>();
@@ -162,7 +164,8 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
 
     private void CaptureFrames(IMFSourceReader reader, CancellationToken cancellationToken)
     {
-        int frameNumber = 0;
+        bool skipNextSample = false;
+        long lastSampleAt = Stopwatch.GetTimestamp();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,29 +179,37 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
             ValidateCaptureFlags(flags);
             if (sample is null)
             {
+                if (Stopwatch.GetElapsedTime(lastSampleAt) >= PreviewSampleTimeout)
+                {
+                    throw new InvalidOperationException("The Windows camera did not send a preview frame.");
+                }
                 // Some readers return empty stream ticks without blocking on the next frame.
                 cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(10));
                 continue;
             }
-            if (++frameNumber % 2 != 0)
+            lastSampleAt = Stopwatch.GetTimestamp();
+            if (skipNextSample)
             {
+                skipNextSample = false;
                 continue;
             }
+            skipNextSample = true;
 
             using IMFMediaBuffer buffer = sample.ConvertToContiguousBuffer();
-            if (buffer.CurrentLength != SourceBytes)
-            {
-                throw new InvalidOperationException(
-                    $"The Windows camera returned {buffer.CurrentLength} NV12 bytes; expected {SourceBytes}.");
-            }
-
-            byte[]? preview = ArrayPool<byte>.Shared.Rent(PreviewBytes);
+            byte[]? preview = null;
             PhoneWebcamPreviewFrame? frame = null;
             try
             {
-                buffer.Lock(out nint pointer, out _, out _);
+                buffer.Lock(out nint pointer, out int capacity, out int length);
                 try
                 {
+                    if (pointer == 0 || length != SourceBytes || capacity < SourceBytes)
+                    {
+                        throw new InvalidOperationException(
+                            $"The Windows camera returned an invalid NV12 buffer ({length} bytes; expected {SourceBytes}).");
+                    }
+
+                    preview = ArrayPool<byte>.Shared.Rent(PreviewBytes);
                     ConvertNv12ToPreview(pointer, preview);
                 }
                 finally
@@ -222,6 +233,32 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
             }
         }
     }
+
+    private static IMFActivate? FindLocalCamera(IMFActivateCollection devices)
+    {
+        IMFActivate? candidate = null;
+        int bestPriority = 0;
+        foreach (IMFActivate device in devices)
+        {
+            int priority = GetLocalCameraNamePriority(device.FriendlyName);
+            if (priority == ExactCameraNamePriority) return device;
+            if (priority > bestPriority)
+            {
+                candidate = device;
+                bestPriority = priority;
+            }
+        }
+        return candidate;
+    }
+
+    internal static int GetLocalCameraNamePriority(string? name) => name switch
+    {
+        CameraName => ExactCameraNamePriority,
+        CameraName + " (Windows Virtual Camera)" => 2,
+        { } value when value.StartsWith(CameraName + " (", StringComparison.Ordinal) &&
+            !value.EndsWith(" (redirected)", StringComparison.OrdinalIgnoreCase) => 1,
+        _ => 0
+    };
 
     internal static void ValidateCaptureFlags(SourceReaderFlag flags)
     {

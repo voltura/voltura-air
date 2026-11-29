@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -460,6 +461,41 @@ namespace
         return IsComponentRevision(revision) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     }
 
+    HRESULT FileMatchesBytes(
+        const std::filesystem::path& path,
+        const std::vector<BYTE>& expected,
+        bool& equal)
+    {
+        equal = false;
+        HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (opened == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
+        const std::unique_ptr<void, decltype(&CloseHandle)> file(opened, CloseHandle);
+        if (GetFileType(file.get()) != FILE_TYPE_DISK) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+        LARGE_INTEGER fileSize{};
+        if (!GetFileSizeEx(file.get(), &fileSize)) return HRESULT_FROM_WIN32(GetLastError());
+        if (static_cast<ULONGLONG>(fileSize.QuadPart) != expected.size()) return S_OK;
+
+        std::array<BYTE, 64 * 1024> buffer;
+        size_t offset = 0;
+        while (offset < expected.size())
+        {
+            const auto requested = static_cast<DWORD>(std::min(buffer.size(), expected.size() - offset));
+            DWORD read = 0;
+            if (!ReadFile(file.get(), buffer.data(), requested, &read, nullptr))
+                return HRESULT_FROM_WIN32(GetLastError());
+            if (read == 0 || memcmp(buffer.data(), expected.data() + offset, read) != 0) return S_OK;
+            offset += read;
+        }
+
+        DWORD remaining = 0;
+        if (!ReadFile(file.get(), buffer.data(), 1, &remaining, nullptr))
+            return HRESULT_FROM_WIN32(GetLastError());
+        equal = remaining == 0;
+        return S_OK;
+    }
+
     HRESULT FileMatchesExecutableResource(
         const std::filesystem::path& file,
         const std::filesystem::path& executable,
@@ -468,30 +504,8 @@ namespace
     {
         equal = false;
         std::vector<BYTE> packaged;
-        HRESULT result = LoadExecutableResource(executable, resourceId, packaged);
-        if (FAILED(result)) return result;
-        std::error_code error;
-        const auto fileSize = std::filesystem::file_size(file, error);
-        if (error) return HRESULT_FROM_WIN32(error.value());
-        if (fileSize != packaged.size()) return S_OK;
-
-        std::ifstream stream(file, std::ios::binary);
-        if (!stream) return HRESULT_FROM_WIN32(ERROR_OPEN_FAILED);
-        std::array<char, 64 * 1024> buffer{};
-        size_t offset = 0;
-        while (stream)
-        {
-            stream.read(buffer.data(), buffer.size());
-            const std::streamsize read = stream.gcount();
-            if (read > 0 && memcmp(
-                    buffer.data(), packaged.data() + offset, static_cast<size_t>(read)) != 0)
-            {
-                return S_OK;
-            }
-            offset += static_cast<size_t>(read);
-        }
-        equal = stream.eof() && offset == packaged.size();
-        return S_OK;
+        const HRESULT result = LoadExecutableResource(executable, resourceId, packaged);
+        return FAILED(result) ? result : FileMatchesBytes(file, packaged, equal);
     }
 
     bool IsAdministrator()
@@ -674,30 +688,8 @@ namespace
     {
         equal = false;
         std::vector<BYTE> packaged;
-        HRESULT result = LoadPackagedSource(packaged);
-        if (FAILED(result)) return result;
-        std::error_code error;
-        const auto fileSize = std::filesystem::file_size(file, error);
-        if (error) return HRESULT_FROM_WIN32(error.value());
-        if (fileSize != packaged.size()) return S_OK;
-
-        std::ifstream stream(file, std::ios::binary);
-        if (!stream) return HRESULT_FROM_WIN32(ERROR_OPEN_FAILED);
-        std::array<char, 64 * 1024> buffer{};
-        size_t offset = 0;
-        while (stream)
-        {
-            stream.read(buffer.data(), buffer.size());
-            const std::streamsize read = stream.gcount();
-            if (read > 0 && memcmp(
-                    buffer.data(), packaged.data() + offset, static_cast<size_t>(read)) != 0)
-            {
-                return S_OK;
-            }
-            offset += static_cast<size_t>(read);
-        }
-        equal = stream.eof() && offset == packaged.size();
-        return S_OK;
+        const HRESULT result = LoadPackagedSource(packaged);
+        return FAILED(result) ? result : FileMatchesBytes(file, packaged, equal);
     }
 
     HRESULT WritePackagedSource(const std::filesystem::path& destination)

@@ -39,6 +39,7 @@ HRESULT __stdcall DllGetClassObject(GUID const& clsid, GUID const& iid, void** r
 {
     try
     {
+        RETURN_HR_IF_NULL(E_POINTER, result);
         *result = nullptr;
 
         if (clsid == __uuidof(winrt::WindowsSample::implementation::VirtualCameraMediaSourceActivate))

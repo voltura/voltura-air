@@ -1,7 +1,8 @@
 .phone-webcam-workspace {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-row: 2 / -1;
+  grid-template-rows: auto minmax(7rem, 1fr) auto auto;
   gap: 1rem;
   width: min(100%, 48rem);
   height: 100%;
@@ -9,6 +10,10 @@
   max-height: 100%;
   margin: 0 auto;
   padding: 0.75rem 1rem 1rem;
+  overflow: auto;
+}
+
+.phone-webcam-workspace.camera-view-expanded {
   overflow: hidden;
 }
 
@@ -61,13 +66,15 @@
   height: 20px;
 }
 
+.phone-webcam-expand:focus-visible {
+  outline-offset: -3px;
+}
+
 .phone-webcam-workspace.camera-view-expanded .phone-webcam-preview {
   position: fixed;
   z-index: 20;
   inset: 0;
-  width: 100vw;
-  height: var(--app-viewport-height);
-  min-height: var(--app-viewport-height);
+  height: var(--app-viewport-height, 100dvh);
   border: 0;
   border-radius: 0;
   background: var(--bg);
@@ -92,7 +99,7 @@
   place-content: center;
   justify-items: center;
   gap: 0.75rem;
-  padding: 2rem;
+  padding: 0.75rem;
   color: var(--text-muted);
   text-align: center;
 }
@@ -107,6 +114,7 @@
   inset: auto max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom))
     max(1rem, env(safe-area-inset-left));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -116,9 +124,16 @@
   color: var(--text);
 }
 
-.phone-webcam-preview-status:has(> button:only-child) {
+.phone-webcam-preview-status:has(> .phone-webcam-preview-actions:only-child) {
   inset-inline-start: auto;
   padding: 0.5rem;
+}
+
+.phone-webcam-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-inline-start: auto;
 }
 
 .phone-webcam-preview-status-text {
@@ -174,7 +189,7 @@
   height: 1.25rem;
 }
 
-.phone-webcam-microphone button {
+.phone-webcam-mute {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
@@ -205,13 +220,15 @@
     gap: 0.75rem;
     width: 100%;
     padding: 0.5rem 0.75rem 0.75rem;
+    padding-inline: max(0.75rem, var(--mode-inline-safe-start, 0px))
+      max(0.75rem, var(--mode-inline-safe-end, 0px));
   }
 
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-header {
     position: absolute;
     z-index: 3;
     top: 1rem;
-    left: 1.25rem;
+    inset-inline-start: max(1.25rem, calc(var(--mode-inline-safe-start, 0px) + 0.5rem));
   }
 
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-header > div {
@@ -226,6 +243,8 @@
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-controls {
     grid-row: 1;
     grid-column: 2;
+    align-content: start;
+    overflow: auto;
   }
 
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-status {

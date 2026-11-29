@@ -134,18 +134,32 @@ export function App() {
     (activePc?.transportMode === "relay" && screenViewCapabilitySnapshot?.pcId === activePc.id
       ? screenViewCapabilitySnapshot.capability
       : undefined);
-  const [isPhoneWebcamOpen, setIsPhoneWebcamOpen] = useState(false);
-  const [phoneWebcamCapabilitySnapshot, setPhoneWebcamCapabilitySnapshot] = useState<{
+  const [phoneWebcamWorkspace, setPhoneWebcamWorkspace] = useState<{
     pcId: string;
     capability: PhoneWebcamCapability;
   } | null>(null);
+  const phoneWebcamPcId =
+    activePc?.transportMode === "secure-direct" || activePc?.transportMode === "relay"
+      ? activePc.id
+      : undefined;
+  const phoneWebcamStatusReceived = state === "paired" && connection.hasInitialHostStatus;
+  if (phoneWebcamWorkspace) {
+    if (
+      phoneWebcamWorkspace.pcId !== phoneWebcamPcId ||
+      (phoneWebcamStatusReceived && !phoneWebcamCapability)
+    ) {
+      setPhoneWebcamWorkspace(null);
+    } else if (phoneWebcamCapability && phoneWebcamWorkspace.capability !== phoneWebcamCapability) {
+      setPhoneWebcamWorkspace({ ...phoneWebcamWorkspace, capability: phoneWebcamCapability });
+    }
+  }
   const activePhoneWebcamCapability =
-    phoneWebcamCapability ??
-    (phoneWebcamCapabilitySnapshot?.pcId === activePc?.id
-      ? phoneWebcamCapabilitySnapshot?.capability
-      : undefined);
-  const showPhoneWebcamWorkspace =
-    isPhoneWebcamOpen && Boolean(activePc && activePhoneWebcamCapability);
+    phoneWebcamWorkspace && phoneWebcamWorkspace.pcId === phoneWebcamPcId
+      ? (phoneWebcamCapability ??
+        (phoneWebcamStatusReceived ? undefined : phoneWebcamWorkspace.capability))
+      : undefined;
+  const showPhoneWebcamWorkspace = Boolean(activePhoneWebcamCapability);
+  const closePhoneWebcam = useCallback(() => setPhoneWebcamWorkspace(null), []);
   const [gyroSelected, setGyroSelected] = useState(false);
   const [gyroActivationRequest, setGyroActivationRequest] = useState<GyroActivationRequest | null>(
     null,
@@ -292,8 +306,8 @@ export function App() {
     setIsAiAssistantOpen(false);
     setIsAppsOpen(false);
     setIsScreenViewOpen(true);
-    setIsPhoneWebcamOpen(false);
-  }, []);
+    closePhoneWebcam();
+  }, [closePhoneWebcam]);
   const requestPresentationActivation = () => {
     setPresentationActivationRequest((current) => ({
       connectionEpoch,
@@ -394,7 +408,7 @@ export function App() {
     const selectMode = () => {
       setActiveCustomScreenId(null);
       setIsScreenViewOpen(false);
-      setIsPhoneWebcamOpen(false);
+      closePhoneWebcam();
       setIsThirdPartyNoticesOpen(false);
       setIsDiagnosticsOpen(false);
       setIsAiAssistantOpen(false);
@@ -418,7 +432,7 @@ export function App() {
     const openMode = () => {
       setActiveCustomScreenId(null);
       setIsScreenViewOpen(false);
-      setIsPhoneWebcamOpen(false);
+      closePhoneWebcam();
       setIsThirdPartyNoticesOpen(false);
       setIsDiagnosticsOpen(false);
       setIsAiAssistantOpen(false);
@@ -442,7 +456,7 @@ export function App() {
     requestPresentationExit(() => {
       setActiveCustomScreenId(null);
       setIsScreenViewOpen(false);
-      setIsPhoneWebcamOpen(false);
+      closePhoneWebcam();
       setIsThirdPartyNoticesOpen(false);
       setIsDiagnosticsOpen(false);
       setIsAiAssistantOpen(false);
@@ -456,7 +470,7 @@ export function App() {
     requestPresentationExit(() => {
       setActiveCustomScreenId(null);
       setIsScreenViewOpen(false);
-      setIsPhoneWebcamOpen(false);
+      closePhoneWebcam();
       setIsThirdPartyNoticesOpen(false);
       setIsDiagnosticsOpen(false);
       setIsAiAssistantOpen(false);
@@ -910,7 +924,7 @@ export function App() {
               closeTransientSurfaces();
               setActiveCustomScreenId(null);
               setIsScreenViewOpen(false);
-              setIsPhoneWebcamOpen(false);
+              closePhoneWebcam();
               setIsThirdPartyNoticesOpen(false);
               setIsDiagnosticsOpen(false);
               setIsAiAssistantOpen(true);
@@ -924,7 +938,7 @@ export function App() {
               setAppsCapabilitySnapshot(appsCapability);
               setActiveCustomScreenId(null);
               setIsScreenViewOpen(false);
-              setIsPhoneWebcamOpen(false);
+              closePhoneWebcam();
               setIsThirdPartyNoticesOpen(false);
               setIsDiagnosticsOpen(false);
               setIsAiAssistantOpen(false);
@@ -936,7 +950,7 @@ export function App() {
             requestPresentationExit(() => {
               setActiveCustomScreenId(screenId);
               setIsScreenViewOpen(false);
-              setIsPhoneWebcamOpen(false);
+              closePhoneWebcam();
               setIsThirdPartyNoticesOpen(false);
               setIsDiagnosticsOpen(false);
               setIsAiAssistantOpen(false);
@@ -957,24 +971,23 @@ export function App() {
               setIsAiAssistantOpen(false);
               setIsAppsOpen(false);
               setIsScreenViewOpen(true);
-              setIsPhoneWebcamOpen(false);
+              closePhoneWebcam();
               setIsSettingsOpen(false);
             });
           }}
           onOpenPhoneWebcam={() => {
             requestPresentationExit(() => {
-              setPhoneWebcamCapabilitySnapshot(
-                activePc && phoneWebcamCapability
-                  ? { pcId: activePc.id, capability: phoneWebcamCapability }
-                  : null,
-              );
+              if (!phoneWebcamPcId || !phoneWebcamCapability) {
+                return;
+              }
+              closeTransientSurfaces();
+              setPhoneWebcamWorkspace({ pcId: phoneWebcamPcId, capability: phoneWebcamCapability });
               setActiveCustomScreenId(null);
               setIsThirdPartyNoticesOpen(false);
               setIsDiagnosticsOpen(false);
               setIsAiAssistantOpen(false);
               setIsAppsOpen(false);
               setIsScreenViewOpen(false);
-              setIsPhoneWebcamOpen(true);
               setIsSettingsOpen(false);
             });
           }}
@@ -986,7 +999,7 @@ export function App() {
             closeTransientSurfaces();
             setActiveCustomScreenId(null);
             setIsScreenViewOpen(false);
-            setIsPhoneWebcamOpen(false);
+            closePhoneWebcam();
             setIsDiagnosticsOpen(false);
             setIsAiAssistantOpen(false);
             setIsAppsOpen(false);
@@ -996,7 +1009,7 @@ export function App() {
             closeTransientSurfaces();
             setActiveCustomScreenId(null);
             setIsScreenViewOpen(false);
-            setIsPhoneWebcamOpen(false);
+            closePhoneWebcam();
             setIsThirdPartyNoticesOpen(false);
             setIsAiAssistantOpen(false);
             setIsAppsOpen(false);
@@ -1020,11 +1033,7 @@ export function App() {
           screenViewCapability={screenViewCapability}
           screenSoundQuality={hostStatus?.screenSoundQuality}
           screenSoundQualityOverridden={hostStatus?.screenSoundQualityOverridden}
-          phoneWebcamCapability={
-            activePc?.transportMode === "secure-direct" || activePc?.transportMode === "relay"
-              ? phoneWebcamCapability
-              : undefined
-          }
+          phoneWebcamCapability={phoneWebcamPcId ? phoneWebcamCapability : undefined}
           selectPc={(pcId) => {
             requestPresentationConnectionChange("connect", () => {
               selectPc(pcId);
@@ -1165,12 +1174,7 @@ export function App() {
             />
           </Suspense>
         ) : showPhoneWebcamWorkspace && activePc && activePhoneWebcamCapability ? (
-          <WorkspaceErrorBoundary
-            featureName="Phone webcam"
-            onBack={() => {
-              setIsPhoneWebcamOpen(false);
-            }}
-          >
+          <WorkspaceErrorBoundary featureName="Phone webcam" onBack={closePhoneWebcam}>
             <Suspense fallback={<div className="workspace-loading">Opening Phone webcam…</div>}>
               <PhoneWebcamWorkspace
                 activePc={activePc}
@@ -1178,9 +1182,7 @@ export function App() {
                 capabilityConfirmed={Boolean(phoneWebcamCapability)}
                 clientId={clientId}
                 connectionEpoch={connectionEpoch}
-                onBack={() => {
-                  setIsPhoneWebcamOpen(false);
-                }}
+                onBack={closePhoneWebcam}
                 send={send}
                 state={state}
               />

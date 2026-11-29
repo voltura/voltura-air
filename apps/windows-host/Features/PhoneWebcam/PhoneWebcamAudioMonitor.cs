@@ -14,10 +14,12 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
     private readonly IPhoneWebcamAudioRecorder _capture;
     private readonly IPhoneWebcamAudioPlayer _output;
     private readonly BufferedWaveProvider _buffer;
-    private int _started;
+    private readonly Lock _lifecycleGate = new();
+    private readonly TaskCompletionSource _startFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? _disposal;
+    private bool _started;
     private int _stopping;
     private int _failed;
-    private int _disposed;
 
     private PhoneWebcamAudioMonitor(
         Action<string> reportFailure,
@@ -40,19 +42,17 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
     {
         IPhoneWebcamAudioDeviceFactory factory = deviceFactory ?? PhoneWebcamAudioDeviceFactory.Instance;
         IPhoneWebcamAudioRecorder capture = await factory.CreateCableRecorderAsync().ConfigureAwait(false);
-        var buffer = new BufferedWaveProvider(capture.WaveFormat, MaximumBufferedAudio)
-        {
-            DiscardOnBufferOverflow = true,
-            ReadFully = true
-        };
+        IPhoneWebcamAudioPlayer? output = null;
         try
         {
-            IPhoneWebcamAudioPlayer output = await factory.CreateDefaultPlayerAsync(buffer).ConfigureAwait(false);
+            BufferedWaveProvider buffer = CreateBuffer(capture.WaveFormat);
+            output = await factory.CreateDefaultPlayerAsync(buffer).ConfigureAwait(false);
             return new PhoneWebcamAudioMonitor(reportFailure, capture, output, buffer);
         }
         catch
         {
             await TryDisposeAsync(capture).ConfigureAwait(false);
+            if (output is not null) await TryDisposeAsync(output).ConfigureAwait(false);
             throw;
         }
     }
@@ -60,28 +60,30 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
     internal static IPhoneWebcamAudioMonitor CreateForTest(
         Action<string> reportFailure,
         IPhoneWebcamAudioRecorder capture,
-        IPhoneWebcamAudioPlayer output)
-    {
-        var buffer = new BufferedWaveProvider(capture.WaveFormat, MaximumBufferedAudio)
+        IPhoneWebcamAudioPlayer output) =>
+        new PhoneWebcamAudioMonitor(reportFailure, capture, output, CreateBuffer(capture.WaveFormat));
+
+    private static BufferedWaveProvider CreateBuffer(WaveFormat format) =>
+        new(format, MaximumBufferedAudio)
         {
             DiscardOnBufferOverflow = true,
             ReadFully = true
         };
-        return new PhoneWebcamAudioMonitor(reportFailure, capture, output, buffer);
-    }
 
     public void Start()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (Interlocked.Exchange(ref _started, 1) != 0)
+        lock (_lifecycleGate)
         {
-            return;
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (_started) return;
+            _started = true;
         }
 
         try
         {
             _output.Play();
-            _capture.Start();
+            if (Volatile.Read(ref _stopping) == 0 && Volatile.Read(ref _failed) == 0)
+                _capture.Start();
         }
         catch
         {
@@ -90,21 +92,28 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
             TryStop(_output.Stop);
             throw;
         }
+        finally
+        {
+            _startFinished.TrySetResult();
+        }
     }
 
     private void OnDataAvailable(ReadOnlySpan<byte> data)
     {
-        if (Volatile.Read(ref _stopping) != 0 || data.IsEmpty)
+        if (Volatile.Read(ref _stopping) != 0 || Volatile.Read(ref _failed) != 0 || data.IsEmpty)
         {
             return;
         }
 
         try
         {
-            if (_buffer.BufferedDuration >= MaximumBufferedAudio)
-            {
-                _buffer.ClearBuffer();
-            }
+            int blockAlign = _buffer.WaveFormat.BlockAlign;
+            int alignedLength = data.Length - data.Length % blockAlign;
+            int capacity = _buffer.BufferLength - _buffer.BufferLength % blockAlign;
+            int retainedLength = Math.Min(alignedLength, capacity);
+            if (retainedLength == 0) return;
+            data = data.Slice(alignedLength - retainedLength, retainedLength);
+            if (data.Length > _buffer.BufferLength - _buffer.BufferedBytes) _buffer.ClearBuffer();
             _buffer.AddSamples(data);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -131,27 +140,39 @@ internal sealed class PhoneWebcamAudioMonitor : IPhoneWebcamAudioMonitor
 
     private void ReportFailure()
     {
-        if (Interlocked.Exchange(ref _failed, 1) == 0)
+        if (Volatile.Read(ref _stopping) == 0 && Interlocked.Exchange(ref _failed, 1) == 0)
         {
             _reportFailure("Audio test stopped because Windows could not continue monitoring CABLE Output.");
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_lifecycleGate)
         {
-            return;
+            if (_disposal is null)
+            {
+                Volatile.Write(ref _stopping, 1);
+                if (!_started) _startFinished.TrySetResult();
+                // Monitor retirement can be requested by the UI or by a device callback.
+                _disposal = Task.Run(DisposeCoreAsync);
+            }
+            return new ValueTask(_disposal);
         }
+    }
 
-        Interlocked.Exchange(ref _stopping, 1);
+    private async Task DisposeCoreAsync()
+    {
+        await _startFinished.Task.ConfigureAwait(false);
         _capture.DataAvailable -= OnDataAvailable;
         _capture.Stopped -= OnRecordingStopped;
         _output.Stopped -= OnPlaybackStopped;
         TryStop(_capture.Stop);
+        _buffer.ClearBuffer();
         TryStop(_output.Stop);
         await TryDisposeAsync(_capture).ConfigureAwait(false);
         await TryDisposeAsync(_output).ConfigureAwait(false);
+        _buffer.ClearBuffer();
     }
 
     private static void TryStop(Action stop)

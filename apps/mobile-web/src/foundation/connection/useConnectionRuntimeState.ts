@@ -144,7 +144,21 @@ export function useConnectionRuntimeState(
       setPresentationCapability(connected ? getPresentationCapability(capabilities) : undefined);
       setCustomScreensCapability(connected ? getCustomScreensCapability(capabilities) : undefined);
       setScreenViewCapability(connected ? getScreenViewCapability(capabilities) : undefined);
-      setPhoneWebcamCapability(connected ? getPhoneWebcamCapability(capabilities) : undefined);
+      const webcam = connected ? getPhoneWebcamCapability(capabilities) : undefined;
+      setPhoneWebcamCapability((current) =>
+        current &&
+        webcam &&
+        current.enabled === webcam.enabled &&
+        current.permissionGranted === webcam.permissionGranted &&
+        current.canUse === webcam.canUse &&
+        current.requiresRepair === webcam.requiresRepair &&
+        current.microphoneAvailable === webcam.microphoneAvailable &&
+        current.maxWidth === webcam.maxWidth &&
+        current.maxHeight === webcam.maxHeight &&
+        current.maxFramesPerSecond === webcam.maxFramesPerSecond
+          ? current
+          : webcam,
+      );
       setFileManagerCapability(connected ? getFileManagerCapability(capabilities) : undefined);
       setAppsCapability(connected ? getAppsCapability(capabilities) : undefined);
       if (connected) {

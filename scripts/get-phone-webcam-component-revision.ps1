@@ -15,13 +15,14 @@ $revisionScriptPath = [System.IO.Path]::GetFullPath($PSCommandPath)
 
 $inputs = @(
     Get-ChildItem -LiteralPath $NativeRoot -Recurse -File |
-        Where-Object {
-            $_.FullName -notmatch '[\\/](?:bin|obj|packages)[\\/]'
-        } |
         ForEach-Object {
-            [pscustomobject]@{
-                LogicalPath = "native/" + [System.IO.Path]::GetRelativePath($NativeRoot, $_.FullName).Replace("\", "/")
-                FullPath = $_.FullName
+            $relativePath = [System.IO.Path]::GetRelativePath($NativeRoot, $_.FullName).Replace("\", "/")
+            if ($relativePath -notmatch '(^|/)(bin|obj|packages|x64|obj-package-reference-stale)/' -and
+                $relativePath -notmatch '^(SetupHelper/SetupHelper|VirtualCameraMediaSource/VirtualC\.[^/]+)/') {
+                [pscustomobject]@{
+                    LogicalPath = "native/" + $relativePath
+                    FullPath = $_.FullName
+                }
             }
         }
 )
@@ -33,16 +34,19 @@ $inputs += [pscustomobject]@{
     LogicalPath = "scripts/get-phone-webcam-component-revision.ps1"
     FullPath = $revisionScriptPath
 }
-$inputs = @($inputs | Sort-Object LogicalPath)
+$inputsByPath = [System.Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
+foreach ($input in $inputs) {
+    $inputsByPath.Add($input.LogicalPath, $input.FullPath)
+}
 
 $revisionHash = [System.Security.Cryptography.IncrementalHash]::CreateHash(
     [System.Security.Cryptography.HashAlgorithmName]::SHA256)
 try {
-    foreach ($input in $inputs) {
-        $pathBytes = [System.Text.Encoding]::UTF8.GetBytes($input.LogicalPath)
+    foreach ($input in $inputsByPath.GetEnumerator()) {
+        $pathBytes = [System.Text.Encoding]::UTF8.GetBytes($input.Key)
         $revisionHash.AppendData($pathBytes)
         $revisionHash.AppendData([byte[]](0))
-        $revisionHash.AppendData([System.IO.File]::ReadAllBytes($input.FullPath))
+        $revisionHash.AppendData([System.IO.File]::ReadAllBytes($input.Value))
         $revisionHash.AppendData([byte[]](0))
     }
     [Convert]::ToHexString($revisionHash.GetHashAndReset()).ToLowerInvariant()

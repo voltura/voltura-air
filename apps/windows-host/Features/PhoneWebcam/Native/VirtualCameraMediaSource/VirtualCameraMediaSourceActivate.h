@@ -55,6 +55,7 @@ namespace winrt::WindowsSample::implementation
         HRESULT Initialize();
 
     private:
+        winrt::slim_mutex m_sourceLock;
         wil::com_ptr_nothrow <IMFAttributes> m_spActivateAttributes;
         winrt::com_ptr<winrt::WindowsSample::implementation::SimpleMediaSource> m_spSimpleMediaSrc;
     };
@@ -66,10 +67,11 @@ namespace winrt::WindowsSample::implementation
 struct VirtualCameraMediaSourceActivateFactory : public winrt::implements<VirtualCameraMediaSourceActivateFactory, IClassFactory>
 {
 public:
-    STDMETHODIMP CreateInstance(_In_ IUnknown*, _In_ REFIID riid, _COM_Outptr_ void** result) noexcept final try
+    STDMETHODIMP CreateInstance(_In_opt_ IUnknown* outer, _In_ REFIID riid, _COM_Outptr_ void** result) noexcept final try
     {
         RETURN_HR_IF_NULL(E_POINTER, result);
         *result = nullptr;
+        RETURN_HR_IF(CLASS_E_NOAGGREGATION, outer != nullptr);
 
         winrt::com_ptr<winrt::WindowsSample::implementation::VirtualCameraMediaSourceActivate> ptr = winrt::make_self<winrt::WindowsSample::implementation::VirtualCameraMediaSourceActivate>();
         RETURN_IF_FAILED(ptr->Initialize());
@@ -77,8 +79,10 @@ public:
     } CATCH_RETURN()
 
 
-    STDMETHODIMP LockServer(BOOL) noexcept final
+    STDMETHODIMP LockServer(BOOL lock) noexcept final
     {
+        if (lock) ++winrt::get_module_lock();
+        else --winrt::get_module_lock();
         return S_OK;
     }
 };

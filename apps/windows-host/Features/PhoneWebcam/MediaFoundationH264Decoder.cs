@@ -17,6 +17,7 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
     private const int MaximumDecodedStride = 8192;
     private const int MaximumDecodedBytes = MaximumDecodedStride * MaximumDecodedDimension * 3 / 2;
     private const int MaximumConsecutiveFormatChanges = 8;
+    private const int SampleDuration = 10_000_000 / 30;
     private const uint ClsctxInprocServer = 1;
     private static readonly Guid MicrosoftH264Decoder = new("62CE7E72-4C71-4D20-B15D-452831A87D9D");
     private static readonly Guid H264VideoFormat = new(0x34363248, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
@@ -55,7 +56,9 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
             _decoder.SetInputType(0, inputType, 0);
             using IMFMediaType outputType = GetNv12OutputType();
             _decoder.SetOutputType(0, outputType, 0);
-            _minimumInputBytes = Math.Max(0, _decoder.GetInputStreamInfo(0).Size);
+            _minimumInputBytes = _decoder.GetInputStreamInfo(0).Size;
+            if (_minimumInputBytes < 0 || _minimumInputBytes > H264RtpDepacketizer.MaximumAccessUnitBytes)
+                throw new InvalidOperationException("The H.264 decoder requested an oversized input buffer.");
             _decoder.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, UIntPtr.Zero);
             _decoder.ProcessMessage(TMessageType.MessageNotifyStartOfStream, UIntPtr.Zero);
         }
@@ -89,8 +92,8 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
             using IMFSample inputSample = MFCreateSample();
             inputSample.AddBuffer(inputBuffer);
             inputSample.SampleTime = _sampleTime;
-            inputSample.SampleDuration = 10_000_000 / 30;
-            _sampleTime += inputSample.SampleDuration;
+            inputSample.SampleDuration = SampleDuration;
+            _sampleTime += SampleDuration;
             try
             {
                 _decoder.ProcessInput(0, inputSample, 0);
@@ -133,77 +136,81 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
                 IMFSample? callerSample = decoderProvidesSample
                     ? null
                     : GetCallerOutputSample(Math.Max(Maximum1080pDecoderBytes, streamInfo.Size));
+                var output = new OutputDataBuffer { StreamID = 0, Sample = callerSample };
+                Result result = _decoder.ProcessOutput(ProcessOutputFlags.None, 1, ref output, out _);
+                using IMFCollection? events = output.Events;
+                using IMFSample? ownedSample = decoderProvidesSample ? output.Sample : null;
+                if (result == ResultCode.TransformStreamChange)
                 {
-                    var output = new OutputDataBuffer { StreamID = 0, Sample = callerSample };
-                    Result result = _decoder.ProcessOutput(ProcessOutputFlags.None, 1, ref output, out _);
-                    using IMFCollection? events = output.Events;
-                    if (result == ResultCode.TransformStreamChange)
-                    {
-                        if (decoderProvidesSample) output.Sample?.Dispose();
-                        if (++consecutiveFormatChanges > MaximumConsecutiveFormatChanges)
-                            throw new InvalidOperationException("The H.264 decoder could not settle on an output format.");
-                        using IMFMediaType outputType = GetNv12OutputType();
-                        UpdateDecodedLayout(outputType);
-                        continue;
-                    }
-                    using IMFSample? ownedSample = decoderProvidesSample ? output.Sample : null;
-                    if (result == ResultCode.TransformNeedMoreInput) return latestFrame;
-                    result.CheckError();
-                    consecutiveFormatChanges = 0;
-
-                    IMFSample completedSample = ownedSample ?? callerSample ??
-                        throw new InvalidOperationException("The H.264 decoder returned no output sample.");
-                    {
-                        using IMFMediaBuffer contiguous = completedSample.ConvertToContiguousBuffer();
-                        int required = checked(_decodedStride * _decodedHeight * 3 / 2);
-                        if (contiguous.CurrentLength < required)
-                            throw new InvalidOperationException($"The H.264 decoder returned a truncated NV12 frame ({contiguous.CurrentLength} bytes; expected at least {required}).");
-                        if (!_decodedLayoutReported)
-                        {
-                            string aperture = _visibleWidth == _decodedWidth && _visibleHeight == _decodedHeight
-                                ? ""
-                                : $"; visible {_visibleWidth}x{_visibleHeight}";
-                            Console.WriteLine($"Decoder output: {_decodedWidth}x{_decodedHeight} NV12{aperture}; stride {_decodedStride}; sample bytes {contiguous.CurrentLength}.");
-                            _decodedLayoutReported = true;
-                        }
-                        byte[] frame = ArrayPool<byte>.Shared.Rent(FrameBytes);
-                        try
-                        {
-                            contiguous.Lock(out nint pointer, out _, out int currentLength);
-                            try
-                            {
-                                // The native view cannot escape the buffer's lock lifetime.
-                                unsafe
-                                {
-                                    Nv12FrameComposer.FitIntoCanvas(
-                                        new ReadOnlySpan<byte>(pointer.ToPointer(), currentLength),
-                                        _visibleWidth,
-                                        _visibleHeight,
-                                        _decodedStride,
-                                        _visibleLeft,
-                                        _visibleTop,
-                                        _decodedHeight,
-                                        frame.AsSpan(0, FrameBytes),
-                                        Width,
-                                        Height);
-                                }
-                            }
-                            finally { contiguous.Unlock(); }
-                        }
-                        catch
-                        {
-                            ReturnFrame(frame);
-                            throw;
-                        }
-                        ReturnFrame(latestFrame);
-                        latestFrame = frame;
-                    }
+                    if (++consecutiveFormatChanges > MaximumConsecutiveFormatChanges)
+                        throw new InvalidOperationException("The H.264 decoder could not settle on an output format.");
+                    using IMFMediaType outputType = GetNv12OutputType();
+                    UpdateDecodedLayout(outputType);
+                    continue;
                 }
+                if (result == ResultCode.TransformNeedMoreInput) return latestFrame;
+                result.CheckError();
+                const int noSample = (int)OutputDataBufferFlags.OutputDataBufferNoSample;
+                if ((output.Status & noSample) == noSample) continue;
+                consecutiveFormatChanges = 0;
+
+                using IMFMediaBuffer? contiguous = ownedSample?.ConvertToContiguousBuffer();
+                // The caller sample already has exactly one contiguous buffer.
+                IMFMediaBuffer decodedBuffer = contiguous ?? (callerSample is not null ? _callerOutputBuffer : null) ??
+                    throw new InvalidOperationException("The H.264 decoder returned no output sample.");
+                byte[] frame = ComposeFrame(decodedBuffer);
+                ReturnFrame(latestFrame);
+                latestFrame = frame;
             }
         }
         catch
         {
             ReturnFrame(latestFrame);
+            throw;
+        }
+    }
+
+    private byte[] ComposeFrame(IMFMediaBuffer buffer)
+    {
+        byte[] frame = ArrayPool<byte>.Shared.Rent(FrameBytes);
+        try
+        {
+            buffer.Lock(out nint pointer, out _, out int currentLength);
+            try
+            {
+                int required = checked(_decodedStride * _decodedHeight * 3 / 2);
+                if (currentLength < required)
+                    throw new InvalidOperationException($"The H.264 decoder returned a truncated NV12 frame ({currentLength} bytes; expected at least {required}).");
+                if (!_decodedLayoutReported)
+                {
+                    string aperture = _visibleWidth == _decodedWidth && _visibleHeight == _decodedHeight
+                        ? ""
+                        : $"; visible {_visibleWidth}x{_visibleHeight}";
+                    Console.WriteLine($"Decoder output: {_decodedWidth}x{_decodedHeight} NV12{aperture}; stride {_decodedStride}; sample bytes {currentLength}.");
+                    _decodedLayoutReported = true;
+                }
+                // The native view cannot escape the buffer's lock lifetime.
+                unsafe
+                {
+                    Nv12FrameComposer.FitIntoCanvas(
+                        new ReadOnlySpan<byte>(pointer.ToPointer(), currentLength),
+                        _visibleWidth,
+                        _visibleHeight,
+                        _decodedStride,
+                        _visibleLeft,
+                        _visibleTop,
+                        _decodedHeight,
+                        frame.AsSpan(0, FrameBytes),
+                        Width,
+                        Height);
+                }
+            }
+            finally { buffer.Unlock(); }
+            return frame;
+        }
+        catch
+        {
+            ReturnFrame(frame);
             throw;
         }
     }
@@ -355,9 +362,16 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
             {
                 break;
             }
-            if (candidate.GetGUID(MediaTypeAttributeKeys.Subtype) == VideoFormatGuids.NV12)
-                return candidate;
-            candidate.Dispose();
+            bool selected = false;
+            try
+            {
+                selected = candidate.GetGUID(MediaTypeAttributeKeys.Subtype) == VideoFormatGuids.NV12;
+                if (selected) return candidate;
+            }
+            finally
+            {
+                if (!selected) candidate.Dispose();
+            }
         }
         throw new NotSupportedException("The Windows H.264 decoder exposes no NV12 output type.");
     }

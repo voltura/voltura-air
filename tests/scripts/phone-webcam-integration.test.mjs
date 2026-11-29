@@ -167,8 +167,14 @@ test("production setup is idempotent on removal and retains transactional fault 
   assert.match(setup, /FILE_ATTRIBUTE_REPARSE_POINT/u);
   assert.doesNotMatch(setup, /CopyFileW\([^\n]*sourceDll/u);
   assert.match(setup, /verify-packaged-source/u);
-  assert.match(nativeBuild, /security-test-backup/u);
-  assert.match(nativeBuild, /WriteAllBytes\(\$mediaSourcePath/u);
+  assert.match(nativeBuild, /stagedSetupHelper = Join-Path \$verificationDirectory/u);
+  assert.match(nativeBuild, /substituteDll = Join-Path \$verificationDirectory/u);
+  assert.match(nativeBuild, /WriteAllBytes\(\$substituteDll/u);
+  assert.match(
+    nativeBuild,
+    /"verify-packaged-source", \$mediaSourcePath[\s\S]*Move\(\$stagedSetupHelper, \$setupHelper, \$true\)/u,
+  );
+  assert.doesNotMatch(nativeBuild, /(?:Move|Delete|WriteAllBytes)\(\$mediaSourcePath/u);
   assert.match(setupProject, /<SubSystem>Windows<\/SubSystem>/u);
   assert.match(setupProject, /<EntryPointSymbol>wmainCRTStartup<\/EntryPointSymbol>/u);
   assert.match(nativeBuild, /setup helper must use the Windows GUI subsystem/u);
@@ -186,7 +192,7 @@ test("production setup is idempotent on removal and retains transactional fault 
 
 test("Phone webcam component revision is stable and changes with tracked inputs", () => {
   const root = mkdtempSync(join(tmpdir(), "voltura-webcam-revision-"));
-  const nativeRoot = join(root, "native");
+  const nativeRoot = join(root, "bin", "native");
   const buildScript = join(root, "build-phone-webcam-native.ps1");
   const revisionScript = new URL(
     "../../scripts/get-phone-webcam-component-revision.ps1",
@@ -213,6 +219,18 @@ test("Phone webcam component revision is stable and changes with tracked inputs"
 
     const first = calculate();
     assert.match(first, /^[0-9a-f]{64}$/u);
+    assert.equal(calculate(), first);
+    for (const generated of [
+      "SetupHelper/SetupHelper",
+      "SetupHelper/x64",
+      "VirtualCameraMediaSource/obj-package-reference-stale",
+      "VirtualCameraMediaSource/packages",
+      "VirtualCameraMediaSource/VirtualC.12345678",
+    ]) {
+      const directory = join(nativeRoot, generated);
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "generated.cpp"), "generated output\n", "utf8");
+    }
     assert.equal(calculate(), first);
     writeFileSync(join(nativeRoot, "SetupHelper", "main.cpp"), "second\n", "utf8");
     assert.notEqual(calculate(), first);

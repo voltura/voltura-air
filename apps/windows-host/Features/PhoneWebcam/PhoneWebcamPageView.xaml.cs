@@ -43,11 +43,16 @@ public partial class PhoneWebcamPageView : WpfUserControl
         PreviewEmptyState.Visibility = Visibility.Collapsed;
     }
 
-    internal void ShowEmptyState(string title, string message)
+    internal void ClearPreviewFrame()
     {
         _previewBitmap = null;
         PreviewImage.Source = null;
         PreviewImage.Visibility = Visibility.Collapsed;
+    }
+
+    internal void ShowEmptyState(string title, string message)
+    {
+        ClearPreviewFrame();
         PreviewSurface.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "SurfaceRaisedBrush");
         PreviewEmptyTitle.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextBrush");
         PreviewEmptyMessage.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "MutedTextBrush");
@@ -66,6 +71,7 @@ public partial class PhoneWebcamPageView : WpfUserControl
         PreviewEmptyTitle.Foreground = WpfBrushes.White;
         PreviewEmptyMessage.Foreground = WpfBrushes.White;
         PreviewEmptyState.Visibility = Visibility.Visible;
+        RetryPreviewButton.Visibility = Visibility.Collapsed;
     }
 
     internal void ShowPreviewFailure(string message)

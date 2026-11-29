@@ -415,7 +415,8 @@ failure keeps session state without a background retry loop.
   1920 x 1080 at 30 frames per second and shows actual capture and encoded quality.
   **Use microphone** is off by default and appears only when the PC has a ready
   base VB-CABLE endpoint. Selecting it requests microphone permission from that
-  gesture. Mute appears only after permission and an audio track are available.
+  gesture. Mute appears in the workspace and expanded camera view once permission
+  and an audio track are available.
   While that audio track is actively streaming, the Windows page exposes an
   explicit **Test audio** monitor that reads the same `CABLE Output` capture endpoint
   used by receiving apps and plays it through the default Windows speakers. The

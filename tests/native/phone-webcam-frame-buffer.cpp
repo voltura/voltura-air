@@ -9,11 +9,16 @@
 #include <wrl/client.h>
 
 static std::atomic<int> frameAllocations = 0;
+static std::atomic<bool> failFrameAllocation = false;
 void* operator new(std::size_t size)
 {
     constexpr std::size_t frameBytes = 1920 * 1080 * 3 / 2;
     // MSVC adds alignment space to large vector allocations.
-    if (size >= frameBytes && size <= frameBytes + 64) ++frameAllocations;
+    if (size >= frameBytes && size <= frameBytes + 64)
+    {
+        if (failFrameAllocation.exchange(false)) throw std::bad_alloc();
+        ++frameAllocations;
+    }
     if (void* result = std::malloc(size)) return result;
     throw std::bad_alloc();
 }
@@ -116,7 +121,7 @@ static void CheckPendingReadCancellation()
         "Idle overlapped read was not pending");
     SetEvent(generator.m_stopEvent);
     SetLastError(ERROR_IO_PENDING);
-    Check(!generator.CompleteIo(pipe.read, read, FALSE, transferred), "Stop did not cancel the pending read");
+    Check(!generator.CompleteIo(pipe.read, read, FALSE, transferred, INFINITE), "Stop did not cancel the pending read");
     Check(!GetOverlappedResult(pipe.read, &read, &transferred, FALSE) && GetLastError() == ERROR_OPERATION_ABORTED,
         "Pending read was not retired before returning");
 }
@@ -181,6 +186,30 @@ static void CheckMediaBufferUnlock()
     Check(waitingFrameWritten, "Waiting frame was not written to the NV12 sample");
 }
 
+static void CheckFrameAllocationFailure()
+{
+    TestPipe pipe;
+    SimpleFrameGenerator generator;
+    std::vector<BYTE> payload(FrameBytes, 42);
+    // Supply only the header so the writer cannot block after allocation fails.
+    failFrameAllocation = true;
+    Check(!SendRecord(generator, pipe, Header(1), payload, 0), "Allocation failure unexpectedly published a frame");
+    Check(!failFrameAllocation, "Frame allocation failure was not injected");
+    Check(SendRecord(generator, pipe, Header(2), payload, FrameBytes), "Frame allocation did not recover");
+}
+
+static void CheckStalledFrameTimesOut()
+{
+    TestPipe pipe;
+    SimpleFrameGenerator generator;
+    std::vector<BYTE> payload(FrameBytes, 42);
+    const auto header = Header(1);
+    Check(WriteAll(pipe.write, header.data(), 16), "Could not send a partial record header");
+    Check(!generator.ReadFrame(pipe.read), "Stalled frame header was accepted");
+    Check(!SendRecord(generator, pipe, Header(1), payload, 32), "Stalled frame payload was published");
+    Check(SendRecord(generator, pipe, Header(2), payload, FrameBytes), "Canceled frame read left pending I/O");
+}
+
 int main()
 {
     try
@@ -212,6 +241,7 @@ int main()
         Check(generator.CreateFrame(packed.data(), FrameBytes - 1, FrameWidth) == MF_E_BUFFERTOOSMALL, "Truncated consumer buffer accepted");
         Check(SendRecord(generator, pipe, Header(101, true), payload, 0), "Clear record rejected");
         Check(!generator.CopyLatestFrame(packed.data(), FrameWidth), "Cleared frame remained visible");
+        Check(!SendRecord(generator, pipe, Header(100), payload, 0), "Clear reset the active connection sequence");
         Check(generator.CreateFrame(packed.data(), FrameBytes - 1, FrameWidth) == MF_E_BUFFERTOOSMALL, "Truncated waiting-frame buffer accepted");
         Check(SendRecord(generator, pipe, Header(101), payload, FrameBytes), "Frame after clear rejected");
         auto invalid = Header(102);
@@ -224,6 +254,8 @@ int main()
         CheckPendingReadCancellation();
         CheckDisconnectClearsPublishedFrame();
         CheckMediaBufferUnlock();
+        CheckFrameAllocationFailure();
+        CheckStalledFrameTimesOut();
         std::puts("100 frames: two reusable native buffers; packed/strided pixels, clear, malformed geometry and interrupted-read ownership passed.");
         std::puts("Native pipe cancellation and disconnect cleanup passed.");
         std::puts("Media Foundation sample buffers unlocked on success and rejection.");

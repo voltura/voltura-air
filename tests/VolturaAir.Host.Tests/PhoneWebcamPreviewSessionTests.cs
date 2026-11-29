@@ -5,6 +5,17 @@ namespace VolturaAir.Host.Tests;
 
 public sealed class PhoneWebcamPreviewSessionTests
 {
+    [Theory]
+    [InlineData("Voltura Air Webcam", 3)]
+    [InlineData("Voltura Air Webcam (Windows Virtual Camera)", 2)]
+    [InlineData("Voltura Air Webcam (Virtuell Windows-kamera)", 1)]
+    [InlineData("Voltura Air Webcam (Windows Virtual Camera) (redirected)", 0)]
+    [InlineData("Voltura Air Webcam Pro", 0)]
+    [InlineData("Integrated Camera", 0)]
+    [InlineData(null, 0)]
+    public void KnownLocalNamesTakePrecedenceOverSuffixedFallbackNames(string? name, int priority) =>
+        Assert.Equal(priority, PhoneWebcamPreviewSession.GetLocalCameraNamePriority(name));
+
     [Fact]
     public void EndOfStreamIsReportedInsteadOfPollingTheClosedReader()
     {

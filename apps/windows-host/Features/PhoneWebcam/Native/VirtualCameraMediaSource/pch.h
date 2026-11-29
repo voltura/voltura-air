@@ -28,7 +28,6 @@
 #include <chrono>
 #include <mutex>
 #include <thread>
-#include <vector>
 
 #include <mfvirtualcamera.h>
 
@@ -70,26 +69,6 @@ inline void DebugPrint(LPCWSTR szFormat, ...)
     DebugPrint(msg, __VA_ARGS__);\
     DebugPrint(L"\n");\
 }\
-
-namespace wilEx
-{
-    //template <typename T>
-    //using make_unique_cotaskmem_array = unique_any_array_ptr<typename details::element_traits<T>::type>;
-
-    template<typename T>
-    wil::unique_cotaskmem_array_ptr<T> make_unique_cotaskmem_array(size_t numOfElements)
-    {
-        wil::unique_cotaskmem_array_ptr<T> arr;
-        size_t cb = sizeof(wil::details::element_traits<T>::type) * numOfElements;
-        void* ptr = ::CoTaskMemAlloc(cb);
-        if (ptr != nullptr)
-        {
-            ZeroMemory(ptr, cb);
-            arr.reset(reinterpret_cast<typename wil::details::element_traits<T>::type*>(ptr), numOfElements);
-        }
-        return arr;
-    }
-};
 
 namespace winrt
 {

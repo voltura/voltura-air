@@ -7,15 +7,6 @@ namespace VolturaAir.Host.Tests;
 public sealed class H264RtpDepacketizerTests
 {
     [Fact]
-    public void WebcamNalScanRequiresItsFourBytePrefixesAndCompleteHeaders()
-    {
-        Assert.False(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 1, 0x65], 5));
-        Assert.False(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 0, 1], 5));
-        Assert.False(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 0, 1, 0x61, 0, 0, 0, 1], 5));
-        Assert.True(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 0, 1, 0x67, 0, 0, 0, 1, 0x65], 5));
-    }
-
-    [Fact]
     public void AssemblesSingleNalAndStapA()
     {
         using var depacketizer = new H264RtpDepacketizer();
@@ -37,6 +28,53 @@ public sealed class H264RtpDepacketizerTests
         H264DepacketizeResult result = depacketizer.Push(Packet(12, 22, true, [0x7c, 0x45, 4]));
         Assert.False(result.RequestKeyFrame);
         Assert.Equal(new byte[] { 0, 0, 0, 1, 0x65, 1, 2, 3, 4 }, result.AccessUnit);
+    }
+
+    [Theory]
+    [InlineData(0x85, 0x05, 0x45)]
+    [InlineData(0xa5, 0x25, 0x65)]
+    public void AcceptsEmptyFuABodiesAndIgnoresTheReservedBit(byte start, byte middle, byte end)
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.False(depacketizer.Push(Packet(1, 10, false, [0x7c, start])).RequestKeyFrame);
+        Assert.False(depacketizer.Push(Packet(2, 10, false, [0x7c, middle, 1, 2])).RequestKeyFrame);
+        H264DepacketizeResult result = depacketizer.Push(Packet(3, 10, true, [0x7c, end]));
+
+        Assert.False(result.RequestKeyFrame);
+        Assert.Equal([0, 0, 0, 1, 0x65, 1, 2], result.AccessUnit);
+    }
+
+    [Fact]
+    public void RejectsFuAThatNeverReceivesAnyNalData()
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.False(depacketizer.Push(Packet(1, 10, false, [0x7c, 0x85])).RequestKeyFrame);
+        H264DepacketizeResult result = depacketizer.Push(Packet(2, 10, true, [0x7c, 0x45]));
+        Assert.True(result.RequestKeyFrame);
+        Assert.Null(result.AccessUnit);
+        Assert.NotNull(depacketizer.Push(Packet(3, 11, true, [0x65, 1])).AccessUnit);
+    }
+
+    [Fact]
+    public void RejectsOversizedFragmentedUnitsAndRecoversAtTheNextFrame()
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.Null(depacketizer.Push(Packet(1, 10, false, [0x7c, 0x85])).AccessUnit);
+        byte[] continuation = Packet(2, 10, false, new byte[60_002]);
+        continuation[12] = 0x7c;
+        continuation[13] = 0x05;
+        int packetsThatFit = (H264RtpDepacketizer.MaximumAccessUnitBytes - 5) / 60_000;
+        ushort sequence = 2;
+        for (int index = 0; index < packetsThatFit; ++index)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(continuation.AsSpan(2), sequence++);
+            Assert.False(depacketizer.Push(continuation).RequestKeyFrame);
+        }
+        BinaryPrimitives.WriteUInt16BigEndian(continuation.AsSpan(2), sequence++);
+        Assert.True(depacketizer.Push(continuation).RequestKeyFrame);
+        H264DepacketizeResult recovered = depacketizer.Push(Packet(sequence, 11, true, [0x65, 1]));
+        Assert.True(recovered.Discontinuity);
+        Assert.Equal([0, 0, 0, 1, 0x65, 1], recovered.AccessUnit);
     }
 
     [Theory]
@@ -87,6 +125,38 @@ public sealed class H264RtpDepacketizerTests
         H264DepacketizeResult next = depacketizer.Push(Packet(12, 21, true, [0x61, 2]));
         Assert.False(next.Discontinuity);
         Assert.Equal(new byte[] { 0, 0, 0, 1, 0x61, 2 }, next.AccessUnit);
+    }
+
+    [Fact]
+    public void PaddingGapWithAKnownTimestampCanRecoverAtTheNextFrameBoundary()
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.Null(depacketizer.Push(Packet(1, 10, false, [0x61, 1])).AccessUnit);
+        byte[] packet = Packet(3, 10, false, [0, 2]);
+        packet[0] |= 0x20;
+        Assert.True(depacketizer.Push(packet).RequestKeyFrame);
+
+        H264DepacketizeResult recovered = depacketizer.Push(Packet(4, 11, true, [0x65, 2]));
+        Assert.True(recovered.Discontinuity);
+        Assert.Equal([0, 0, 0, 1, 0x65, 2], recovered.AccessUnit);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnknownGapBoundaryDoesNotPublishAPartialPicture(bool paddingGap)
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.Null(depacketizer.Push(Packet(1, 10, false, [0x61, 1])).AccessUnit);
+        byte[] interrupted = paddingGap ? Packet(3, 99, false, [0, 2]) : [0x80];
+        if (paddingGap) interrupted[0] |= 0x20;
+        Assert.True(depacketizer.Push(interrupted).RequestKeyFrame);
+
+        // This packet is the last slice of a later access unit whose first slice may be missing.
+        Assert.Null(depacketizer.Push(Packet(4, 11, true, [0x65, 2])).AccessUnit);
+        H264DepacketizeResult recovered = depacketizer.Push(Packet(5, 12, true, [0x65, 3]));
+        Assert.True(recovered.Discontinuity);
+        Assert.Equal([0, 0, 0, 1, 0x65, 3], recovered.AccessUnit);
     }
 
     [Fact]
@@ -155,11 +225,24 @@ public sealed class H264RtpDepacketizerTests
         Assert.True(result.RequestKeyFrame);
     }
 
-    [Fact]
-    public void IdentifiesIdrAccessUnitsForDecoderRecovery()
+    [Theory]
+    [InlineData(0x7c, 0x41)]
+    [InlineData(0x5c, 0x45)]
+    public void RejectsFuAWhoseFragmentsDisagreeOnTheNalHeader(byte indicator, byte header)
     {
-        Assert.True(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 2], 5));
-        Assert.False(PhoneWebcamVideoPipeline.ContainsNalType([0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x61, 2], 5));
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.Null(depacketizer.Push(Packet(1, 10, false, [0x7c, 0x85, 1])).AccessUnit);
+        H264DepacketizeResult malformed = depacketizer.Push(Packet(2, 10, true, [indicator, header, 2]));
+        Assert.True(malformed.RequestKeyFrame);
+        Assert.Null(malformed.AccessUnit);
+    }
+
+    [Fact]
+    public void RejectsEmptyStapAEvenWithoutTheMarker()
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.True(depacketizer.Push(Packet(1, 10, false, [0x78])).RequestKeyFrame);
+        Assert.Null(depacketizer.Push(Packet(2, 10, true, [0x61, 1])).AccessUnit);
     }
 
     private static byte[] Packet(ushort sequence, uint timestamp, bool marker, byte[] payload)

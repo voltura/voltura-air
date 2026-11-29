@@ -6,9 +6,6 @@
 
 #define NUM_IMAGE_ROWS 1080
 #define NUM_IMAGE_COLS 1920
-#define BYTES_PER_PIXEL 4
-#define IMAGE_BUFFER_SIZE_BYTES (NUM_IMAGE_ROWS * NUM_IMAGE_COLS * BYTES_PER_PIXEL)
-#define IMAGE_ROW_SIZE_BYTES (NUM_IMAGE_COLS * BYTES_PER_PIXEL)
 #define FRAME_DURATION_100NS 333333
 
 namespace winrt::WindowsSample::implementation
@@ -22,31 +19,24 @@ namespace winrt::WindowsSample::implementation
         winrt::slim_lock_guard lock(m_Lock);
 
         wil::com_ptr_nothrow<IMFMediaTypeHandler> spTypeHandler;
-        wil::com_ptr_nothrow<IMFAttributes> attrs;
 
         RETURN_HR_IF_NULL(E_INVALIDARG, pSource);
-        m_parent = pSource;
 
         m_dwStreamId = dwStreamId;
         m_allocatorUsage = allocatorUsage;
 
-        const uint32_t NUM_MEDIATYPES = 1;
-        wil::unique_cotaskmem_array_ptr<wil::com_ptr_nothrow<IMFMediaType>> mediaTypeList = wilEx::make_unique_cotaskmem_array<wil::com_ptr_nothrow<IMFMediaType>>(NUM_MEDIATYPES);
-
         // Initialize media type and set the video output media type.
         wil::com_ptr_nothrow<IMFMediaType> spMediaType;
         RETURN_IF_FAILED(MFCreateMediaType(&spMediaType));
-        spMediaType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        spMediaType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-        spMediaType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        spMediaType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
-        MFSetAttributeSize(spMediaType.get(), MF_MT_FRAME_SIZE, NUM_IMAGE_COLS, NUM_IMAGE_ROWS);
-        MFSetAttributeRatio(spMediaType.get(), MF_MT_FRAME_RATE, 30, 1);
-        // frame size * pixle bit size * framerate
-        uint32_t bitrate = (uint32_t)(NUM_IMAGE_COLS * 1.5 * NUM_IMAGE_ROWS * 8* 30);
-        spMediaType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
-        MFSetAttributeRatio(spMediaType.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        mediaTypeList[0] = spMediaType.detach();
+        RETURN_IF_FAILED(spMediaType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+        RETURN_IF_FAILED(spMediaType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12));
+        RETURN_IF_FAILED(spMediaType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+        RETURN_IF_FAILED(spMediaType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE));
+        RETURN_IF_FAILED(MFSetAttributeSize(spMediaType.get(), MF_MT_FRAME_SIZE, NUM_IMAGE_COLS, NUM_IMAGE_ROWS));
+        RETURN_IF_FAILED(MFSetAttributeRatio(spMediaType.get(), MF_MT_FRAME_RATE, 30, 1));
+        constexpr UINT32 bitrate = NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 12 * 30;
+        RETURN_IF_FAILED(spMediaType->SetUINT32(MF_MT_AVG_BITRATE, bitrate));
+        RETURN_IF_FAILED(MFSetAttributeRatio(spMediaType.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
 
         RETURN_IF_FAILED(MFCreateAttributes(&m_spAttributes, 10));
         RETURN_IF_FAILED(_SetStreamAttributes(m_spAttributes.get()));
@@ -54,12 +44,15 @@ namespace winrt::WindowsSample::implementation
         RETURN_IF_FAILED(MFCreateEventQueue(&m_spEventQueue));
 
         // Initialize stream descriptors
-        RETURN_IF_FAILED(MFCreateStreamDescriptor(m_dwStreamId /*StreamId*/, NUM_MEDIATYPES /*MT count*/, mediaTypeList.get(), &m_spStreamDesc));
+        IMFMediaType* mediaTypes[] = { spMediaType.get() };
+        RETURN_IF_FAILED(MFCreateStreamDescriptor(m_dwStreamId, ARRAYSIZE(mediaTypes), mediaTypes, &m_spStreamDesc));
 
         RETURN_IF_FAILED(m_spStreamDesc->GetMediaTypeHandler(&spTypeHandler));
-        RETURN_IF_FAILED(spTypeHandler->SetCurrentMediaType(mediaTypeList[0]));
-        RETURN_IF_FAILED(_SetStreamDescriptorAttributes(m_spStreamDesc.get()));
+        RETURN_IF_FAILED(spTypeHandler->SetCurrentMediaType(spMediaType.get()));
+        RETURN_IF_FAILED(_SetStreamAttributes(m_spStreamDesc.get()));
 
+        m_spMediaType = std::move(spMediaType);
+        m_parent = pSource;
         return S_OK;
     }
 
@@ -215,6 +208,10 @@ namespace winrt::WindowsSample::implementation
         {
             RETURN_IF_FAILED(sample->SetUnknown(MFSampleExtension_Token, pToken));
         }
+        else
+        {
+            RETURN_IF_FAILED(sample->DeleteItem(MFSampleExtension_Token));
+        }
         RETURN_IF_FAILED(m_spEventQueue->QueueEventParamUnk(MEMediaSample,
             GUID_NULL,
             S_OK,
@@ -232,7 +229,7 @@ namespace winrt::WindowsSample::implementation
 
         if (m_streamState == state)
         {
-            return S_OK;
+            return state == MF_STREAM_STATE_STOPPED ? ReleaseSamplePool() : S_OK;
         }
 
         switch (state)
@@ -248,7 +245,7 @@ namespace winrt::WindowsSample::implementation
             break;
 
         case MF_STREAM_STATE_RUNNING:
-            RETURN_IF_FAILED(StartInternal(false, nullptr));
+            RETURN_IF_FAILED(StartInternal(m_spMediaType.get()));
             break;
 
         case MF_STREAM_STATE_STOPPED:
@@ -280,36 +277,37 @@ namespace winrt::WindowsSample::implementation
 
     //////////////////////////////////////////////////////////////////////////////////////////
     // Public methods
-    HRESULT SimpleMediaStream::Start(_In_ IMFMediaType* pMediaType)
+    HRESULT SimpleMediaStream::Start(_In_ IMFMediaType* mediaType, IMFMediaEventQueue& sourceEvents,
+        MediaEventType streamEvent, const PROPVARIANT& startTime)
     {
-        // Set stream seleted state to true, and update current mediatype.
         winrt::slim_lock_guard lock(m_Lock);
 
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
-        RETURN_HR_IF_NULL(E_INVALIDARG, pMediaType);
-        if (m_spMediaType == nullptr)
+        const MF_STREAM_STATE previousState = m_streamState;
+        RETURN_IF_FAILED(StartInternal(mediaType));
+
+        // Announce a prepared stream before accepting requests for its first sample.
+        HRESULT announced = sourceEvents.QueueEventParamUnk(streamEvent, GUID_NULL, S_OK,
+            static_cast<IMFMediaStream2*>(this));
+        if (SUCCEEDED(announced))
+            announced = m_spEventQueue->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, nullptr);
+        if (SUCCEEDED(announced))
+            announced = sourceEvents.QueueEventParamVar(MESourceStarted, GUID_NULL, S_OK, &startTime);
+        if (FAILED(announced))
         {
-            m_spMediaType = pMediaType;
+            if (previousState == MF_STREAM_STATE_STOPPED) (void)StopInternal(false);
+            else m_streamState = previousState;
         }
-        m_bSelected = true;
-
-        // Change Stream state to running.
-        RETURN_IF_FAILED(StartInternal(true, pMediaType));
-
-        return S_OK;
+        return announced;
     }
 
-    _Requires_lock_held_(m_Lock)
     HRESULT SimpleMediaStream::Stop(_In_ bool bSendEvent)
     {
         winrt::slim_lock_guard lock(m_Lock);
 
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
 
-        m_bSelected = false;
-
-        RETURN_IF_FAILED(StopInternal(bSendEvent));
-        return S_OK;
+        return StopInternal(bSendEvent);
     }
 
     HRESULT SimpleMediaStream::Shutdown()
@@ -328,14 +326,11 @@ namespace winrt::WindowsSample::implementation
         m_spAttributes.reset();
         m_spStreamDesc.reset();
 
-        m_streamState = MF_STREAM_STATE_STOPPED;
-        ++m_streamGeneration;
-        m_sampleStateChanged.notify_all();
-        m_spFrameGenerator.reset();
+        const HRESULT stopped = StopInternal(false);
         m_spSampleAllocator.reset();
         m_spMediaType.reset();
 
-        return S_OK;
+        return stopped;
     }
 
     HRESULT SimpleMediaStream::SetSampleAllocator(IMFVideoSampleAllocator* pAllocator)
@@ -343,11 +338,11 @@ namespace winrt::WindowsSample::implementation
         winrt::slim_lock_guard lock(m_Lock);
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
 
-        if (m_streamState == MF_STREAM_STATE_RUNNING)
+        if (m_streamState != MF_STREAM_STATE_STOPPED)
         {
             RETURN_HR_MSG(MF_E_INVALIDREQUEST, "Cannot update allocator when the stream is streaming");
         }
-        m_spSampleAllocator.reset();
+        RETURN_IF_FAILED(ReleaseSamplePool());
         m_spSampleAllocator = pAllocator;
 
         return S_OK;
@@ -386,38 +381,15 @@ namespace winrt::WindowsSample::implementation
         return S_OK;
     }
 
-    HRESULT SimpleMediaStream::_SetStreamDescriptorAttributes(
-            _In_ IMFAttributes* pAttributeStore
-        )
-    {
-        RETURN_HR_IF_NULL(E_INVALIDARG, pAttributeStore);
-
-        RETURN_IF_FAILED(pAttributeStore->SetGUID(MF_DEVICESTREAM_STREAM_CATEGORY, PINNAME_VIDEO_CAPTURE));
-        RETURN_IF_FAILED(pAttributeStore->SetUINT32(MF_DEVICESTREAM_STREAM_ID, m_dwStreamId));
-        RETURN_IF_FAILED(pAttributeStore->SetUINT32(MF_DEVICESTREAM_FRAMESERVER_SHARED, 1));
-        RETURN_IF_FAILED(pAttributeStore->SetUINT32(MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes::MFFrameSourceTypes_Color));
-
-        return S_OK;
-    }
-
     _Requires_lock_held_(m_Lock)
-    HRESULT SimpleMediaStream::StartInternal(bool bSendEvent, IMFMediaType* pNewMediaType)
+    HRESULT SimpleMediaStream::StartInternal(IMFMediaType* mediaType)
     {
-        BOOL bMatch = FALSE;
-        if (m_spMediaType && pNewMediaType)
-        {
-            (void)m_spMediaType->Compare(pNewMediaType, MF_ATTRIBUTES_MATCH_ALL_ITEMS, &bMatch);
+        RETURN_IF_FAILED(SimpleFrameGenerator::ValidateMediaType(mediaType));
+        if (m_streamState == MF_STREAM_STATE_RUNNING) return S_OK;
 
-            if (!bMatch)
-            {
-                // update media type
-                m_spMediaType = pNewMediaType;
-            }
-        }
-
-        if ((m_streamState != MF_STREAM_STATE_RUNNING) || !bMatch)
+        if (m_streamState == MF_STREAM_STATE_STOPPED)
         {
-            // Create the allocator if one doesn't exist
+            RETURN_IF_FAILED(ReleaseSamplePool());
             if (m_allocatorUsage == MFSampleAllocatorUsage_UsesProvidedAllocator)
             {
                 RETURN_HR_IF_NULL_MSG(E_POINTER, m_spSampleAllocator, "Sample allocator is not set");
@@ -427,28 +399,20 @@ namespace winrt::WindowsSample::implementation
                 RETURN_IF_FAILED(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&m_spSampleAllocator)));
             }
 
-            UINT32 width, height;
-            GUID subType;
-            RETURN_IF_FAILED(m_spMediaType->GetGUID(MF_MT_SUBTYPE, &subType));
-            MFGetAttributeSize(m_spMediaType.get(), MF_MT_FRAME_SIZE, &width, &height);
-
-            DEBUG_MSG(L"Initialize sample allocator for mediatype: %s, %dx%d ", winrt::to_hstring(subType).data(), width, height);
-            RETURN_IF_FAILED(m_spSampleAllocator->InitializeSampleAllocator(10, m_spMediaType.get()));
-            if (m_spFrameGenerator == nullptr)
+            auto generator = wil::make_unique_nothrow<SimpleFrameGenerator>();
+            RETURN_IF_NULL_ALLOC_MSG(generator, "Fail to create SimpleFrameGenerator");
+            RETURN_IF_FAILED(m_spSampleAllocator->InitializeSampleAllocator(10, mediaType));
+            m_allocatorPoolActive = true;
+            const HRESULT started = generator->Start();
+            if (FAILED(started))
             {
-                m_spFrameGenerator = wil::make_unique_nothrow<SimpleFrameGenerator>();
-                RETURN_IF_NULL_ALLOC_MSG(m_spFrameGenerator, "Fail to create SimpleFrameGenerator");
+                (void)ReleaseSamplePool();
+                return started;
             }
-            RETURN_IF_FAILED(m_spFrameGenerator->Initialize(m_spMediaType.get()));
+            m_spFrameGenerator = std::move(generator);
+            m_spMediaType = mediaType;
         }
 
-        if (bSendEvent)
-        {
-            // Post MEStreamStarted event to signal stream has started
-            RETURN_IF_FAILED(m_spEventQueue->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, nullptr));
-        }
-
-        // Set stream state
         m_streamState = MF_STREAM_STATE_RUNNING;
         m_nextSampleTime = 0;
         ++m_streamGeneration;
@@ -467,12 +431,23 @@ namespace winrt::WindowsSample::implementation
         ++m_streamGeneration;
         m_sampleStateChanged.notify_all();
         m_spFrameGenerator.reset();
+        const HRESULT released = ReleaseSamplePool();
         if (bSendEvent)
         {
             // Post MEStreamStopped event to signal stream has stopped
-            RETURN_IF_FAILED(m_spEventQueue->QueueEventParamVar(MEStreamStopped, GUID_NULL, S_OK, nullptr));
+            RETURN_IF_FAILED(m_spEventQueue->QueueEventParamVar(MEStreamStopped, GUID_NULL, released, nullptr));
         }
 
+        return released;
+    }
+
+    _Requires_lock_held_(m_Lock)
+    HRESULT SimpleMediaStream::ReleaseSamplePool()
+    {
+        if (!m_allocatorPoolActive) return S_OK;
+        // Keep ownership after a failed release so the next operation can retry it.
+        RETURN_IF_FAILED(m_spSampleAllocator->UninitializeSampleAllocator());
+        m_allocatorPoolActive = false;
         return S_OK;
     }
 }

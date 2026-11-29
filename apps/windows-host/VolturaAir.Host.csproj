@@ -124,7 +124,7 @@
 
   <ItemGroup>
     <PhoneWebcamNativeBuildInput Include="$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\*"
-                                        Exclude="$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\bin\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\obj\**" />
+                                Exclude="$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\bin\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\obj\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\packages\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\**\x64\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\VirtualCameraMediaSource\obj-package-reference-stale\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\SetupHelper\SetupHelper\**;$(MSBuildThisFileDirectory)Features\PhoneWebcam\Native\VirtualCameraMediaSource\VirtualC.*\**" />
   </ItemGroup>
 
   <Target Name="BuildPhoneWebcamDevelopmentPayload"

@@ -69,4 +69,33 @@ describe("useConnectionRuntimeState", () => {
     });
     expect(result.current.terminalCapability).toBeUndefined();
   });
+
+  it("only updates the webcam capability when its advertised values change", () => {
+    const { result } = renderHook(() =>
+      useConnectionRuntimeState(
+        useRef(new Map<number, number>()),
+        useRef<PendingMovementAck | null>(null),
+      ),
+    );
+    const phoneWebcam = {
+      enabled: true,
+      permissionGranted: true,
+      canUse: true,
+      requiresRepair: false,
+      microphoneAvailable: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxFramesPerSecond: 30,
+    };
+    act(() => result.current.updateCapabilities({ phoneWebcam }));
+    act(() => result.current.updateCapabilities({ phoneWebcam: { ...phoneWebcam } }));
+    expect(result.current.phoneWebcamCapability).toBe(phoneWebcam);
+
+    const withMicrophone = { ...phoneWebcam, microphoneAvailable: true };
+    act(() => result.current.updateCapabilities({ phoneWebcam: withMicrophone }));
+    expect(result.current.phoneWebcamCapability).toBe(withMicrophone);
+
+    act(() => result.current.updateCapabilities({}));
+    expect(result.current.phoneWebcamCapability).toBeUndefined();
+  });
 });

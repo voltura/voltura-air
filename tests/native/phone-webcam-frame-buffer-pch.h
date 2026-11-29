@@ -7,6 +7,7 @@
 #include <mferror.h>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>

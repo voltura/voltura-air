@@ -33,14 +33,14 @@ namespace winrt::WindowsSample::implementation
 
         // Non-interface methods.
         HRESULT Initialize(_In_ SimpleMediaSource* pSource, _In_ DWORD streamId, _In_ MFSampleAllocatorUsage allocatorUsage);
-        HRESULT Start(_In_ IMFMediaType* pMediaType);
+        HRESULT Start(_In_ IMFMediaType* mediaType, IMFMediaEventQueue& sourceEvents,
+            MediaEventType streamEvent, const PROPVARIANT& startTime);
         HRESULT Stop(_In_ bool fSendEvent);
         HRESULT Shutdown();
         HRESULT SetSampleAllocator(_In_ IMFVideoSampleAllocator* pAllocator);
 
 
-        DWORD Id() const { return m_dwStreamId; }
-        MFSampleAllocatorUsage SampleAlloactorUsage() const { return m_allocatorUsage; }
+        MFSampleAllocatorUsage SampleAllocatorUsage() const { return m_allocatorUsage; }
 
         void SetRGBMask(uint32_t rgbMask) { winrt::slim_lock_guard lock(m_Lock);  m_rgbMask = rgbMask; }
         uint32_t GetRGBMask() { winrt::slim_lock_guard lock(m_Lock);  return m_rgbMask; }
@@ -48,10 +48,9 @@ namespace winrt::WindowsSample::implementation
     private:
         _Requires_lock_held_(m_Lock) HRESULT _CheckShutdownRequiresLock();
         _Requires_lock_held_(m_Lock) HRESULT _SetStreamAttributes(IMFAttributes* pAttributeStore);
-        _Requires_lock_held_(m_Lock) HRESULT _SetStreamDescriptorAttributes(IMFAttributes* pAttributeStore);
-
-        _Requires_lock_held_(m_Lock) HRESULT StartInternal(bool bSendEvent, IMFMediaType* pNewMediaType);
+        _Requires_lock_held_(m_Lock) HRESULT StartInternal(IMFMediaType* mediaType);
         _Requires_lock_held_(m_Lock) HRESULT StopInternal(bool bSendEvent);
+        _Requires_lock_held_(m_Lock) HRESULT ReleaseSamplePool();
 
         winrt::slim_mutex  m_Lock;
         winrt::slim_mutex m_sampleRequestLock;
@@ -66,7 +65,7 @@ namespace winrt::WindowsSample::implementation
         wil::com_ptr_nothrow<IMFMediaType> m_spMediaType;
 
         bool m_bIsShutdown = false;
-        bool m_bSelected = false;
+        bool m_allocatorPoolActive = false;
         MF_STREAM_STATE m_streamState = MF_STREAM_STATE_STOPPED;
         uint32_t m_rgbMask = KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_BLUE;
 

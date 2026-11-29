@@ -63,7 +63,7 @@ namespace winrt::WindowsSample::implementation
             _In_ ULONG ulDataLength,
             _Out_opt_ ULONG* pBytesReturned) override;
 
-        // IMFSampleAlloactorControl
+        // IMFSampleAllocatorControl
         IFACEMETHODIMP SetDefaultAllocator(
             _In_  DWORD dwOutputStreamID,
             _In_  IUnknown* pAllocator) override;
@@ -78,10 +78,7 @@ namespace winrt::WindowsSample::implementation
 
     private:
         _Requires_lock_held_(m_Lock) HRESULT _CheckShutdownRequiresLock();
-        _Requires_lock_held_(m_Lock) HRESULT _ValidatePresentationDescriptor(_In_ IMFPresentationDescriptor* pPresentationDescriptor);
         _Requires_lock_held_(m_Lock) HRESULT _CreateSourceAttributes(_In_opt_ IMFAttributes* pActivateAttributes);
-        _Requires_lock_held_(m_Lock) HRESULT _GetStreamDescriptorByStreamId(_In_ DWORD dwStreamId, _Out_ DWORD* pdwStreamIdx, _Out_ bool* pSelected, _COM_Outptr_ IMFStreamDescriptor** ppStreamDescriptor);
-        _Requires_lock_held_(m_Lock) HRESULT _GetMediaStreamById(_In_ DWORD dwStreamId, _COM_Outptr_ SimpleMediaStream** ppMediaStream);
 
         winrt::slim_mutex m_Lock;
         SourceState m_sourceState{ SourceState::Invalid };
@@ -89,10 +86,8 @@ namespace winrt::WindowsSample::implementation
         wil::com_ptr_nothrow<IMFMediaEventQueue> m_spEventQueue;
         wil::com_ptr_nothrow<IMFPresentationDescriptor> m_spPresentationDescriptor;
         wil::com_ptr_nothrow<IMFAttributes> m_spAttributes;
-        wil::unique_cotaskmem_array_ptr<wil::com_ptr_nothrow<SimpleMediaStream>> m_streamList;
-
-        const DWORD NUM_STREAMS = 1;
-        bool m_initalized = false;
+        winrt::com_ptr<SimpleMediaStream> m_stream;
+        static constexpr DWORD StreamId = 0;
     };
 }
 

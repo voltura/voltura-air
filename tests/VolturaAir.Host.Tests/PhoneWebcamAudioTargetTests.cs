@@ -59,6 +59,40 @@ public sealed class PhoneWebcamAudioTargetTests
         Assert.False(PhoneWebcamAudioTarget.IsBaseCableIdentity("Microphone", "USB audio device"));
     }
 
+    [Theory]
+    [InlineData("CABLE Output (VB-Audio Virtual Cable)", "", true)]
+    [InlineData("CABLE Input (2- VB-Audio Virtual Cable)", "", true)]
+    [InlineData("CABLE In 16ch (VB-Audio Virtual Cable)", "", true)]
+    [InlineData("Renamed", "2- VB-Audio Virtual Cable", true)]
+    [InlineData("Virtual Cable Test Tool", "Proxy for VB-Audio Virtual Cable", false)]
+    [InlineData("CABLE Input (VB-Audio Virtual Cable A)", "VB-Audio Virtual Cable A", false)]
+    [InlineData("CABLE Input copy (VB-Audio Virtual Cable)", "", false)]
+    public void RequiresTheExactBaseCableModel(string endpoint, string device, bool expected) =>
+        Assert.Equal(expected, PhoneWebcamAudioTarget.IsBaseCableIdentity(endpoint, device));
+
+    [Fact]
+    public void SkipsActiveCableWithoutAnOpenableId()
+    {
+        PhoneWebcamAudioTargetStatus status = PhoneWebcamAudioTarget.Classify([
+            new(" ", true, "CABLE Input (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable"),
+            new("ready", true, "Renamed by user", "VB-Audio Virtual Cable")]);
+
+        Assert.True(status.IsReady);
+        Assert.Equal("ready", status.EndpointId);
+    }
+
+    [Theory]
+    [InlineData("CABLE Input (VB-Audio Virtual Cable)")]
+    [InlineData("Renamed by user")]
+    public void PrefersStandardInputWhenTheDriverAlsoExposesA16ChannelInput(string preferredName)
+    {
+        PhoneWebcamAudioTargetStatus status = PhoneWebcamAudioTarget.Classify([
+            new("16-channel", true, "CABLE In 16ch (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable"),
+            new("standard", true, preferredName, "VB-Audio Virtual Cable")]);
+
+        Assert.Equal("standard", status.EndpointId);
+    }
+
     [Fact]
     public void EnumerationFailureIsNotReportedAsAbsence()
     {
@@ -137,6 +171,41 @@ public sealed class PhoneWebcamAudioTargetTests
     }
 
     [Fact]
+    public async Task CancelingOneRefreshWaiterDoesNotDiscardTheSharedDetection()
+    {
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        int calls = 0;
+        var target = new PhoneWebcamAudioTarget(() =>
+        {
+            Interlocked.Increment(ref calls);
+            started.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
+            return [new PhoneWebcamAudioEndpoint("ready", true, "CABLE Input", "VB-Audio Virtual Cable")];
+        });
+        await using var feature = new PhoneWebcamFeature(new InstalledSetup(), audioTarget: target);
+
+        Task<PhoneWebcamAudioTargetStatus> canceled = feature.RefreshAudioTargetAsync(cancellation.Token);
+        try
+        {
+            Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+            Task<PhoneWebcamAudioTargetStatus> retained = feature.RefreshAudioTargetAsync();
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+            release.Set();
+
+            Assert.True((await retained).IsReady);
+            Assert.True(feature.AudioTargetStatus.IsReady);
+            Assert.Equal(1, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     public async Task EndpointDisappearingBeforeOpenPublishesCapabilityChange()
     {
         int enumeration = 0;
@@ -203,6 +272,55 @@ public sealed class PhoneWebcamAudioTargetTests
     [InlineData("m=video 9 UDP/TLS/RTP/SAVPF 102\na=ssrc:10 cname:video\n", false, true)]
     public void RequiresOneDistinctNonzeroSsrcPerBundledMediaSection(string sdp, bool useMicrophone, bool expected) =>
         Assert.Equal(expected, PhoneWebcamWebRtcPeer.HasDistinctMediaSsrcs(sdp, useMicrophone));
+
+    [Fact]
+    public void OpeningFailureForAnOldEndpointLeavesTheReplacementReady()
+    {
+        int enumerations = 0;
+        var target = new PhoneWebcamAudioTarget(
+            () => [CableEndpoint(++enumerations == 1 ? "old" : "replacement")],
+            static _ => throw new InvalidOperationException("Old endpoint disappeared."));
+
+        Assert.Throws<InvalidOperationException>(() => target.OpenReadyEndpoint());
+
+        Assert.Equal("replacement", target.Status.EndpointId);
+        Assert.True(target.Status.IsReady);
+    }
+
+    [Fact]
+    public async Task OlderOpenFailureCannotOverwriteAConcurrentRefresh()
+    {
+        using var releaseOpen = new ManualResetEventSlim();
+        var opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int enumerations = 0;
+        var target = new PhoneWebcamAudioTarget(
+            () => [CableEndpoint(Interlocked.Increment(ref enumerations) == 1 ? "old" : "current")],
+            _ =>
+            {
+                opening.TrySetResult();
+                Assert.True(releaseOpen.Wait(TimeSpan.FromSeconds(5)));
+                throw new InvalidOperationException("Old endpoint disappeared.");
+            });
+        Task<InvalidOperationException> failedOpen = Task.Run(() =>
+            Assert.Throws<InvalidOperationException>(() => target.OpenReadyEndpoint()));
+        try
+        {
+            await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("current", target.Refresh().EndpointId);
+        }
+        finally
+        {
+            releaseOpen.Set();
+        }
+
+        await failedOpen;
+        Assert.Equal("current", target.Status.EndpointId);
+        Assert.True(target.Status.IsReady);
+        Assert.Equal(2, Volatile.Read(ref enumerations));
+    }
+
+    private static PhoneWebcamAudioEndpoint CableEndpoint(string id) =>
+        new(id, true, "CABLE Input (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable");
 
     private sealed class InstalledSetup : IPhoneWebcamSetup
     {

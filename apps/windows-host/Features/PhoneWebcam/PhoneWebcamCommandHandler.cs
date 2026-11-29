@@ -172,8 +172,19 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
             socket is RelayVirtualWebSocket ? _getRelayTurnConfiguration : null,
             cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
+        {
             _appLog.Write(new AppLogEntry("phone_webcam", "windows_host", Action: "start_failed", Outcome: "failed", Code: result.Code));
-        await SendStartResultAsync(socket, operationId, result, cancellationToken).ConfigureAwait(false);
+        }
+        bool sent = false;
+        try
+        {
+            sent = await SendStartResultAsync(socket, operationId, result, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!sent && result.SessionGeneration is { } generation)
+                await StopUnacknowledgedOperationAsync(socket, clientId, generation).ConfigureAwait(false);
+        }
     }
 
     internal Task AnswerAsync(
@@ -228,7 +239,16 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
 
             PhoneWebcamOperationResult result = await _coordinator.CompleteAnswerAsync(
                 socket, clientId, operationId, answerSdp, clientSignature).ConfigureAwait(false);
-            await SendAnswerResultAsync(socket, operationId, result, cancellationToken).ConfigureAwait(false);
+            bool sent = false;
+            try
+            {
+                sent = await SendAnswerResultAsync(socket, operationId, result, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!sent && result.SessionGeneration is { } generation)
+                    await StopUnacknowledgedOperationAsync(socket, clientId, generation).ConfigureAwait(false);
+            }
         }
         catch (Exception exception) when (exception is OperationCanceledException or WebSocketException or ObjectDisposedException)
         {
@@ -247,12 +267,15 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
         }
     }
 
-    private Task SendAnswerResultAsync(WebSocket socket, string operationId,
+    private Task<bool> StopUnacknowledgedOperationAsync(WebSocket socket, string clientId, long generation) =>
+        _coordinator.StopAsync(clientId, "connection-lost", socket, generation);
+
+    private Task<bool> SendAnswerResultAsync(WebSocket socket, string operationId,
         PhoneWebcamOperationResult result, CancellationToken cancellationToken)
     {
         if (!result.Succeeded)
             _appLog.Write(new AppLogEntry("phone_webcam", "windows_host", Action: "answer_failed", Outcome: "failed", Code: result.Code));
-        return _transport.SendAsync(socket, new
+        return _transport.TrySendAsync(socket, new
         {
             type = "phone.webcam.answer.result",
             operationId,
@@ -389,12 +412,12 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
             await answer.ConfigureAwait(false);
     }
 
-    private Task SendStartResultAsync(
+    private Task<bool> SendStartResultAsync(
         WebSocket socket,
         string operationId,
         PhoneWebcamStartResult result,
         CancellationToken cancellationToken) =>
-        _transport.SendAsync(socket, new
+        _transport.TrySendAsync(socket, new
         {
             type = "phone.webcam.start.result",
             operationId,
@@ -497,6 +520,12 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
             }
             catch (ObjectDisposedException)
             {
+            }
+            catch (AggregateException exception)
+            {
+                System.Diagnostics.Trace.TraceError(
+                    "Voltura Air Phone webcam start cancellation callback failed ({0}).",
+                    exception.GetType().Name);
             }
         }
 

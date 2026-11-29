@@ -105,22 +105,22 @@ internal sealed class PhoneWebcamAudioDeviceFactory : IPhoneWebcamAudioDeviceFac
     private static MMDevice OpenCableCaptureEndpoint()
     {
         using var enumerator = new MMDeviceEnumerator();
-        MMDevice? selected = null;
-        foreach (MMDevice endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+        using MMDeviceCollection endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+        foreach (MMDevice endpoint in endpoints)
         {
-            if (selected is null && PhoneWebcamAudioTarget.IsBaseCableIdentity(
-                    endpoint.FriendlyName,
-                    endpoint.DeviceFriendlyName))
+            bool selected = false;
+            try
             {
-                selected = endpoint;
+                selected = PhoneWebcamAudioTarget.IsBaseCableIdentity(endpoint.FriendlyName, endpoint.DeviceFriendlyName);
+                if (selected) return endpoint;
             }
-            else
+            finally
             {
-                endpoint.Dispose();
+                if (!selected) endpoint.Dispose();
             }
         }
 
-        return selected ?? throw new InvalidOperationException(
+        throw new InvalidOperationException(
             "CABLE Output is unavailable. Enable VB-CABLE in Windows Sound settings and try again.");
     }
 
@@ -128,13 +128,19 @@ internal sealed class PhoneWebcamAudioDeviceFactory : IPhoneWebcamAudioDeviceFac
     {
         using var enumerator = new MMDeviceEnumerator();
         MMDevice endpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-        if (PhoneWebcamAudioTarget.IsBaseCableIdentity(endpoint.FriendlyName, endpoint.DeviceFriendlyName))
+        bool selected = false;
+        try
         {
-            endpoint.Dispose();
-            throw new InvalidOperationException(
-                "Choose speakers or headphones as the default Windows output before testing audio.");
+            selected = !PhoneWebcamAudioTarget.IsBaseCableIdentity(endpoint.FriendlyName, endpoint.DeviceFriendlyName);
+            if (!selected)
+                throw new InvalidOperationException(
+                    "Choose speakers or headphones as the default Windows output before testing audio.");
+            return endpoint;
         }
-        return endpoint;
+        finally
+        {
+            if (!selected) endpoint.Dispose();
+        }
     }
 
     private static async ValueTask TryDisposeAsync(Func<ValueTask> dispose)

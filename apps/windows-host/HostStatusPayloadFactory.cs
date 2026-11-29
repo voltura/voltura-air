@@ -192,19 +192,7 @@ internal sealed class HostStatusPayloadFactory(
                 permissionGranted = permissions.AllowRemoteInput
             }
         },
-        phoneWebcam = new
-        {
-            enabled = getPhoneWebcamStatus?.Invoke().IsInstalled == true,
-            permissionGranted = permissions.AllowPhoneWebcam,
-            canUse = permissions.AllowPhoneWebcam &&
-                pairingManager.HasCurrentHostIdentity(clientId) &&
-                getPhoneWebcamStatus?.Invoke().IsInstalled == true,
-            requiresRepair = !pairingManager.HasCurrentHostIdentity(clientId),
-            microphoneAvailable = isPhoneMicrophoneAvailable?.Invoke() == true,
-            maxWidth = 1920,
-            maxHeight = 1080,
-            maxFramesPerSecond = 30
-        },
+        phoneWebcam = CreatePhoneWebcamCapability(clientId, permissions.AllowPhoneWebcam),
         fileManager = new
         {
             canBrowse = permissions.AllowFileBrowsing,
@@ -214,6 +202,23 @@ internal sealed class HostStatusPayloadFactory(
             maxPageSize = FileManagerProtocol.PageSize
         }
     };
+
+    private object CreatePhoneWebcamCapability(string clientId, bool permissionGranted)
+    {
+        bool enabled = getPhoneWebcamStatus?.Invoke().IsInstalled == true;
+        bool hostIdentityPinned = pairingManager.HasCurrentHostIdentity(clientId);
+        return new
+        {
+            enabled,
+            permissionGranted,
+            canUse = enabled && permissionGranted && hostIdentityPinned,
+            requiresRepair = !hostIdentityPinned,
+            microphoneAvailable = isPhoneMicrophoneAvailable?.Invoke() == true,
+            maxWidth = 1920,
+            maxHeight = 1080,
+            maxFramesPerSecond = 30
+        };
+    }
 
     private object CreateTerminalCapability(string clientId, HostPermissionSet permissions)
     {

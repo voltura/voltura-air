@@ -164,6 +164,10 @@ public sealed partial class HostUiLayoutTests
             Assert.Equal(0, refreshes);
             Assert.Same(bitmap, view.PreviewImage.Source);
             Assert.False(active.StopStarted);
+
+            controller.StopPreview();
+            Assert.Null(view.PreviewImage.Source);
+            Assert.True(active.StopStarted);
         });
     }
 
@@ -197,6 +201,107 @@ public sealed partial class HostUiLayoutTests
             Assert.Equal("The test reader closed.", view.PreviewEmptyMessage.Text);
             Assert.Throws<ObjectDisposedException>(() => _ = frame.Buffer);
             Assert.True(active.StopStarted);
+        });
+    }
+
+    [Fact]
+    public void WebcamPreviewRetryKeepsActiveAudioTestAndWaitsForReaderRetirement()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var feature = new InstalledPhoneWebcamFeature(
+                audioStatus: new(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint"),
+                hasMicrophone: true);
+            var previews = new List<ControlledPreviewSession>();
+            var monitor = new ControlledAudioMonitor();
+            Action<string>? fail = null;
+            var refreshes = 0;
+            using var controller = new PhoneWebcamPageController(
+                new Window(), feature, () => refreshes++, (_, report) =>
+                {
+                    fail = report;
+                    var preview = new ControlledPreviewSession(blockStop: previews.Count == 0);
+                    previews.Add(preview);
+                    return preview;
+                },
+                audioMonitorFactory: _ => Task.FromResult<IPhoneWebcamAudioMonitor>(monitor));
+            PhoneWebcamPageView view = controller.CreateView();
+            view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForWpf(() => Equals("Stop audio test", view.AudioTestButton.Content), "audio monitor playback");
+
+            try
+            {
+                Assert.NotNull(fail);
+                fail("Reader closed.");
+                WaitForWpf(() => view.RetryPreviewButton.Visibility == Visibility.Visible, "preview failure");
+                feature.ReportActivity(new("streaming", 1280, 720, HasMicrophone: true));
+                WaitForWpf(() => view.SessionStatusText.Text == "Streaming · 1280×720", "failed preview quality label");
+                Assert.Equal(Visibility.Visible, view.RetryPreviewButton.Visibility);
+
+                view.RetryPreviewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Collapsed, view.RetryPreviewButton.Visibility);
+                Assert.Single(previews);
+                Assert.Equal(0, refreshes);
+                Assert.False(monitor.DisposeEntered.IsSet);
+            }
+            finally
+            {
+                previews[0].CompleteStop();
+            }
+            WaitForWpf(() => previews.Count == 2, "replacement preview after retirement");
+            Assert.Equal("Stop audio test", view.AudioTestButton.Content);
+        });
+    }
+
+    [Fact]
+    public void MicrophoneCapabilityUpdatesDoNotRecreatePreviewAndClearPlayingStatusOnLoss()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var ready = new PhoneWebcamAudioTargetStatus(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint");
+            var feature = new InstalledPhoneWebcamFeature(audioStatus: ready, hasMicrophone: true);
+            var monitor = new ControlledAudioMonitor();
+            var preview = new ControlledPreviewSession();
+            var refreshes = 0;
+            using var controller = new PhoneWebcamPageController(
+                new Window(), feature, () => refreshes++, (_, _) => preview,
+                audioMonitorFactory: _ => Task.FromResult<IPhoneWebcamAudioMonitor>(monitor));
+            PhoneWebcamPageView view = controller.CreateView();
+            view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForWpf(() => Equals("Stop audio test", view.AudioTestButton.Content), "audio monitor playback");
+
+            feature.ReportAudioTarget(new(PhoneWebcamAudioTargetState.InstalledButUnavailable, "Unavailable."));
+            WaitForWpf(() => monitor.Disposed, "audio monitor released after endpoint loss");
+            Assert.Equal(0, refreshes);
+            Assert.False(preview.StopStarted);
+            Assert.Equal(Visibility.Collapsed, view.AudioTestButton.Visibility);
+            Assert.Equal(Visibility.Collapsed, view.AudioTestStatusText.Visibility);
+        });
+    }
+
+    [Fact]
+    public void MicrophoneCheckFailureCanBeRetriedWithoutLeavingThePage()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var completion = new TaskCompletionSource<PhoneWebcamAudioTargetStatus>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var feature = new InstalledPhoneWebcamFeature("idle") { RefreshAudioTarget = () => completion.Task };
+            using var controller = new PhoneWebcamPageController(new Window(), feature, static () => { });
+            PhoneWebcamPageView view = controller.CreateView();
+
+            view.CheckMicrophoneAgainButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(view.CheckMicrophoneAgainButton.IsEnabled);
+            completion.SetException(new InvalidOperationException("Audio enumeration failed."));
+            WaitForWpf(() => view.CheckMicrophoneAgainButton.IsEnabled, "failed microphone detection");
+            Assert.Equal(Visibility.Visible, view.AudioTestStatusText.Visibility);
+            Assert.Contains("Try again", view.AudioTestStatusText.Text, StringComparison.Ordinal);
         });
     }
 
@@ -434,6 +539,26 @@ public sealed partial class HostUiLayoutTests
     }
 
     [Fact]
+    public void WebcamRemovalDoesNotExposeAudioTestForStaleStreamingActivity()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var feature = new InstalledPhoneWebcamFeature(
+                "streaming", new(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint"), hasMicrophone: true)
+            {
+                Status = new(PhoneWebcamFeatureState.Removing, "Removing Voltura Air Webcam.")
+            };
+            using var controller = new PhoneWebcamPageController(new Window(), feature, static () => { });
+
+            PhoneWebcamPageView view = controller.CreateView();
+
+            Assert.Equal(Visibility.Collapsed, view.AudioTestButton.Visibility);
+        });
+    }
+
+    [Fact]
     public void AudioTestStartFailureIsReportedAndReleasesTheMonitor()
     {
         if (ShouldSkipNativeUiLayoutTests()) return;
@@ -611,6 +736,95 @@ public sealed partial class HostUiLayoutTests
     }
 
     [Fact]
+    public void ClosingWebcamPageCancelsAudioRestartWaitingForPriorDisposal()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var ready = new PhoneWebcamAudioTargetStatus(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint");
+            var disposeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = new ControlledAudioMonitor(disposeGate: disposeGate.Task);
+            var monitorCreates = 0;
+            using var controller = new PhoneWebcamPageController(
+                new Window(),
+                new InstalledPhoneWebcamFeature("streaming", ready, hasMicrophone: true),
+                static () => { },
+                (_, _) => new ControlledPreviewSession(),
+                audioMonitorFactory: _ => Task.FromResult<IPhoneWebcamAudioMonitor>(
+                    Interlocked.Increment(ref monitorCreates) == 1 ? first : new ControlledAudioMonitor()));
+
+            Task stop;
+            try
+            {
+                PhoneWebcamPageView view = controller.CreateView();
+                view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitForWpf(
+                    () => view.AudioTestButton.IsEnabled && Equals("Stop audio test", view.AudioTestButton.Content),
+                    "initial audio monitor");
+                view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitForWpf(() => first.DisposeEntered.IsSet, "initial audio monitor disposal");
+                view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal("Opening audio…", view.AudioTestButton.Content);
+
+                stop = controller.StopPreviewAsync();
+                Assert.False(stop.IsCompleted);
+            }
+            finally
+            {
+                disposeGate.SetResult();
+            }
+
+            WaitForWpf(() => stop.IsCompleted, "audio monitor shutdown");
+            stop.GetAwaiter().GetResult();
+            Assert.Equal(1, Volatile.Read(ref monitorCreates));
+        });
+    }
+
+    [Fact]
+    public void AudioDevicesOpenedAfterWebcamPageClosesAreDisposedWithoutStarting()
+    {
+        if (ShouldSkipNativeUiLayoutTests()) return;
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var ready = new PhoneWebcamAudioTargetStatus(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint");
+            var opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var openGate = new TaskCompletionSource<IPhoneWebcamAudioMonitor>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var monitor = new ControlledAudioMonitor();
+            using var controller = new PhoneWebcamPageController(
+                new Window(),
+                new InstalledPhoneWebcamFeature("streaming", ready, hasMicrophone: true),
+                static () => { },
+                (_, _) => new ControlledPreviewSession(),
+                audioMonitorFactory: _ =>
+                {
+                    opening.SetResult();
+                    return openGate.Task;
+                });
+
+            Task stop;
+            try
+            {
+                PhoneWebcamPageView view = controller.CreateView();
+                view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                WaitForWpf(() => opening.Task.IsCompleted, "audio device open before page close");
+                stop = controller.StopPreviewAsync();
+                Assert.False(stop.IsCompleted);
+            }
+            finally
+            {
+                openGate.SetResult(monitor);
+            }
+
+            WaitForWpf(() => stop.IsCompleted, "late audio device disposal");
+            stop.GetAwaiter().GetResult();
+            Assert.True(monitor.Disposed);
+            Assert.False(monitor.Started);
+        });
+    }
+
+    [Fact]
     public void PendingAudioDriverStartPreventsAnotherStartAfterPageRecreation()
     {
         if (ShouldSkipNativeUiLayoutTests()) return;
@@ -678,22 +892,32 @@ public sealed partial class HostUiLayoutTests
         PhoneWebcamAudioTargetStatus? audioStatus = null,
         bool hasMicrophone = false) : IPhoneWebcamFeature
     {
-        public PhoneWebcamFeatureStatus Status { get; } = new(
+        public PhoneWebcamFeatureStatus Status { get; init; } = new(
             PhoneWebcamFeatureState.Installed,
             "Voltura Air Webcam is installed and ready.");
 
         public PhoneWebcamActivity Activity { get; set; } = new(activityState, HasMicrophone: hasMicrophone);
-        public PhoneWebcamAudioTargetStatus AudioTargetStatus { get; } = audioStatus ?? new(
+        public PhoneWebcamAudioTargetStatus AudioTargetStatus { get; private set; } = audioStatus ?? new(
             PhoneWebcamAudioTargetState.DetectionFailed,
             "Unavailable.");
         public event EventHandler? ActivityChanged;
-        public event EventHandler? StatusChanged { add { } remove { } }
+        public event EventHandler? StatusChanged;
+        internal Func<Task<PhoneWebcamAudioTargetStatus>>? RefreshAudioTarget { get; init; }
 
         internal void ReportActivity(PhoneWebcamActivity activity)
         {
             Activity = activity;
             ActivityChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        internal void ReportAudioTarget(PhoneWebcamAudioTargetStatus status)
+        {
+            AudioTargetStatus = status;
+            StatusChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public Task<PhoneWebcamAudioTargetStatus> RefreshAudioTargetAsync(CancellationToken cancellationToken = default) =>
+            RefreshAudioTarget?.Invoke() ?? Task.FromResult(AudioTargetStatus);
 
         public Task<PhoneWebcamFeatureStatus> EnableAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Status);

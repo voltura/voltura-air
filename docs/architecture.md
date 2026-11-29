@@ -230,34 +230,48 @@ credential reuse, and terminal cleanup. The H.264 RTP receiver ignores recent
 duplicates and late packets. After packet loss, it drops the incomplete access
 unit and can resume at the next known frame boundary. Padding-only packets carry
 no media, and video still accounts for their sequence numbers. `PhoneWebcamVideoPipeline`
-keeps the latest pending encoded access unit. An RTP discontinuity or a dropped
-queue entry returns the decoder to keyframe recovery while preserving its H.264
-configuration. The pipeline publishes one latest fixed-size NV12 frame to the
-feature-owned pipe.
+keeps the latest pending encoded access unit and carries forward the H.264
+configuration from separately received records even when those records are
+displaced. An RTP discontinuity or a dropped queue entry returns the decoder to
+keyframe recovery. The pipeline publishes one latest fixed-size NV12 frame to
+the feature-owned pipe. Concurrent retirement calls await the same decoder
+worker and release pending input.
 The optional microphone passes the peer-owned RTP packet to Opus decoding
-without another payload copy. Recent duplicate and late packets are ignored.
-Short RTP losses use up to 60 ms of packet loss concealment while audio is still
-buffered for playback. Padding and gaps with continuous sequence numbers do not
-add concealment samples. Longer clock
-interruptions and locally dropped packets discard old PCM and resume at the
-latest audio packet. Ending microphone playback discards queued PCM and shares
-one awaited device retirement across concurrent stop callers.
+without another payload copy. The receiver checks the negotiated payload type
+and accepts bundled Opus frames within the RTP datagram limit. Recent duplicate
+and late packets are ignored.
+Short RTP losses and isolated corrupt Opus packets use up to 60 ms of packet
+loss concealment while audio is still buffered for playback. A sustained streak
+of corrupt packets fails the microphone pipeline. The pipeline accounts for
+padding-only sequence numbers without decoding audio. Longer clock interruptions
+and locally dropped packets discard old PCM and resume at the latest audio
+packet. Windows prefers the standard VB-CABLE input when the driver also exposes
+a 16-channel input. Ending microphone playback discards queued PCM and shares one
+awaited device retirement across concurrent stop callers. A replacement microphone
+offer waits for that output to retire. Video-only offers can proceed during audio
+retirement. The local audio test
+keeps the newest complete samples when capture outruns playback and shares one
+awaited retirement across its capture and playback endpoints.
 The decoder owns and reuses its caller-provided native output sample and buffer;
 decoded published frames remain separately owned. Flush retains the scratch
 buffer, resolution changes grow it only when required, and disposal releases it.
 The native Frame Server media source reuses one private receive buffer and one
-published buffer, swapping only after a complete validated read. An interrupted
-record cannot replace the last good frame, and closing the pipe returns the
-camera to its waiting frame. The native reader cancels and drains pending I/O on
-stream stop or shutdown. The sample clock waits outside the stream state lock,
-and a retired stream generation cannot deliver its pending sample. Each
+published buffer across clear and reconnect, swapping only after a complete
+validated read. The pipe may wait for a new record while the phone is idle.
+Incomplete transfers expire, and closing the pipe returns the camera to its
+waiting frame. The native reader cancels and drains pending I/O on stream stop or
+shutdown. The stream preserves its allocator across pause and releases its sample
+pool on stop. The sample clock waits outside the stream state lock, and a retired
+stream generation cannot deliver its pending sample. Each
 sample write validates the NV12 stride and accessible bytes from scanline zero
 and unlocks the buffer even when validation fails. The native reader contains no
 network or credential logic. The Windows page consumes the
 registered virtual camera like any other application and never becomes a second
 media broker. Switching phone cameras replaces the sender track on the active peer;
-it does not replace the peer or command connection. Phone-webcam negotiation and
-cleanup run outside the authenticated command receive loop. Webcam removal and
+it does not replace the peer or command connection. The host attaches the media
+receivers before applying the answer and retires the specific operation when a
+successful offer or answer result cannot be delivered. Phone-webcam negotiation
+and cleanup run outside the authenticated command receive loop. Webcam removal and
 host shutdown wait for any already-retiring webcam media resources. Neither
 stop nor camera switching closes or marks the paired device connection unavailable.
 The pipe carries capacity-one frame or clear records. The host detects an idle

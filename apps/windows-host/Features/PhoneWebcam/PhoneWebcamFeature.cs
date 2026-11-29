@@ -71,12 +71,16 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
     private readonly Func<PhoneWebcamFramePipeServer> _createPipe;
     private readonly TimeSpan _audioTargetRefreshTimeout;
     private readonly SemaphoreSlim _operation = new(1, 1);
+    private readonly Lock _operationAdmissionGate = new();
+    private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _audioTargetRefreshGate = new();
     private PhoneWebcamFramePipeServer? _pipe;
     private Task<PhoneWebcamAudioTargetStatus>? _audioTargetRefresh;
+    private Task<PhoneWebcamAudioTargetStatus>? _audioTargetRefreshResult;
     private Func<Task>? _stopSessionsAsync;
     private readonly Lock _retirementGate = new();
     private Task _pipeRetirement = Task.CompletedTask;
+    private PhoneWebcamFeatureStatus _status;
     private int _disposeState;
 
     internal PhoneWebcamFeature(
@@ -90,12 +94,12 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
         _audioTargetRefreshTimeout = audioTargetRefreshTimeout ?? DefaultAudioTargetRefreshTimeout;
         _audioTarget.StatusChanged += OnAudioTargetStatusChanged;
         _createPipe = createPipe ?? (() => new PhoneWebcamFramePipeServer());
-        Status = new PhoneWebcamFeatureStatus(
+        _status = new PhoneWebcamFeatureStatus(
             PhoneWebcamFeatureState.Unavailable,
             "Phone webcam has not been initialized.");
     }
 
-    public PhoneWebcamFeatureStatus Status { get; private set; }
+    public PhoneWebcamFeatureStatus Status => Volatile.Read(ref _status);
     public PhoneWebcamActivity Activity { get; private set; } = new("idle");
     public PhoneWebcamAudioTargetStatus AudioTargetStatus => _audioTarget.Status;
     public event EventHandler? ActivityChanged;
@@ -122,14 +126,18 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var feature = new PhoneWebcamFeature(setup);
-        feature.SetStatus(await feature._setup.GetStatusAsync(cancellationToken).ConfigureAwait(false));
-        await feature.RefreshAudioTargetAsync(cancellationToken).ConfigureAwait(false);
-        if (feature.Status.IsInstalled)
+        try
         {
-            feature.TryStartPipe();
+            var status = await feature._setup.GetStatusAsync(cancellationToken).ConfigureAwait(false);
+            await feature.RefreshAudioTargetAsync(cancellationToken).ConfigureAwait(false);
+            feature.ApplySetupStatus(status);
+            return feature;
         }
-
-        return feature;
+        catch
+        {
+            await feature.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal static IPhoneWebcamFeature CreateUnavailable() => new UnavailablePhoneWebcamFeature();
@@ -149,20 +157,16 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
 
     public async Task<PhoneWebcamFeatureStatus> EnableAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-        await _operation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await WaitForOperationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
             if (Status.ShouldRemove)
             {
                 return Status;
             }
 
-            SetStatus(await _setup.InstallAsync(cancellationToken).ConfigureAwait(false));
-            if (Status.IsInstalled)
-            {
-                TryStartPipe();
-            }
+            ApplySetupStatus(await _setup.InstallAsync(cancellationToken).ConfigureAwait(false));
 
             return Status;
         }
@@ -174,10 +178,10 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
 
     public async Task<PhoneWebcamFeatureStatus> RemoveAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-        await _operation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await WaitForOperationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
             SetStatus(new PhoneWebcamFeatureStatus(
                 PhoneWebcamFeatureState.Removing,
                 "Removing Voltura Air Webcam…"));
@@ -188,18 +192,13 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
                     await _stopSessionsAsync().ConfigureAwait(false);
                 }
                 await StopPipeAsync().ConfigureAwait(false);
-                SetStatus(await _setup.RemoveAsync(cancellationToken).ConfigureAwait(false));
+                ApplySetupStatus(await _setup.RemoveAsync(cancellationToken).ConfigureAwait(false));
             }
             catch
             {
                 await RecoverStatusAfterInterruptedRemovalAsync().ConfigureAwait(false);
                 throw;
             }
-            if (Status.IsInstalled)
-            {
-                TryStartPipe();
-            }
-
             return Status;
         }
         finally
@@ -208,30 +207,42 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
         }
     }
 
-    public async Task<PhoneWebcamAudioTargetStatus> RefreshAudioTargetAsync(CancellationToken cancellationToken = default)
+    private Task WaitForOperationAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-        Task<PhoneWebcamAudioTargetStatus> refresh;
+        lock (_operationAdmissionGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposeState != 0, this);
+            return _operation.WaitAsync(cancellationToken);
+        }
+    }
+
+    public Task<PhoneWebcamAudioTargetStatus> RefreshAudioTargetAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Task<PhoneWebcamAudioTargetStatus> result;
         lock (_audioTargetRefreshGate)
         {
-            if (_audioTargetRefresh is null || _audioTargetRefresh.IsCompleted)
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+            if (_audioTargetRefresh is null ||
+                (_audioTargetRefresh.IsCompleted && _audioTargetRefreshResult!.IsCompleted))
             {
                 _audioTargetRefresh = Task.Run(_audioTarget.Refresh, CancellationToken.None);
+                _audioTargetRefreshResult = WaitForAudioTargetRefreshAsync(_audioTargetRefresh);
             }
-            refresh = _audioTargetRefresh;
+            result = _audioTargetRefreshResult!;
         }
+        return result.WaitAsync(cancellationToken);
+    }
+
+    private async Task<PhoneWebcamAudioTargetStatus> WaitForAudioTargetRefreshAsync(Task<PhoneWebcamAudioTargetStatus> refresh)
+    {
         try
         {
-            return await refresh.WaitAsync(_audioTargetRefreshTimeout, cancellationToken).ConfigureAwait(false);
+            return await refresh.WaitAsync(_audioTargetRefreshTimeout).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
             return _audioTarget.ReportDetectionFailure();
-        }
-        catch (OperationCanceledException)
-        {
-            _audioTarget.InvalidateRefresh();
-            throw;
         }
     }
 
@@ -244,7 +255,7 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
     {
         try
         {
-            SetStatus(await _setup.GetStatusAsync(CancellationToken.None).ConfigureAwait(false));
+            ApplySetupStatus(await _setup.GetStatusAsync(CancellationToken.None).ConfigureAwait(false));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -253,85 +264,126 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
                 $"Phone webcam removal was interrupted and its installation state could not be verified: {exception.Message}",
                 HasError: true));
         }
-
-        if (Status.IsInstalled)
-        {
-            TryStartPipe();
-        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
+        Task? ownership = null;
+        lock (_operationAdmissionGate)
         {
+            if (_disposeState == 0)
+            {
+                Volatile.Write(ref _disposeState, 1);
+                ownership = _operation.WaitAsync();
+            }
+        }
+        if (ownership is null)
+        {
+            await _disposed.Task.ConfigureAwait(false);
             return;
         }
 
         _audioTarget.StatusChanged -= OnAudioTargetStatusChanged;
 
-        await _operation.WaitAsync().ConfigureAwait(false);
+        await ownership.ConfigureAwait(false);
         try
         {
             await StopPipeAsync().ConfigureAwait(false);
-            Task retirement;
-            lock (_retirementGate)
-            {
-                retirement = _pipeRetirement;
-            }
-            await retirement.ConfigureAwait(false);
         }
         finally
         {
             _operation.Release();
             _operation.Dispose();
+            _disposed.TrySetResult();
         }
     }
 
-    private void TryStartPipe()
+    private void ApplySetupStatus(PhoneWebcamFeatureStatus status)
     {
-        if (_pipe is not null)
+        if (!status.IsInstalled)
         {
+            SetStatus(status);
             return;
         }
 
+        bool reused;
+        bool changed;
+        lock (_retirementGate)
+        {
+            reused = _pipe is not null;
+            changed = reused && SetStatusLocked(status);
+        }
+        if (reused)
+        {
+            if (changed) StatusChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        PhoneWebcamFramePipeServer pipe;
         try
         {
-            PhoneWebcamFramePipeServer pipe = _createPipe();
-            pipe.Failed += OnPipeFailed;
-            Volatile.Write(ref _pipe, pipe);
-            if (pipe.Failure is { } failure)
-                OnPipeFailed(pipe, failure);
+            pipe = _createPipe();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            SetStatus(new PhoneWebcamFeatureStatus(
-                PhoneWebcamFeatureState.Installed,
-                $"Voltura Air Webcam is installed, but its frame connection could not start: {exception.Message}",
-                HasError: true));
+            SetStatus(status with
+            {
+                Message = $"Voltura Air Webcam is installed, but its frame connection could not start: {exception.Message}",
+                HasError = true
+            });
+            return;
         }
+
+        lock (_retirementGate)
+        {
+            pipe.Failed += OnPipeFailed;
+            Volatile.Write(ref _pipe, pipe);
+            if (pipe.Failure is { } failure)
+            {
+                changed = SetStatusLocked(CreatePipeFailureStatus(failure));
+                QueueFailedPipeRetirementLocked(pipe);
+            }
+            else
+            {
+                changed = SetStatusLocked(status);
+            }
+        }
+
+        if (changed) StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnPipeFailed(PhoneWebcamFramePipeServer pipe, Exception exception)
     {
+        bool changed = false;
         lock (_retirementGate)
         {
-            if (!ReferenceEquals(Interlocked.CompareExchange(ref _pipe, null, pipe), pipe))
+            if (!ReferenceEquals(_pipe, pipe))
             {
                 return;
             }
 
-            pipe.Failed -= OnPipeFailed;
-            _pipeRetirement = _pipeRetirement.ContinueWith(
-                _ => RetireFailedPipeAsync(pipe),
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default).Unwrap();
+            if (_status.State != PhoneWebcamFeatureState.Removing)
+                changed = SetStatusLocked(CreatePipeFailureStatus(exception));
+            QueueFailedPipeRetirementLocked(pipe);
         }
 
-        SetStatus(new PhoneWebcamFeatureStatus(
-            PhoneWebcamFeatureState.Installed,
+        if (changed) StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static PhoneWebcamFeatureStatus CreatePipeFailureStatus(Exception exception) =>
+        new(PhoneWebcamFeatureState.Installed,
             $"Voltura Air Webcam is installed, but its frame connection stopped: {exception.Message}",
-            HasError: true));
+            HasError: true);
+
+    private void QueueFailedPipeRetirementLocked(PhoneWebcamFramePipeServer pipe)
+    {
+        Volatile.Write(ref _pipe, null);
+        pipe.Failed -= OnPipeFailed;
+        _pipeRetirement = _pipeRetirement.ContinueWith(
+            _ => RetireFailedPipeAsync(pipe),
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default).Unwrap();
     }
 
     private async Task RetireFailedPipeAsync(PhoneWebcamFramePipeServer pipe)
@@ -361,23 +413,36 @@ internal sealed class PhoneWebcamFeature : IPhoneWebcamFeature, IAsyncDisposable
 
     private void SetStatus(PhoneWebcamFeatureStatus status)
     {
-        if (Status == status)
+        bool changed;
+        lock (_retirementGate) changed = SetStatusLocked(status);
+        if (changed) StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private bool SetStatusLocked(PhoneWebcamFeatureStatus status)
+    {
+        if (_status == status)
         {
-            return;
+            return false;
         }
 
-        Status = status;
-        StatusChanged?.Invoke(this, EventArgs.Empty);
+        Volatile.Write(ref _status, status);
+        return true;
     }
 
     private async ValueTask StopPipeAsync()
     {
-        PhoneWebcamFramePipeServer? pipe = Interlocked.Exchange(ref _pipe, null);
-        if (pipe is not null)
+        PhoneWebcamFramePipeServer? pipe;
+        Task retirement;
+        lock (_retirementGate)
         {
-            pipe.Failed -= OnPipeFailed;
-            await pipe.DisposeAsync().ConfigureAwait(false);
+            pipe = _pipe;
+            Volatile.Write(ref _pipe, null);
+            pipe?.Failed -= OnPipeFailed;
+            retirement = _pipeRetirement;
         }
+        if (pipe is not null)
+            await pipe.DisposeAsync().ConfigureAwait(false);
+        await retirement.ConfigureAwait(false);
     }
 
     private sealed class UnavailablePhoneWebcamFeature : IPhoneWebcamFeature

@@ -131,6 +131,89 @@ public sealed class PhoneWebcamVideoReceiveTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WebcamPipelineRecoversWhenCodecConfigurationIsDroppedFromItsQueue(bool idrInSameUnitAsSps)
+    {
+        var published = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var pipeline = new PhoneWebcamVideoPipeline(frame =>
+        {
+            using (frame) published.TrySetResult(frame.SourceTimestamp90Khz);
+        }, new PhoneWebcamFrameSequence());
+        byte[] keyFrame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        ReadOnlySpan<byte> ppsHeader = [0, 0, 0, 1, 0x68];
+        ReadOnlySpan<byte> seiHeader = [0, 0, 0, 1, 0x06];
+        int pps = keyFrame.AsSpan().IndexOf(ppsHeader);
+        int sei = keyFrame.AsSpan().IndexOf(seiHeader);
+        Assert.True(pps > 0 && sei > pps);
+        if (idrInSameUnitAsSps)
+        {
+            pipeline.Submit(keyFrame[pps..sei], 10);
+            pipeline.Submit([.. keyFrame[..pps], .. keyFrame[sei..]], 20);
+        }
+        else
+        {
+            pipeline.Submit(keyFrame[..pps], 5);
+            pipeline.Submit(keyFrame[pps..sei], 10);
+            pipeline.Submit(keyFrame[sei..], 20);
+        }
+
+        pipeline.Start();
+        Assert.Equal(20UL, await published.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task ConcurrentVideoPipelineDisposalWaitsForTheSameInFlightPublication()
+    {
+        using var release = new ManualResetEventSlim();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var pipeline = new PhoneWebcamVideoPipeline(frame =>
+        {
+            using (frame)
+            {
+                entered.TrySetResult();
+                release.Wait(deadline.Token);
+            }
+        }, new PhoneWebcamFrameSequence());
+        pipeline.Start();
+        pipeline.Submit(PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64"), 10);
+        try
+        {
+            await entered.Task.WaitAsync(deadline.Token);
+            Task first = pipeline.DisposeAsync().AsTask();
+            Task second = pipeline.DisposeAsync().AsTask();
+            Assert.Same(first, second);
+            Assert.False(second.IsCompleted);
+            release.Set();
+            await second.WaitAsync(deadline.Token);
+            Assert.Throws<ObjectDisposedException>(pipeline.Start);
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task FailedPublicationReleasesTheDecodedFrame()
+    {
+        var publication = new TaskCompletionSource<PhoneWebcamFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var pipeline = new PhoneWebcamVideoPipeline(frame =>
+        {
+            publication.TrySetResult(frame);
+            throw new InvalidOperationException("Injected publication failure outside the decoder.");
+        }, new PhoneWebcamFrameSequence());
+        pipeline.Failed += (_, _) => failed.TrySetResult();
+        pipeline.Start();
+        pipeline.Submit(PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64"), 10);
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        PhoneWebcamFrame frame = await publication.Task;
+        Assert.Throws<ObjectDisposedException>(() => frame.Payload);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task WebcamPipelineWaitsForAKeyFrameAfterTransportLossOrQueueOverflow(bool overflow)

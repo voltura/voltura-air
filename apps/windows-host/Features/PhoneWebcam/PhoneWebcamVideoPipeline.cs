@@ -17,18 +17,19 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
             SingleWriter = false
         });
     private readonly Action<PhoneWebcamFrame> _publish;
-    private readonly Lock _submitGate = new();
+    private readonly Lock _lifecycleGate = new();
     private readonly PhoneWebcamFrameSequence _frameSequence;
     private readonly CancellationTokenSource _shutdown = new();
     private Task _worker = Task.CompletedTask;
+    private Task? _disposal;
     private byte[]? _sequenceParameterSet;
     private byte[]? _pictureParameterSet;
     private int _lastWidth;
     private int _lastHeight;
     private ulong _submittedAccessUnits;
     private bool _waitingForKeyFrame = true;
-    private int _disposeState;
-    private int _started;
+    private bool _started;
+    private bool _stopped;
 
     internal PhoneWebcamVideoPipeline(Action<PhoneWebcamFrame> publish, PhoneWebcamFrameSequence frameSequence)
     {
@@ -44,43 +45,58 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
 
     internal void Start()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-        if (Interlocked.Exchange(ref _started, 1) != 0)
+        lock (_lifecycleGate)
         {
-            throw new InvalidOperationException("The Phone webcam decoder pipeline is already running.");
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (_started)
+            {
+                throw new InvalidOperationException("The Phone webcam decoder pipeline is already running.");
+            }
+            _started = true;
+            _worker = Task.Run(() => DecodeAsync(_shutdown.Token));
         }
-
-        _worker = Task.Run(() => DecodeAsync(_shutdown.Token));
     }
 
     internal void Submit(byte[] accessUnit, uint rtpTimestamp, bool discontinuity = false)
     {
         ArgumentNullException.ThrowIfNull(accessUnit);
-        if (Volatile.Read(ref _disposeState) != 0) return;
-        lock (_submitGate)
+        lock (_lifecycleGate)
         {
-            _accessUnits.Writer.TryWrite(new EncodedAccessUnit(accessUnit, rtpTimestamp, ++_submittedAccessUnits, discontinuity));
+            if (_disposal is not null || _stopped) return;
+            AccessUnitLayout layout = UpdateParameterSets(accessUnit);
+            // Configuration NALs can be sent separately from the first IDR.
+            // Carry their snapshot with the frame even if the original record is displaced.
+            _accessUnits.Writer.TryWrite(new EncodedAccessUnit(
+                accessUnit, rtpTimestamp, ++_submittedAccessUnits, discontinuity,
+                layout, new CodecConfiguration(_sequenceParameterSet, _pictureParameterSet)));
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
+        lock (_lifecycleGate)
         {
-            return;
+            return new ValueTask(_disposal ??= DisposeCoreAsync());
         }
+    }
 
+    private async Task DisposeCoreAsync()
+    {
         _accessUnits.Writer.TryComplete();
-        await _shutdown.CancelAsync().ConfigureAwait(false);
         try
         {
-            await _worker.ConfigureAwait(false);
+            await _shutdown.CancelAsync().ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        finally
         {
+            try { await _worker.ConfigureAwait(false); }
+            finally
+            {
+                // A pipeline may be retired before its worker starts.
+                StopAcceptingAccessUnits();
+                _shutdown.Dispose();
+            }
         }
-
-        _shutdown.Dispose();
     }
 
     private async Task DecodeAsync(CancellationToken cancellationToken)
@@ -91,24 +107,23 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
             ulong previousAccessUnit = 0;
             while (await _accessUnits.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                while (_accessUnits.Reader.TryRead(out EncodedAccessUnit? accessUnit))
+                while (_accessUnits.Reader.TryRead(out EncodedAccessUnit accessUnit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!_waitingForKeyFrame && (accessUnit.Discontinuity || accessUnit.Sequence != previousAccessUnit + 1))
                         RecoverDecoder(decoder);
                     previousAccessUnit = accessUnit.Sequence;
 
-                    UpdateParameterSets(accessUnit.Bytes);
                     byte[] decoderInput = accessUnit.Bytes;
                     if (_waitingForKeyFrame)
                     {
-                        if (!ContainsNalType(decoderInput, 5))
+                        if (!accessUnit.Layout.HasKeyFrame)
                         {
                             KeyFrameRequested?.Invoke(this, EventArgs.Empty);
                             continue;
                         }
 
-                        byte[]? configured = AddRequiredParameterSets(decoderInput);
+                        byte[]? configured = AddRequiredParameterSets(accessUnit);
                         if (configured is null)
                         {
                             KeyFrameRequested?.Invoke(this, EventArgs.Empty);
@@ -118,34 +133,33 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
                         decoderInput = configured;
                     }
 
+                    byte[]? frame;
                     try
                     {
-                        byte[]? frame = decoder.Decode(decoderInput);
-                        _waitingForKeyFrame = false;
-                        if (frame is not null)
-                        {
-                            if (cancellationToken.IsCancellationRequested)
-                            {
-                                MediaFoundationH264Decoder.ReturnFrame(frame);
-                                return;
-                            }
-                            var visible = decoder.VisibleSize;
-                            _publish(new PhoneWebcamFrame(
-                                AllocateFrameSequence(),
-                                accessUnit.RtpTimestamp,
-                                new PooledFrameOwner(frame, MediaFoundationH264Decoder.FrameBytes)));
-                            if (visible.Width != _lastWidth || visible.Height != _lastHeight)
-                            {
-                                _lastWidth = visible.Width;
-                                _lastHeight = visible.Height;
-                                QualityChanged?.Invoke(new PhoneWebcamVideoQuality(visible.Width, visible.Height));
-                            }
-                        }
+                        frame = decoder.Decode(decoderInput);
                     }
                     catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or SharpGen.Runtime.SharpGenException)
                     {
                         RecoverDecoder(decoder);
                         KeyFrameRequested?.Invoke(this, EventArgs.Empty);
+                        continue;
+                    }
+
+                    _waitingForKeyFrame = false;
+                    if (frame is null) continue;
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        MediaFoundationH264Decoder.ReturnFrame(frame);
+                        return;
+                    }
+
+                    PublishDecodedFrame(frame, accessUnit.RtpTimestamp);
+                    var visible = decoder.VisibleSize;
+                    if (visible.Width != _lastWidth || visible.Height != _lastHeight)
+                    {
+                        _lastWidth = visible.Width;
+                        _lastHeight = visible.Height;
+                        QualityChanged?.Invoke(new PhoneWebcamVideoQuality(visible.Width, visible.Height));
                     }
                 }
             }
@@ -155,9 +169,37 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            _ = exception;
             Failed?.Invoke(this, EventArgs.Empty);
         }
+        finally
+        {
+            StopAcceptingAccessUnits();
+        }
+    }
+
+    private void PublishDecodedFrame(byte[] frame, uint rtpTimestamp)
+    {
+        var owner = new PooledFrameOwner(frame, MediaFoundationH264Decoder.FrameBytes);
+        try { _publish(new PhoneWebcamFrame(AllocateFrameSequence(), rtpTimestamp, owner)); }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
+    }
+
+    private void StopAcceptingAccessUnits()
+    {
+        lock (_lifecycleGate)
+        {
+            if (_stopped) return;
+            _stopped = true;
+            _accessUnits.Writer.TryComplete();
+            _sequenceParameterSet = null;
+            _pictureParameterSet = null;
+        }
+
+        while (_accessUnits.Reader.TryRead(out _)) { }
     }
 
     private void RecoverDecoder(MediaFoundationH264Decoder decoder)
@@ -166,8 +208,12 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         _waitingForKeyFrame = true;
     }
 
-    private void UpdateParameterSets(ReadOnlySpan<byte> accessUnit)
+    private AccessUnitLayout UpdateParameterSets(ReadOnlySpan<byte> accessUnit)
     {
+        bool hasKeyFrame = false;
+        bool hasPps = false;
+        int afterSps = 0;
+        int configurationStart = 0;
         int offset = FindStartCode(accessUnit, 0);
         while (offset >= 0)
         {
@@ -177,69 +223,69 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
             if (nalStart < nalEnd)
             {
                 int nalType = accessUnit[nalStart] & 0x1f;
+                ReadOnlySpan<byte> nal = accessUnit[offset..nalEnd];
                 if (nalType == 7)
                 {
-                    _sequenceParameterSet = accessUnit[offset..nalEnd].ToArray();
+                    afterSps = nalEnd;
+                    if (!nal.SequenceEqual(_sequenceParameterSet)) _sequenceParameterSet = nal.ToArray();
                 }
                 else if (nalType == 8)
                 {
-                    _pictureParameterSet = accessUnit[offset..nalEnd].ToArray();
+                    hasPps = true;
+                    if (!nal.SequenceEqual(_pictureParameterSet)) _pictureParameterSet = nal.ToArray();
                 }
+                else if (nalType == 5) hasKeyFrame = true;
+                else if (nalType == 9 && offset == 0) configurationStart = nalEnd;
             }
 
             offset = next;
         }
+        return new AccessUnitLayout(hasKeyFrame, hasPps, afterSps, configurationStart);
     }
 
-    private byte[]? AddRequiredParameterSets(byte[] accessUnit)
+    private static byte[]? AddRequiredParameterSets(EncodedAccessUnit unit)
     {
-        if (_sequenceParameterSet is null || _pictureParameterSet is null)
+        (byte[]? sequenceParameterSet, byte[]? pictureParameterSet) = unit.Configuration;
+        if (sequenceParameterSet is null || pictureParameterSet is null)
         {
             return null;
         }
 
-        bool hasSps = ContainsNalType(accessUnit, 7);
-        bool hasPps = ContainsNalType(accessUnit, 8);
+        AccessUnitLayout layout = unit.Layout;
+        byte[] accessUnit = unit.Bytes;
+        bool hasSps = layout.AfterSequenceParameterSet != 0;
+        bool hasPps = layout.HasPictureParameterSet;
         if (hasSps && hasPps)
         {
             return accessUnit;
         }
 
-        int prefixLength = (hasSps ? 0 : _sequenceParameterSet.Length) +
-            (hasPps ? 0 : _pictureParameterSet.Length);
+        int prefixLength = (hasSps ? 0 : sequenceParameterSet.Length) +
+            (hasPps ? 0 : pictureParameterSet.Length);
+        if (prefixLength > H264RtpDepacketizer.MaximumAccessUnitBytes - accessUnit.Length)
+        {
+            return null;
+        }
+
+        // Preserve the access-unit delimiter and put PPS after the SPS it depends on.
+        int offset = hasSps ? layout.AfterSequenceParameterSet : layout.ConfigurationStart;
         byte[] configured = GC.AllocateUninitializedArray<byte>(prefixLength + accessUnit.Length);
-        int offset = 0;
+        accessUnit.AsSpan(0, offset).CopyTo(configured);
+        ReadOnlySpan<byte> suffix = accessUnit.AsSpan(offset);
         if (!hasSps)
         {
-            _sequenceParameterSet.CopyTo(configured, offset);
-            offset += _sequenceParameterSet.Length;
+            sequenceParameterSet.CopyTo(configured, offset);
+            offset += sequenceParameterSet.Length;
         }
 
         if (!hasPps)
         {
-            _pictureParameterSet.CopyTo(configured, offset);
-            offset += _pictureParameterSet.Length;
+            pictureParameterSet.CopyTo(configured, offset);
+            offset += pictureParameterSet.Length;
         }
 
-        accessUnit.AsSpan().CopyTo(configured.AsSpan(offset));
+        suffix.CopyTo(configured.AsSpan(offset));
         return configured;
-    }
-
-    internal static bool ContainsNalType(ReadOnlySpan<byte> accessUnit, int expectedType)
-    {
-        int offset = FindStartCode(accessUnit, 0);
-        while (offset >= 0)
-        {
-            int nalStart = offset + 4;
-            if (nalStart < accessUnit.Length && (accessUnit[nalStart] & 0x1f) == expectedType)
-            {
-                return true;
-            }
-
-            offset = FindStartCode(accessUnit, nalStart);
-        }
-
-        return false;
     }
 
     private static int FindStartCode(ReadOnlySpan<byte> value, int start)
@@ -249,7 +295,14 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         return offset < 0 ? -1 : start + offset;
     }
 
-    private sealed record EncodedAccessUnit(byte[] Bytes, uint RtpTimestamp, ulong Sequence, bool Discontinuity);
+    private readonly record struct AccessUnitLayout(
+        bool HasKeyFrame, bool HasPictureParameterSet, int AfterSequenceParameterSet, int ConfigurationStart);
+
+    private readonly record struct CodecConfiguration(byte[]? SequenceParameterSet, byte[]? PictureParameterSet);
+
+    private readonly record struct EncodedAccessUnit(
+        byte[] Bytes, uint RtpTimestamp, ulong Sequence, bool Discontinuity,
+        AccessUnitLayout Layout, CodecConfiguration Configuration);
 
     private sealed class PooledFrameOwner(byte[] frame, int length) : IMemoryOwner<byte>
     {

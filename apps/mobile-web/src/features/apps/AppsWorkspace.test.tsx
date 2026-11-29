@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishAppsResult } from "../../foundation/connection/appsResultBus";
 import type { AppsListResultMessage, ClientMessage } from "../../foundation/protocol/messages";
+import { PreviewChannel, PreviewPeer } from "./appsPreviewTestPeer";
 import { AppsWorkspace } from "./AppsWorkspace";
 
 vi.mock("../../foundation/connection/pairingCredentials", () => ({
@@ -20,7 +21,7 @@ vi.mock("../../foundation/webrtc/sessionCrypto", () => ({
 const revision = "0123456789abcdef0123456789abcdef";
 const firstId = "11111111111111111111111111111111";
 const secondId = "22222222222222222222222222222222";
-let previewPeer: FakePreviewPeer | null = null;
+let previewPeer: PreviewPeer | null = null;
 let resizeObserverCallback: ResizeObserverCallback | null = null;
 
 describe("Apps workspace", () => {
@@ -227,7 +228,7 @@ describe("Apps workspace", () => {
       );
 
       expect(screen.getByRole("status", { name: "Loading open applications" })).toBeTruthy();
-      await act(async () => vi.advanceTimersByTimeAsync(2_500));
+      await act(async () => vi.advanceTimersByTimeAsync(180));
       expect(screen.getByLabelText("Open applications")).toBeTruthy();
       expect(screen.getAllByText("Loading preview…").length).toBeGreaterThan(0);
     } finally {
@@ -882,53 +883,7 @@ describe("Apps workspace", () => {
   });
 
   it("refreshes an activated preview without removing the painted image", async () => {
-    const send = vi.fn<(message: ClientMessage) => void>();
-    const onFeedback = vi.fn();
-    renderWorkspace(send, {
-      capability: {
-        enabled: true,
-        permissionGranted: true,
-        canUse: true,
-        previewAvailable: true,
-      },
-      onFeedback,
-    });
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    const list = send.mock.calls[0]![0];
-    if (list.type !== "apps.list") {
-      throw new TypeError("Expected Apps list request.");
-    }
-    const previewList = listResult(list.operationId);
-    act(() =>
-      publishAppsResult({
-        ...previewList,
-        windows: previewList.windows.map((window) => ({ ...window, previewSupported: true })),
-      }),
-    );
-    act(() =>
-      publishAppsResult({
-        type: "apps.preview.offer",
-        operationId: list.operationId,
-        previewId: "33333333333333333333333333333333",
-        offerSdp: "offer-sdp",
-        hostSignature: "host-signature",
-      }),
-    );
-
-    await waitFor(() =>
-      expect(send.mock.calls.some(([message]) => message.type === "apps.preview.answer")).toBe(
-        true,
-      ),
-    );
-    const channel = new FakePreviewChannel();
-    act(() => previewPeer?.emitDataChannel(channel));
-    expect(channel.binaryType).toBe("arraybuffer");
-    channel.readyState = "open";
-    await act(() => channel.dispatchEvent(new Event("open")));
-
-    await waitFor(() => expect(channel.send).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("status", { name: "Loading open applications" })).toBeTruthy();
-    expect(screen.queryByLabelText("Open applications")).toBeNull();
+    const { send, onFeedback, previewList, channel } = await openPreviewWorkspace();
     const request = new Uint8Array(channel.send.mock.calls[0]![0] as ArrayBuffer);
     expect(request[0]).toBe(0x11);
     expect(request[33]).toBe(2);
@@ -942,18 +897,6 @@ describe("Apps workspace", () => {
     expect(
       [...canonicalCards].filter((card) => card.textContent?.includes("Loading preview…")),
     ).toHaveLength(1);
-
-    await act(() =>
-      channel.dispatchEvent(
-        new MessageEvent("message", { data: unavailablePreviewRecord(firstId) }),
-      ),
-    );
-    expect(
-      [...canonicalCards].filter((card) => card.textContent?.includes("Preview unavailable")),
-    ).toHaveLength(1);
-    expect(
-      [...canonicalCards].filter((card) => card.textContent?.includes("Loading preview…")),
-    ).toHaveLength(0);
 
     for (const record of completePreviewRecords(firstId)) {
       await act(() => channel.dispatchEvent(new MessageEvent("message", { data: record })));
@@ -1023,37 +966,121 @@ describe("Apps workspace", () => {
       ].map((card) => card.querySelector("button")?.getAttribute("aria-label")),
     ).toEqual(["Select Notes, Notepad", "Activate Browser", "Open application launcher"]);
   });
-});
 
-class FakePreviewChannel extends EventTarget {
-  readonly label = "voltura-apps-preview";
-  binaryType: BinaryType = "blob";
-  readyState: RTCDataChannelState = "connecting";
-  readonly send = vi.fn<(data: ArrayBuffer) => void>();
-  readonly close = vi.fn();
-}
+  it("recaptures retained previews on Refresh and removes newly ineligible images", async () => {
+    const { send, previewList, channel } = await openPreviewWorkspace();
+    for (const windowId of [secondId, firstId]) {
+      for (const record of completePreviewRecords(windowId)) {
+        await act(() => channel.dispatchEvent(new MessageEvent("message", { data: record })));
+      }
+    }
+    const currentPreview = () =>
+      screen.getByRole("button", { name: /activate browser/i }).querySelector<HTMLImageElement>("img")?.src;
+    const retained = currentPreview();
+    expect(retained).toMatch(/^blob:/u);
 
-class FakePreviewPeer extends EventTarget {
-  localDescription: RTCSessionDescriptionInit | null = null;
-  readonly close = vi.fn();
-  readonly createAnswer = vi.fn(() =>
-    Promise.resolve({ type: "answer" as const, sdp: "answer-sdp" }),
-  );
-  readonly setRemoteDescription = vi.fn(() => Promise.resolve());
-  readonly setLocalDescription = vi.fn((description: RTCSessionDescriptionInit) => {
-    this.localDescription = description;
-    return Promise.resolve();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh applications" }));
+    const refresh = send.mock.lastCall![0];
+    if (refresh.type !== "apps.list") {
+      throw new Error("Expected a manual refresh.");
+    }
+    act(() => publishAppsResult({
+      ...previewList,
+      operationId: refresh.operationId,
+      revision: "fedcba9876543210fedcba9876543210",
+      windows: previewList.windows.map((window) => ({
+        ...window,
+        previewSupported: window.windowId === secondId,
+      })),
+    }));
+    expect(currentPreview()).toBe(retained);
+    const notesCard = screen.getByRole("button", { name: /select notes/i });
+    expect(notesCard.querySelector("img")).toBeNull();
+    expect(notesCard.textContent).toContain("Preview unavailable");
+    expect(channel.send).toHaveBeenCalledTimes(2);
+    const request = new Uint8Array(channel.send.mock.lastCall![0]);
+    expect(request[33]).toBe(1);
+    expect(new TextDecoder().decode(request.slice(34))).toBe(secondId);
   });
 
-  emitDataChannel(channel: FakePreviewChannel) {
-    const event = new Event("datachannel");
-    Object.defineProperty(event, "channel", { value: channel });
-    this.dispatchEvent(event);
+  it("does not paint an activated window's preview on a replacement with the same title", async () => {
+    const { send, previewList, channel } = await openPreviewWorkspace();
+    for (const record of completePreviewRecords(secondId)) {
+      await act(() => channel.dispatchEvent(new MessageEvent("message", { data: record })));
+    }
+    const browserButton = () => screen.getByRole("button", { name: /activate browser/i });
+    expect(browserButton().querySelector("img")).toBeTruthy();
+    fireEvent.click(browserButton());
+    const activate = send.mock.lastCall![0];
+    if (activate.type !== "apps.activate") {
+      throw new Error("Expected activation.");
+    }
+    const replacementId = "44444444444444444444444444444444";
+    act(() => publishAppsResult({
+      type: "apps.activate.result",
+      operationId: activate.operationId,
+      windowId: secondId,
+      succeeded: true,
+      message: "Application activated.",
+    }));
+    const refresh = send.mock.lastCall![0];
+    if (refresh.type !== "apps.list") {
+      throw new Error("Expected a refreshed list.");
+    }
+    act(() => publishAppsResult({
+      ...previewList,
+      operationId: refresh.operationId,
+      revision: "fedcba9876543210fedcba9876543210",
+      windows: [{ ...previewList.windows[1]!, windowId: replacementId }],
+    }));
+    const replacement = await screen.findByRole("button", { name: /activate browser/i });
+    expect(replacement.querySelector("img")).toBeNull();
+    expect(browserButton().textContent).toContain("Loading preview");
+    const unavailable = new Uint8Array(43);
+    unavailable[0] = 0x12;
+    unavailable.set(new TextEncoder().encode(replacementId), 1);
+    unavailable[42] = 1;
+    await act(() => channel.dispatchEvent(new MessageEvent("message", { data: unavailable.buffer })));
+    expect(browserButton().textContent).toContain("Preview unavailable");
+  });
+});
+
+async function openPreviewWorkspace() {
+  const send = vi.fn<(message: ClientMessage) => void>();
+  const onFeedback = vi.fn();
+  renderWorkspace(send, {
+    capability: { enabled: true, permissionGranted: true, canUse: true, previewAvailable: true },
+    onFeedback,
+  });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const list = send.mock.calls[0]![0];
+  if (list.type !== "apps.list") {
+    throw new Error("Expected an Apps list request.");
   }
+  const previewList = listResult(list.operationId);
+  previewList.windows = previewList.windows.map((window) => ({ ...window, previewSupported: true }));
+  act(() => publishAppsResult(previewList));
+  act(() => publishAppsResult({
+    type: "apps.preview.offer",
+    operationId: list.operationId,
+    previewId: "33333333333333333333333333333333",
+    offerSdp: "offer-sdp",
+    hostSignature: "host-signature",
+  }));
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "apps.preview.answer" })),
+  );
+  const channel = new PreviewChannel("connecting");
+  act(() => previewPeer?.deliver(channel));
+  expect(channel.binaryType).toBe("arraybuffer");
+  channel.readyState = "open";
+  await act(() => channel.dispatchEvent(new Event("open")));
+  expect(channel.send).toHaveBeenCalledOnce();
+  return { send, onFeedback, previewList, channel };
 }
 
 function StubRTCPeerConnection() {
-  const peer = new FakePreviewPeer();
+  const peer = new PreviewPeer();
   previewPeer = peer;
   return peer;
 }
@@ -1117,14 +1144,6 @@ function listResult(operationId: string): AppsListResultMessage {
       },
     ],
   };
-}
-
-function unavailablePreviewRecord(windowId: string): ArrayBuffer {
-  const record = new Uint8Array(43);
-  record[0] = 0x12;
-  record.set(new TextEncoder().encode(windowId), 1);
-  record[42] = 1;
-  return record.buffer;
 }
 
 function completePreviewRecords(windowId: string): [ArrayBuffer, ArrayBuffer] {

@@ -438,11 +438,16 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             return;
         }
 
-        IReadOnlyDictionary<string, AppsWindowSnapshot>? windows =
-            _getWindowMap(preview.ClientId, preview.Socket, revision);
         foreach (string windowId in windowIds.Distinct(StringComparer.Ordinal))
         {
             preview.Token.ThrowIfCancellationRequested();
+            // Finish each image on the ordered channel, then give the newest visible cards priority.
+            if (preview.Peer!.Messages.TryPeek(out _))
+            {
+                return;
+            }
+
+            var windows = _getWindowMap(preview.ClientId, preview.Socket, revision);
             if (windows is null || !windows.TryGetValue(windowId, out var window) || !window.PreviewSupported)
             {
                 await SendRecordAsync(preview, AppsProtocol.CreateUnavailableHeader(windowId)).ConfigureAwait(false);

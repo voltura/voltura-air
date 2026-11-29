@@ -209,8 +209,8 @@ owns bounded connection-scoped window maps; `WindowsAppsWindowAdapter`
 enumerates and revalidates only current-session, current-virtual-desktop
 application windows. `AppsPreviewSessionCoordinator` owns exactly one optional
 preview peer, while `AppsWindowPreviewCapture` owns bounded static capture and
-encoding. If Windows returns no image for the full window, capture retries the
-same window's client area. The adapter revalidates the window before capture and
+encoding. Capture checks window responsiveness and tries the window's client
+area before falling back to its full frame. The adapter revalidates the window before capture and
 before returning a successful preview. JSON carries bounded display
 metadata and opaque IDs only. A verified unchanged native identity may retain its
 opaque ID across list revisions. A higher-integrity window that UIPI prevents the

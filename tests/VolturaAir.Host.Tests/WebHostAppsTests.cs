@@ -260,6 +260,44 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public async Task NewPreviewRequestSkipsOldNeighborsAfterFinishingTheCurrentImage()
+    {
+        var adapter = new FakeAppsWindowAdapter
+        {
+            WindowCount = 3,
+            PreviewContent = new byte[AppsProtocol.PreviewChunkBytes + 1]
+        };
+        var peerFactory = new FakeAppsPreviewPeerFactory();
+        await using var fixture = await WebHostFixture.StartAsync(
+            appsWindowAdapter: adapter, fileTransferPeerFactory: peerFactory);
+        using var key = new PairingTestKey();
+        const string clientId = "apps-swipe-phone";
+        using var socket = await PairAsync(fixture, clientId, key.PublicKey);
+        var connection = await ConnectPreviewAsync(fixture, socket, key, clientId, "apps-swipe");
+        string[] ids = connection.WindowIds;
+        var peer = peerFactory.Peer;
+        peer.BlockSendNumber = 2;
+
+        await peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, ids));
+        await peer.SendBlocked.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            await peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, ids[2], ids[0]));
+            peer.FinishRequests();
+        }
+        finally
+        {
+            peer.ReleaseBlockedSend();
+        }
+        await peer.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(3, adapter.CaptureCount);
+        Assert.Equal(
+            new[] { ids[0], ids[2], ids[0] }.SelectMany(id => new[] { (0x12, id), (0x13, id), (0x13, id) }),
+            peer.Sent.Select(record => ((int)record[0], Encoding.ASCII.GetString(record, 1, 32))));
+    }
+
+    [Fact]
     public async Task PreviewRestartsAfterAHiddenViewReturnsBeforeTheOldPeerFinishesDisposing()
     {
         var adapter = new FakeAppsWindowAdapter { PreviewContent = [0xff, 0xd8, 0xff, 0xd9] };
@@ -327,7 +365,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         adapter.OnCapture = () =>
             Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.RemoteControls));
 
-        await peerFactory.Peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, connection.WindowId));
+        await peerFactory.Peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, connection.WindowIds[0]));
         await peerFactory.Peer.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal(1, adapter.CaptureCount);
@@ -358,7 +396,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
             "apps-list-host-preview-send");
         peerFactory.Peer.BlockSendNumber = 2;
 
-        await peerFactory.Peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, connection.WindowId));
+        await peerFactory.Peer.ReceiveAsync(CreatePreviewRequest(connection.Revision, connection.WindowIds[0]));
         await peerFactory.Peer.SendBlocked.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Task<bool> revoke = Task.Run(
             () => fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.RemoteControls));
@@ -390,7 +428,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         return socket;
     }
 
-    private static async Task<(string Revision, string WindowId, string PreviewId)> ConnectPreviewAsync(
+    private static async Task<(string Revision, string[] WindowIds, string PreviewId)> ConnectPreviewAsync(
         WebHostFixture fixture,
         WebSocket socket,
         PairingTestKey key,
@@ -408,7 +446,8 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
             operationId = listOperationId
         });
         string revision = list.GetProperty("revision").GetString()!;
-        string windowId = list.GetProperty("windows")[0].GetProperty("windowId").GetString()!;
+        string[] windowIds = [.. list.GetProperty("windows").EnumerateArray()
+            .Select(window => window.GetProperty("windowId").GetString()!)];
         JsonElement offer = await ReceiveMessageOfTypeAsync(socket, "apps.preview.offer");
         string previewId = offer.GetProperty("previewId").GetString()!;
         string offerSdp = offer.GetProperty("offerSdp").GetString()!;
@@ -426,7 +465,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
             clientSignature = key.SignPayload(answerTranscript)
         });
         Assert.True(answer.GetProperty("succeeded").GetBoolean());
-        return (revision, windowId, previewId);
+        return (revision, windowIds, previewId);
     }
 
     private static async Task<JsonElement> ReceiveMessageOfTypeAsync(WebSocket socket, string type)
@@ -443,13 +482,16 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         throw new InvalidOperationException($"Did not receive {type}.");
     }
 
-    private static byte[] CreatePreviewRequest(string revision, string windowId)
+    private static byte[] CreatePreviewRequest(string revision, params string[] windowIds)
     {
-        var request = new byte[66];
+        var request = new byte[34 + 32 * windowIds.Length];
         request[0] = 0x11;
         Encoding.ASCII.GetBytes(revision, request.AsSpan(1, 32));
-        request[33] = 1;
-        Encoding.ASCII.GetBytes(windowId, request.AsSpan(34, 32));
+        request[33] = checked((byte)windowIds.Length);
+        for (int index = 0; index < windowIds.Length; index++)
+        {
+            Encoding.ASCII.GetBytes(windowIds[index], request.AsSpan(34 + 32 * index, 32));
+        }
         return request;
     }
 
@@ -457,6 +499,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
     {
         public int DiscoveryCount { get; private set; }
         public string Title { get; set; } = "Draft";
+        public int WindowCount { get; init; } = 1;
         public bool IsVolturaAir { get; init; }
         public Action? OnDiscover { get; set; }
         public Action? OnCapture { get; set; }
@@ -472,20 +515,20 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
             DiscoveryCount++;
             LastIncludeVolturaAir = includeVolturaAir;
             OnDiscover?.Invoke();
-            return new(true, "accepted", "Open applications loaded.", [
+            var windows = Enumerable.Range(0, WindowCount).Select(index =>
                 new AppsWindowSnapshot(
-                    new nint(1234),
+                    new nint(1234 + index),
                     41,
                     42,
-                    new nint(43),
+                    new nint(43 + index),
                     Title,
                     "Notepad",
-                    true,
+                    index == 0,
                     false,
                     true,
                     true,
-                    IsVolturaAir)
-            ]);
+                    IsVolturaAir));
+            return new(true, "accepted", "Open applications loaded.", [.. windows]);
         }
 
         public AppsWindowActionResult Activate(AppsWindowSnapshot window, bool includeVolturaAir)
@@ -572,6 +615,7 @@ public sealed class WebHostAppsTests : WebHostServiceTestBase
         }
 
         public ValueTask ReceiveAsync(byte[] record) => _received.Writer.WriteAsync(record);
+        public void FinishRequests() => _received.Writer.Complete();
 
         public async ValueTask DisposeAsync()
         {

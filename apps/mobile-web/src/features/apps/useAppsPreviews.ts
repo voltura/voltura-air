@@ -76,7 +76,9 @@ export function useAppsPreviews({
   const pairedRef = useRef(state === "paired");
   const pageHiddenRef = useRef(false);
   const [previewChannelVersion, setPreviewChannelVersion] = useState(0);
+  const [previewConnectionUnavailable, setPreviewConnectionUnavailable] = useState(false);
   const hasPreviewAccess = state === "paired" && capability.canUse && capability.previewAvailable;
+  const hasEligibleWindows = windows.some((window) => window.previewSupported);
   const [previousPreviewAccess, setPreviousPreviewAccess] = useState(hasPreviewAccess);
 
   if (previousPreviewAccess !== hasPreviewAccess) {
@@ -102,7 +104,7 @@ export function useAppsPreviews({
 
   const clearPreviewResources = useCallback(() => {
     window.clearTimeout(previewRequestTimeoutRef.current);
-    for (const url of new Set(previewUrlsRef.current.values())) {
+    for (const url of previewUrlsRef.current.values()) {
       URL.revokeObjectURL(url);
     }
     for (const [url, timeout] of retiringPreviewUrlsRef.current) {
@@ -125,30 +127,13 @@ export function useAppsPreviews({
   }, [clearPreviewResources]);
 
   const reconcilePreviewUrls = useCallback(
-    (
-      nextWindowIds: Iterable<string>,
-      remap?: { sourceWindowId: string; targetWindowId: string },
-    ) => {
-      const allowedWindowIds = new Set(nextWindowIds);
+    (eligibleWindowIds: Iterable<string>, refreshRetained = false) => {
+      const allowedWindowIds = new Set(eligibleWindowIds);
       const nextUrls = new Map<string, string>();
       for (const [windowId, url] of previewUrlsRef.current) {
         if (allowedWindowIds.has(windowId)) {
           nextUrls.set(windowId, url);
-        }
-      }
-      if (
-        remap &&
-        allowedWindowIds.has(remap.targetWindowId) &&
-        !nextUrls.has(remap.targetWindowId)
-      ) {
-        const remappedUrl = previewUrlsRef.current.get(remap.sourceWindowId);
-        if (remappedUrl) {
-          nextUrls.set(remap.targetWindowId, remappedUrl);
-        }
-      }
-      const retainedUrls = new Set(nextUrls.values());
-      for (const url of previewUrlsRef.current.values()) {
-        if (!retainedUrls.has(url)) {
+        } else {
           URL.revokeObjectURL(url);
         }
       }
@@ -160,9 +145,9 @@ export function useAppsPreviews({
       window.clearTimeout(previewRequestTimeoutRef.current);
       lastPreviewRequestRef.current = "";
       requestedWindowIdsRef.current.clear();
-      refreshWindowIdsRef.current = new Set(
-        [...refreshWindowIdsRef.current].filter((windowId) => allowedWindowIds.has(windowId)),
-      );
+      refreshWindowIdsRef.current = refreshRetained
+        ? new Set(nextUrls.keys())
+        : new Set([...refreshWindowIdsRef.current].filter((id) => allowedWindowIds.has(id)));
     },
     [],
   );
@@ -193,7 +178,7 @@ export function useAppsPreviews({
     [],
   );
 
-  const closePreview = useCallback(
+  const releasePreview = useCallback(
     (notifyHost = true) => {
       const previewId = previewIdRef.current;
       previewIdRef.current = null;
@@ -222,6 +207,12 @@ export function useAppsPreviews({
     [send, updatePreviewState],
   );
 
+  const closePreview = useCallback((notifyHost = true) => {
+    releasePreview(notifyHost);
+    clearPreviewUrls();
+    setPreviewConnectionUnavailable(true);
+  }, [clearPreviewUrls, releasePreview]);
+
   const completePreviewAnswer = useCallback(
     (result: AppsPreviewAnswerResultMessage) => {
       if (answerOperationRef.current !== result.operationId) {
@@ -237,6 +228,20 @@ export function useAppsPreviews({
     [closePreview, setMessage],
   );
 
+  const watchPreviewProgress = useCallback(() => {
+    window.clearTimeout(previewRequestTimeoutRef.current);
+    const pending = [...requestedWindowIdsRef.current].filter(
+      (id) => previewStatesRef.current.get(id) === "loading",
+    );
+    if (pending.length > 0) {
+      previewRequestTimeoutRef.current = window.setTimeout(() => {
+        // A later window in the sequential batch can still start with a valid header.
+        assemblerRef.current.discardAll();
+        updatePreviewState(pending, "unavailable");
+      }, previewRequestTimeoutMs);
+    }
+  }, [updatePreviewState]);
+
   const requestVisiblePreviews = useCallback(() => {
     const previewChannel = channelRef.current;
     if (
@@ -247,26 +252,24 @@ export function useAppsPreviews({
     ) {
       return;
     }
-    const ids = [selectedIndex - 1, selectedIndex, selectedIndex + 1]
-      .map((index) => windows[index])
-      .filter((window): window is AppsWindowSummary =>
-        Boolean(
-          window?.previewSupported &&
-          (!previewUrlsRef.current.has(window.windowId) ||
-            refreshWindowIdsRef.current.has(window.windowId)),
-        ),
-      )
+    const cardCount = windows.length + 1; // Includes the launcher card.
+    const visibleIds = [selectedIndex, selectedIndex - 1, selectedIndex + 1]
+      .map((index) => windows[(index + cardCount) % cardCount])
+      .filter((window): window is AppsWindowSummary => Boolean(window?.previewSupported))
       .map((window) => window.windowId);
+    const requestKey = `${revision}:${previewRefreshVersion}:${visibleIds.join(",")}`;
+    if (lastPreviewRequestRef.current === requestKey) {
+      return;
+    }
+    lastPreviewRequestRef.current = requestKey;
+    const ids = [...new Set(visibleIds)].filter(
+      (id) => !previewUrlsRef.current.has(id) || refreshWindowIdsRef.current.has(id),
+    );
     if (ids.length === 0) {
       window.clearTimeout(previewRequestTimeoutRef.current);
       updatePreviewState(requestedWindowIdsRef.current, null);
       requestedWindowIdsRef.current.clear();
       assemblerRef.current.discardAll();
-      lastPreviewRequestRef.current = "";
-      return;
-    }
-    const requestKey = `${revision}:${previewRefreshVersion}:${ids.join(",")}`;
-    if (lastPreviewRequestRef.current === requestKey) {
       return;
     }
     try {
@@ -279,18 +282,14 @@ export function useAppsPreviews({
       updatePreviewState(retiredIds, null);
       requestedWindowIdsRef.current = nextIds;
       previewChannel.send(createAppsPreviewRequest(revision, ids));
-      lastPreviewRequestRef.current = requestKey;
       updatePreviewState(ids, "loading");
-      previewRequestTimeoutRef.current = window.setTimeout(() => {
-        assemblerRef.current.discardAll();
-        requestedWindowIdsRef.current.clear();
-        updatePreviewState(
-          ids.filter((id) => previewStatesRef.current.get(id) === "loading"),
-          "unavailable",
-        );
-      }, previewRequestTimeoutMs);
+      watchPreviewProgress();
     } catch {
-      closePreview();
+      queueMicrotask(() => {
+        if (channelRef.current === previewChannel) {
+          closePreview();
+        }
+      });
     }
   }, [
     capability.previewAvailable,
@@ -300,6 +299,7 @@ export function useAppsPreviews({
     revision,
     selectedIndex,
     updatePreviewState,
+    watchPreviewProgress,
     windows,
   ]);
 
@@ -331,11 +331,15 @@ export function useAppsPreviews({
           ),
         )
       ) {
+        if (!peerRef.current) {
+          setPreviewConnectionUnavailable(true);
+        }
         setMessage("The Apps preview identity signature was invalid.");
         return;
       }
 
-      closePreview();
+      releasePreview();
+      setPreviewConnectionUnavailable(false);
       let peer: RTCPeerConnection | null = null;
       try {
         const relay = activePc.transportMode === "relay";
@@ -414,28 +418,38 @@ export function useAppsPreviews({
               closePreview();
               return;
             }
-            const assembled = assemblerRef.current.accept(
-              record,
-              requestedWindowIdsRef.current.has(record.windowId),
-            );
+            const requested = requestedWindowIdsRef.current.has(record.windowId);
+            const assembled = assemblerRef.current.accept(record, requested);
             if (assembled === null) {
               closePreview();
               return;
             }
             if (!assembled) {
-              return;
-            }
-            if (assembled.kind === "unavailable") {
-              refreshWindowIdsRef.current.delete(assembled.windowId);
-              updatePreviewState([assembled.windowId], "unavailable");
+              if (requested) {
+                if (record.kind === "header") {
+                  updatePreviewState([record.windowId], "loading");
+                }
+                watchPreviewProgress();
+              }
               return;
             }
             refreshWindowIdsRef.current.delete(assembled.windowId);
-            updatePreviewState([assembled.windowId], null);
-            const nextUrl = URL.createObjectURL(assembled.blob);
             const previousUrl = previewUrlsRef.current.get(assembled.windowId);
+            if (assembled.kind === "unavailable") {
+              if (previousUrl) {
+                previewUrlsRef.current.delete(assembled.windowId);
+                URL.revokeObjectURL(previousUrl);
+                setPreviewUrls(new Map(previewUrlsRef.current));
+              }
+              updatePreviewState([assembled.windowId], "unavailable");
+              watchPreviewProgress();
+              return;
+            }
+            updatePreviewState([assembled.windowId], null);
+            watchPreviewProgress();
+            const nextUrl = URL.createObjectURL(assembled.blob);
             previewUrlsRef.current.set(assembled.windowId, nextUrl);
-            if (previousUrl && ![...previewUrlsRef.current.values()].includes(previousUrl)) {
+            if (previousUrl) {
               retirePreviewUrl(previousUrl);
             }
             setPreviewUrls(new Map(previewUrlsRef.current));
@@ -508,7 +522,9 @@ export function useAppsPreviews({
       send,
       setMessage,
       retirePreviewUrl,
+      releasePreview,
       updatePreviewState,
+      watchPreviewProgress,
     ],
   );
 
@@ -519,16 +535,33 @@ export function useAppsPreviews({
   }, [requestVisiblePreviews]);
 
   useEffect(() => {
+    if (
+      !revision || !hasPreviewAccess || !hasEligibleWindows ||
+      peerRef.current || previewConnectionUnavailable
+    ) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      if (!peerRef.current) {
+        setPreviewConnectionUnavailable(true);
+      }
+    }, previewSetupTimeoutMs);
+    return () => window.clearTimeout(timeout);
+  }, [
+    hasEligibleWindows, hasPreviewAccess, previewChannelVersion, previewConnectionUnavailable, revision,
+  ]);
+
+  useEffect(() => {
     if (hasPreviewAccess) {
       return;
     }
-    closePreview();
+    releasePreview();
     clearPreviewResources();
-  }, [hasPreviewAccess, clearPreviewResources, closePreview]);
+  }, [hasPreviewAccess, clearPreviewResources, releasePreview]);
 
   useEffect(() => {
     const stopPreviews = () => {
-      closePreview();
+      releasePreview();
       clearPreviewUrls();
     };
     const visibilityChange = () => {
@@ -551,14 +584,14 @@ export function useAppsPreviews({
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [clearPreviewUrls, closePreview]);
+  }, [clearPreviewUrls, releasePreview]);
 
   useEffect(
     () => () => {
-      closePreview();
+      releasePreview();
       clearPreviewResources();
     },
-    [clearPreviewResources, closePreview],
+    [clearPreviewResources, releasePreview],
   );
 
   return {
@@ -567,6 +600,7 @@ export function useAppsPreviews({
     closePreview,
     completePreviewAnswer,
     ownsPreview,
+    previewConnectionUnavailable,
     previewStates,
     previewUrls,
     reconcilePreviewUrls,

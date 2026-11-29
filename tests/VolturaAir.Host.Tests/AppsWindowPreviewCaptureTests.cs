@@ -15,22 +15,22 @@ public sealed partial class AppsWindowPreviewCaptureTests
     public void PreviewPreservesRgbPixelsWrittenByGdi()
     {
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
-            TestContext.Current.CancellationToken,
-            (_, target, _) => PatBlt(target, 0, 0, WindowSize.Width / 2, WindowSize.Height, Whiteness));
+            _ => true,
+            (_, target, _) => PatBlt(target, 0, 0, ClientSize.Width / 2, ClientSize.Height, Whiteness), TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
         using var image = new MemoryStream(Assert.IsType<byte[]>(result.Content));
         using var bitmap = new Bitmap(image);
         Assert.True(bitmap.GetPixel(20, 60).R > 245);
-        Assert.True(bitmap.GetPixel(180, 60).R < 10);
+        Assert.True(bitmap.GetPixel(140, 60).R < 10);
     }
 
     [Fact]
     public void PreviewAcceptsAUniformWindowWhenItDiffersFromTheClearedCaptureSurface()
     {
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
-            TestContext.Current.CancellationToken,
-            (_, target, _) => PatBlt(target, 0, 0, WindowSize.Width, WindowSize.Height, Whiteness));
+            _ => true,
+            (_, target, _) => PatBlt(target, 0, 0, ClientSize.Width, ClientSize.Height, Whiteness), TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
     }
@@ -40,52 +40,103 @@ public sealed partial class AppsWindowPreviewCaptureTests
     {
         var flags = new List<uint>();
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, new Size(8192, 8192), ClientSize,
-            TestContext.Current.CancellationToken,
+            _ => true,
             (_, target, flag) =>
             {
                 flags.Add(flag);
                 return PatBlt(target, 0, 0, ClientSize.Width, ClientSize.Height, Whiteness);
-            });
+            }, TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
         Assert.Equal([3u], flags);
     }
 
-    [Fact]
-    public void PreviewUsesClientAreaWhenBothWholeWindowAttemptsAreBlank()
+    [Theory]
+    [InlineData(3u)]
+    [InlineData(1u)]
+    public void ClientContentIsPreferredToAWindowThatPrintsOnlyItsTitleBar(uint workingClientFlag)
     {
         var flags = new List<uint>();
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
-            TestContext.Current.CancellationToken,
+            _ => true,
             (_, target, flag) =>
             {
                 flags.Add(flag);
-                return flag == 3
-                    ? PatBlt(target, 0, 0, ClientSize.Width / 2, ClientSize.Height, Whiteness)
-                    : PatBlt(target, 0, 0, WindowSize.Width / 2, WindowSize.Height, Blackness);
-            });
+                return flag == workingClientFlag
+                    ? PatBlt(target, 42, 55, 15, 15, Whiteness)
+                    : flag is 2 or 0 && PatBlt(target, 0, 0, WindowSize.Width, 10, Whiteness);
+            }, TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
         Assert.Equal(ClientSize.Width, result.Width);
         Assert.Equal(ClientSize.Height, result.Height);
-        Assert.Equal([2u, 0u, 3u], flags);
+        Assert.Equal(workingClientFlag, flags[^1]);
+        Assert.All(flags, flag => Assert.True(flag is 3 or 1));
+        using var image = new MemoryStream(Assert.IsType<byte[]>(result.Content));
+        using var bitmap = new Bitmap(image);
+        Assert.True(bitmap.GetPixel(49, 62).R > 230);
     }
 
     [Fact]
-    public void PreviewRejectsBlankClientAreaAfterFailedWholeWindowAttempts()
+    public void PreviewRejectsAllBlankOrUnavailableCaptureModes()
     {
         var flags = new List<uint>();
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
-            TestContext.Current.CancellationToken,
-            (_, _, flag) =>
+            _ => true,
+            (_, target, flag) =>
             {
                 flags.Add(flag);
-                return flag == 3;
-            });
+                return flag == 3 && PatBlt(target, 0, 0, ClientSize.Width, ClientSize.Height, Blackness);
+            }, TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);
         Assert.Null(result.Content);
-        Assert.Equal([2u, 0u, 3u], flags);
+        Assert.Equal([3u, 1u, 2u, 0u], flags);
+    }
+
+    [Theory]
+    [InlineData(2u)]
+    [InlineData(1u)]
+    [InlineData(0u)]
+    public void FramedAndLegacyCaptureModesCanStillSupplyThePreview(uint supportedFlag)
+    {
+        var flags = new List<uint>();
+        var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
+            _ => true,
+            (_, target, flag) =>
+            {
+                flags.Add(flag);
+                return flag == supportedFlag && PatBlt(target, 0, 0, 10, 10, Whiteness);
+            }, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(supportedFlag, flags[^1]);
+        Size expectedSize = supportedFlag == 1 ? ClientSize : WindowSize;
+        Assert.Equal(expectedSize, new Size(result.Width, result.Height));
+    }
+
+    [Fact]
+    public void PreviewRecognizesSparsePixelsBetweenTheOldProbePoints()
+    {
+        var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
+            _ => true,
+            (_, target, _) => PatBlt(target, 2, 2, 8, 6, Whiteness), TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        using var image = new MemoryStream(Assert.IsType<byte[]>(result.Content));
+        using var bitmap = new Bitmap(image);
+        Assert.True(bitmap.GetPixel(5, 4).R > 230);
+    }
+
+    [Fact]
+    public void UnresponsiveWindowIsSkippedBeforePrinting()
+    {
+        var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
+            _ => false,
+            (_, _, _) => throw new InvalidOperationException("Print must not run."), TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Content);
     }
 
     [Fact]
@@ -94,18 +145,18 @@ public sealed partial class AppsWindowPreviewCaptureTests
         using var cancellation = new CancellationTokenSource();
         var flags = new List<uint>();
         Assert.ThrowsAny<OperationCanceledException>(() => AppsWindowPreviewCapture.Capture(
-            nint.Zero, WindowSize, ClientSize, cancellation.Token,
+            nint.Zero, WindowSize, ClientSize, _ => true,
             (_, _, flag) =>
             {
                 flags.Add(flag);
                 cancellation.Cancel();
                 return false;
-            }));
+            }, cancellation.Token));
 
-        Assert.Equal([2u], flags);
+        Assert.Equal([3u], flags);
         Assert.True(AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,
-            TestContext.Current.CancellationToken,
-            (_, target, _) => PatBlt(target, 0, 0, WindowSize.Width / 2, WindowSize.Height, Whiteness)).Succeeded);
+            _ => true,
+            (_, target, _) => PatBlt(target, 0, 0, WindowSize.Width / 2, WindowSize.Height, Whiteness), TestContext.Current.CancellationToken).Succeeded);
     }
 
     [LibraryImport("gdi32.dll")]

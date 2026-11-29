@@ -9,6 +9,9 @@ internal static class AppsWindowPreviewCapture
 {
     private const uint PrintWindowClientOnly = 0x00000001;
     private const uint PrintWindowRenderFullContent = 0x00000002;
+    private const uint WindowMessageNull = 0;
+    private const uint AbortIfHung = 0x0002;
+    private const uint ErrorOnExit = 0x0020;
     private static readonly ImageCodecInfo JpegEncoder = ImageCodecInfo.GetImageEncoders()
         .Single(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
 
@@ -16,40 +19,54 @@ internal static class AppsWindowPreviewCapture
         nint windowHandle,
         Size windowSize,
         Size clientSize,
-        CancellationToken cancellationToken,
-        Func<nint, nint, uint, bool>? printWindow = null)
+        CancellationToken cancellationToken) =>
+        Capture(windowHandle, windowSize, clientSize,
+            handle => AppsWindowNativeMethods.SendMessageTimeout(handle, WindowMessageNull, 0, 0,
+                AbortIfHung | ErrorOnExit, 200, out _) != 0,
+            AppsWindowNativeMethods.PrintWindow, cancellationToken);
+
+    internal static AppsPreviewCaptureResult Capture(
+        nint windowHandle,
+        Size windowSize,
+        Size clientSize,
+        Func<nint, bool> isResponsive,
+        Func<nint, nint, uint, bool> printWindow,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        printWindow ??= AppsWindowNativeMethods.PrintWindow;
-        try
+        if (!isResponsive(windowHandle))
         {
-            if (IsSupportedSize(windowSize))
-            {
-                using var source = new Bitmap(windowSize.Width, windowSize.Height, PixelFormat.Format32bppRgb);
-                if (TryPrintWindow(windowHandle, source, PrintWindowRenderFullContent, printWindow, cancellationToken) ||
-                    TryPrintWindow(windowHandle, source, flags: 0, printWindow, cancellationToken))
-                {
-                    return EncodePreview(source, cancellationToken);
-                }
-            }
-
-            if (IsSupportedSize(clientSize))
-            {
-                // Match Chromium's DirectComposition snapshot path when the full-window capture yields no image.
-                using var client = new Bitmap(clientSize.Width, clientSize.Height, PixelFormat.Format32bppRgb);
-                if (TryPrintWindow(
-                        windowHandle, client, PrintWindowClientOnly | PrintWindowRenderFullContent, printWindow, cancellationToken))
-                {
-                    return EncodePreview(client, cancellationToken);
-                }
-            }
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException or ExternalException or Win32Exception or OverflowException)
-        {
+            return new(false, null, 0, 0);
         }
 
-        return new(false, null, 0, 0);
+        // Chromium's compositor snapshot path draws the client area. A framed print can
+        // succeed with just a title bar, hiding an otherwise available client image.
+        return TryCapture(clientSize, PrintWindowClientOnly | PrintWindowRenderFullContent)
+            ?? TryCapture(clientSize, PrintWindowClientOnly)
+            ?? TryCapture(windowSize, PrintWindowRenderFullContent)
+            ?? TryCapture(windowSize, flags: 0)
+            ?? new(false, null, 0, 0);
+
+        AppsPreviewCaptureResult? TryCapture(Size size, uint flags)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsSupportedSize(size))
+            {
+                return null;
+            }
+            try
+            {
+                using var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppRgb);
+                return TryPrintWindow(windowHandle, bitmap, flags, printWindow, cancellationToken)
+                    ? EncodePreview(bitmap, cancellationToken)
+                    : null;
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException or ExternalException or Win32Exception or OverflowException)
+            {
+                return null;
+            }
+        }
     }
 
     private static bool IsSupportedSize(Size size) =>
@@ -126,22 +143,30 @@ internal static class AppsWindowPreviewCapture
         return captured && !LooksBlank(bitmap);
     }
 
-    private static bool LooksBlank(Bitmap bitmap)
+    private static unsafe bool LooksBlank(Bitmap bitmap)
     {
-        int cleared = Color.Black.ToArgb();
-        for (int y = 1; y <= 7; y++)
+        var area = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
         {
-            for (int x = 1; x <= 9; x++)
+            for (int y = 0; y < area.Height; y++)
             {
-                Color candidate = bitmap.GetPixel(bitmap.Width * x / 10, bitmap.Height * y / 8);
-                if (candidate.ToArgb() != cleared)
+                var row = new ReadOnlySpan<uint>((data.Scan0 + y * data.Stride).ToPointer(), area.Width);
+                foreach (uint pixel in row)
                 {
-                    return false;
+                    // GDI may leave the reserved fourth byte unchanged or clear it.
+                    if ((pixel & 0x00ffffffu) != 0)
+                    {
+                        return false;
+                    }
                 }
             }
+            return true;
         }
-
-        return true;
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
     }
 
     private static Size ScaleInside(int width, int height, int maximumWidth, int maximumHeight)

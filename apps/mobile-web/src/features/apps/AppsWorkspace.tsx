@@ -41,7 +41,7 @@ interface Props {
   supportsRemoteLaunch: boolean;
 }
 
-const initialPreviewWaitMs = 2_500;
+const initialPreviewWaitMs = 180;
 
 function findNearestCarouselCard(carousel: HTMLElement) {
   const center = carousel.scrollLeft + carousel.clientWidth / 2;
@@ -148,7 +148,7 @@ export function AppsWorkspace({
   const scrollSelectionSuppressedRef = useRef(false);
   const selectedIndexRef = useRef(selectedIndex);
   const hasCompletedInitialListRef = useRef(false);
-  const listOperationRef = useRef<string | null>(null);
+  const listOperationRef = useRef<{ operationId: string; manualRefresh: boolean } | null>(null);
   const pageHiddenRef = useRef(false);
   const listTimeoutRef = useRef<number | undefined>(undefined);
   const actionTimeoutRef = useRef<number | undefined>(undefined);
@@ -160,7 +160,7 @@ export function AppsWorkspace({
   } | null>(null);
   const launchedActionRef = useRef<string | null>(null);
   const isListOperationPending = useCallback(
-    (operationId: string) => listOperationRef.current === operationId,
+    (operationId: string) => listOperationRef.current?.operationId === operationId,
     [],
   );
   const {
@@ -169,6 +169,7 @@ export function AppsWorkspace({
     closePreview,
     completePreviewAnswer,
     ownsPreview,
+    previewConnectionUnavailable,
     previewStates,
     previewUrls,
     reconcilePreviewUrls,
@@ -189,6 +190,7 @@ export function AppsWorkspace({
   const initialPreviewPending = Boolean(
     revision &&
     capability.previewAvailable &&
+    !previewConnectionUnavailable &&
     initialSelectedWindow?.previewSupported &&
     !previewUrls.has(initialSelectedWindow.windowId) &&
     previewStates.get(initialSelectedWindow.windowId) !== "unavailable",
@@ -251,10 +253,10 @@ export function AppsWorkspace({
       }
       const operationId = createLocalId();
       const isManualRefresh = !quiet && hasCompletedInitialListRef.current;
-      listOperationRef.current = operationId;
+      listOperationRef.current = { operationId, manualRefresh: isManualRefresh };
       window.clearTimeout(listTimeoutRef.current);
       const failList = (message: string) => {
-        if (listOperationRef.current !== operationId) {
+        if (listOperationRef.current?.operationId !== operationId) {
           return;
         }
         window.clearTimeout(listTimeoutRef.current);
@@ -286,7 +288,8 @@ export function AppsWorkspace({
 
   const handleListResult = useCallback(
     (result: AppsListResultMessage) => {
-      if (listOperationRef.current !== result.operationId) {
+      const operation = listOperationRef.current;
+      if (operation?.operationId !== result.operationId) {
         return;
       }
       listOperationRef.current = null;
@@ -320,20 +323,15 @@ export function AppsWorkspace({
       setPendingWindowId(null);
       selectedIndexRef.current = resolvedSelectedIndex;
       setSelectedIndex(resolvedSelectedIndex);
-      const previewTarget = pendingAction?.type === "activate"
-        ? nextWindows[findWindowAfterRefresh(nextWindows, pendingAction.target)]
-        : undefined;
-      reconcilePreviewUrls(
-        nextWindows.map((window) => window.windowId),
-        pendingAction?.target && previewTarget
-          ? {
-              sourceWindowId: pendingAction.target.windowId,
-              targetWindowId: previewTarget.windowId,
-            }
-          : undefined,
-      );
-      if (pendingAction?.type === "activate" && previewTarget?.previewSupported) {
-        refreshPreview(previewTarget.windowId);
+      const eligibleIds = nextWindows
+        .filter((window) => window.previewSupported)
+        .map((window) => window.windowId);
+      reconcilePreviewUrls(eligibleIds, operation.manualRefresh);
+      if (
+        pendingAction?.type === "activate" &&
+        eligibleIds.includes(pendingAction.target.windowId)
+      ) {
+        refreshPreview(pendingAction.target.windowId);
       }
       if (pendingAction?.type === "close") {
         const stillOpen = nextWindows.some(
@@ -868,10 +866,11 @@ export function AppsWorkspace({
                       onClose={() => runWindowAction("close", window)}
                       onSelect={() => scrollToIndex(logicalIndex)}
                       previewState={
-                        previewStates.get(window.windowId) ??
-                        (capability.previewAvailable && window.previewSupported
-                          ? "loading"
-                          : "unavailable")
+                        capability.previewAvailable &&
+                        window.previewSupported &&
+                        !previewConnectionUnavailable
+                          ? (previewStates.get(window.windowId) ?? "loading")
+                          : "unavailable"
                       }
                       previewUrl={previewUrls.get(window.windowId)}
                       selected={!loopClone && selectedIndex === logicalIndex}

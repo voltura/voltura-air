@@ -6,6 +6,15 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.3
+
+- Apps opens the carousel sooner and loads the selected window's preview first,
+  including after a quick swipe. Refresh updates each visible card with an image
+  from the same window.
+- Windows capture now tries the app's content area first and recognizes sparse
+  text on dark backgrounds. This improves previews for Chrome, Codex, and other
+  apps that can return a blank image or just a title bar.
+
 ## v1.6.2
 
 - The mobile controller loads a smaller startup bundle. The installed app can

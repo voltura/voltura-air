@@ -1578,8 +1578,9 @@ Offsets are exact and sequential. Invalid records close the preview peer.
 Listing occurs once on Apps entry and once after explicit refresh, activate,
 close, successful approved-app launch, or return from browser background; there
 is no polling or proactive push. Preview requests cover only the centered card
-and immediate neighbors. The Apps peer's bounded inbound request slot keeps the
-newest request when rapid deck changes outpace sequential capture.
+and immediate neighbors, in priority order with the centered window first.
+Between complete images the host checks the Apps peer's bounded inbound request
+slot. A newer request supersedes the remaining IDs in the previous batch.
 The host performs no discovery or capture and owns no Apps preview peer while
 the tool is closed. IDs, maps, captures, encoded bytes, browser assembly buffers,
 and object URLs are transient and excluded from persistence, logs, and telemetry.

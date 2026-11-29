@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppsPreviewOfferMessage, ClientMessage } from "../../foundation/protocol/messages";
+import { PreviewChannel, PreviewPeer } from "./appsPreviewTestPeer";
 import { useAppsPreviews } from "./useAppsPreviews";
 
 vi.mock("../../foundation/connection/pairingCredentials", () => ({
@@ -143,6 +144,67 @@ describe("Apps preview lifetime", () => {
     expect(channel.send).toHaveBeenCalledOnce();
   });
 
+  it("requests the centered app first and both visible neighbors of the launcher", async () => {
+    const { result, rerender } = setup(true, 6, 4);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    expect(channel.lastRequestedIds()).toEqual([4, 3, 5].map(previewWindowId));
+    rerender({ previewAvailable: true, selectedIndex: 6 });
+    expect(channel.lastRequestedIds()).toEqual([5, 0].map(previewWindowId));
+  });
+
+  it("keeps a progressing image and accepts the next visible image after an idle timeout", async () => {
+    vi.useFakeTimers();
+    const createObjectURL = vi.fn().mockReturnValueOnce("blob:center").mockReturnValueOnce("blob:neighbor");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const { result } = setup(true, 4, 2);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    const center = previewWindowId(2);
+    const neighbor = previewWindowId(1);
+    act(() => peers[0]!.deliver(channel));
+    act(() => {
+      vi.advanceTimersByTime(9_000);
+      channel.deliverImageHeader(center, 2);
+      vi.advanceTimersByTime(9_000);
+      channel.deliverImageData(center);
+      vi.advanceTimersByTime(9_000);
+      channel.deliverImageData(center, 1);
+    });
+    expect(result.current.previewUrls.get(center)).toBe("blob:center");
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(result.current.previewStates.get(neighbor)).toBe("unavailable");
+    act(() => {
+      channel.deliverImageHeader(neighbor);
+      channel.deliverImageData(neighbor);
+    });
+    expect(result.current.previewUrls.get(neighbor)).toBe("blob:neighbor");
+    expect(channel.send).toHaveBeenCalledOnce();
+  });
+
+  it("settles cards with no host offer and recovers when an offer arrives", async () => {
+    vi.useFakeTimers();
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:preview", revokeObjectURL });
+    const { result } = setup(true);
+    act(() => { vi.advanceTimersByTime(15_000); });
+    expect(result.current.previewConnectionUnavailable).toBe(true);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    expect(result.current.previewConnectionUnavailable).toBe(false);
+    expect(channel.send).toHaveBeenCalledOnce();
+    act(() => {
+      channel.deliverImageHeader(previewWindowId(0));
+      channel.deliverImageData(previewWindowId(0));
+    });
+    act(() => { channel.dispatchEvent(new Event("close")); });
+    expect(result.current.previewConnectionUnavailable).toBe(true);
+    expect(result.current.previewUrls.size).toBe(0);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
   it("drops incomplete image bytes when their capture request expires", async () => {
     vi.useFakeTimers();
     const createObjectURL = vi.fn();
@@ -231,33 +293,25 @@ describe("Apps preview lifetime", () => {
     },
   );
 
-  it("does not revoke a remapped image still retained by another card", async () => {
-    vi.useFakeTimers();
-    const createObjectURL = vi.fn().mockReturnValueOnce("blob:old").mockReturnValueOnce("blob:new");
+  it("revokes a displayed image when Windows reports that its refresh is unavailable", async () => {
+    const createObjectURL = vi.fn(() => "blob:old");
     const revokeObjectURL = vi.fn();
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
-    const { result } = setup(true, 2);
+    const { result } = setup(true);
     await act(() => result.current.acceptPreviewOffer(offer));
     const channel = new PreviewChannel();
     act(() => peers[0]!.deliver(channel));
     const source = previewWindowId(0);
-    const alias = previewWindowId(1);
-    const deliver = () => {
+    act(() => {
       channel.deliverImageHeader(source);
       channel.deliverImageData(source);
-    };
-    act(deliver);
-    act(() => {
-      result.current.reconcilePreviewUrls([source, alias], { sourceWindowId: source, targetWindowId: alias });
-      result.current.refreshPreview(source);
     });
-    act(deliver);
-    act(() => {
-      vi.advanceTimersByTime(5_001);
-    });
-    expect(result.current.previewUrls.get(source)).toBe("blob:new");
-    expect(result.current.previewUrls.get(alias)).toBe("blob:old");
-    expect(revokeObjectURL).not.toHaveBeenCalled();
+    act(() => result.current.refreshPreview(source));
+    expect(result.current.previewUrls.get(source)).toBe("blob:old");
+    act(() => channel.deliverImageHeader(source, 0));
+    expect(result.current.previewUrls.has(source)).toBe(false);
+    expect(result.current.previewStates.get(source)).toBe("unavailable");
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:old");
   });
 
   it("ignores an answer failure from a replaced preview", async () => {
@@ -439,51 +493,4 @@ function setup(withWindow = false, windowCount = 1, defaultSelectedIndex = 0) {
       { initialProps: { previewAvailable: true } },
     ),
   };
-}
-
-class PreviewChannel extends EventTarget {
-  readonly label = "voltura-apps-preview";
-  readonly close = vi.fn();
-  readonly readyState = "open";
-  readonly send = vi.fn();
-
-  deliverImageHeader(windowId: string, size = 1) {
-    const header = new Uint8Array(43);
-    header[0] = 0x12;
-    header.set(new TextEncoder().encode(windowId), 1);
-    header[33] = 1;
-    const view = new DataView(header.buffer);
-    view.setUint16(34, 2);
-    view.setUint16(36, 2);
-    view.setUint32(38, size);
-    header[42] = 1;
-    this.dispatchEvent(new MessageEvent("message", { data: header.buffer }));
-  }
-
-  deliverImageData(windowId: string, offset = 0) {
-    const data = new Uint8Array(38);
-    data[0] = 0x13;
-    data.set(new TextEncoder().encode(windowId), 1);
-    new DataView(data.buffer).setUint32(33, offset);
-    data[37] = 1;
-    this.dispatchEvent(new MessageEvent("message", { data: data.buffer }));
-  }
-}
-
-class PreviewPeer extends EventTarget {
-  connectionState: RTCPeerConnectionState = "connecting";
-  localDescription: RTCSessionDescriptionInit | null = null;
-  readonly close = vi.fn();
-  readonly setRemoteDescription = vi.fn(() => Promise.resolve());
-  readonly createAnswer = vi.fn(() => Promise.resolve({ type: "answer" as const, sdp: "answer" }));
-  readonly setLocalDescription = vi.fn((description: RTCSessionDescriptionInit) => {
-    this.localDescription = description;
-    return Promise.resolve();
-  });
-
-  deliver(channel: PreviewChannel) {
-    const event = new Event("datachannel");
-    Object.defineProperty(event, "channel", { value: channel });
-    this.dispatchEvent(event);
-  }
 }

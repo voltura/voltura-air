@@ -6,7 +6,7 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
-## v1.6.5
+## v1.6.6
 
 - View PC screen adds fullscreen Enter, Copy, and Paste buttons at the bottom in
   portrait and landscape. Copy and Paste use the Windows clipboard. The buttons

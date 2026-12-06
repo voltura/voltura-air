@@ -147,7 +147,7 @@
         </article>
         <article>
           <h2>Control from another computer</h2>
-          <p>View one selected Windows display and its system sound live, then use any browser with a mouse or trackpad and physical keyboard to click, drag, scroll, and type directly on it. Sound starts muted on every connection.</p>
+          <p>View one selected Windows display and its system sound live, then use any browser with a mouse or trackpad and physical keyboard to click, drag, scroll, and type directly on it. Fullscreen includes touch controls for Enter, Copy, and Paste on the PC. Sound starts muted on every connection.</p>
         </article>
         <article>
           <h2>View PC screen from a touch device</h2>

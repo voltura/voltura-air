@@ -9,6 +9,9 @@ import {
 } from "react";
 import {
   ChevronLeft,
+  ClipboardPaste,
+  Copy,
+  CornerDownLeft,
   Eye,
   EyeOff,
   Camera,
@@ -131,6 +134,11 @@ const stopResponseTimeoutMs = 10_000;
 const disconnectedVideoStatus = "Screen video interrupted. Reconnecting for up to 8 seconds...";
 const unconfirmedStopMessage =
   "The PC could not confirm that screen capture stopped. Reconnect before trying again.";
+const fullscreenKeyboardActions = [
+  { label: "Enter on PC", key: "Enter", Icon: CornerDownLeft },
+  { label: "Copy on PC", key: "C", modifiers: ["Control"], Icon: Copy },
+  { label: "Paste on PC", key: "V", modifiers: ["Control"], Icon: ClipboardPaste },
+];
 
 export default function ScreenViewWorkspace({
   activePc,
@@ -255,8 +263,11 @@ export default function ScreenViewWorkspace({
   const directMoveFrameRef = useRef<number | undefined>(undefined);
   const directGuidanceTimeoutRef = useRef<number | undefined>(undefined);
   const directWheelRemainderRef = useRef({ dx: 0, dy: 0 });
-  const canUseDirectPointer =
-    viewing && hasFinePointer && state === "paired" && capability.directPointer?.permissionGranted === true;
+  const showFullscreenKeyboardActions = viewing && immersive && controlsVisible;
+  const isZoomed = viewTransform.scale > 1.01;
+  const canUseScreenKeyboard =
+    state === "paired" && capability.directPointer?.permissionGranted === true;
+  const canUseDirectPointer = viewing && hasFinePointer && canUseScreenKeyboard;
   const canSelectDisplay = state === "paired" && capability.canView && (!streaming || viewing);
   const canCaptureScreenshot =
     state === "paired" &&
@@ -2297,72 +2308,10 @@ export default function ScreenViewWorkspace({
             {audioNotice}
           </p>
         )}
-        {viewing && (
-          <div className="screen-view-overlay-actions">
-            <button
-              type="button"
-              className="screen-view-two-finger-mode"
-              hidden={!controlsVisible}
-              onTouchStart={stopScreenGesture}
-              onTouchMove={stopScreenGesture}
-              onTouchEnd={stopScreenGesture}
-              onTouchCancel={stopScreenGesture}
-              onClick={() => {
-                setTwoFingerMode(twoFingerMode === "zoom" ? "scroll" : "zoom");
-              }}
-              aria-label={`Two-finger mode: ${twoFingerMode === "scroll" ? "Scroll" : "Zoom"}. Switch to ${twoFingerMode === "scroll" ? "Zoom" : "Scroll"}`}
-            >
-              {twoFingerMode === "scroll" ? "Scroll" : "Zoom"}
-            </button>
-            {controlsVisible && (
-              <ScreenViewKeyboard
-                key={`${selected}:${connectionEpoch}:${state}:${capability.directPointer?.permissionGranted}`}
-                enabled={state === "paired" && capability.directPointer?.permissionGranted === true}
-                send={send}
-              />
-            )}
-            {capability.directPointer && hasFinePointer && (
-              <button
-                ref={directPointerButtonRef}
-                type="button"
-                className={`screen-view-mouse-mode${directPointerActive ? " active" : ""}`}
-                aria-label="Mouse and keyboard control"
-                aria-pressed={directPointerActive}
-                aria-disabled={!capability.directPointer.permissionGranted}
-                title={
-                  capability.directPointer.permissionGranted
-                    ? "Control the mirrored PC with this mouse and keyboard"
-                    : "Allow Pointer and keyboard for this device on the PC"
-                }
-                onClick={() => {
-                  if (!capability.directPointer?.permissionGranted) {
-                    setStatus("Allow Pointer and keyboard for this device in PC permissions.");
-                    return;
-                  }
-                  if (directPointerActiveRef.current) {
-                    disableDirectPointer();
-                  } else {
-                    enableDirectPointer();
-                  }
-                }}
-              >
-                <Mouse aria-hidden="true" />
-                <Keyboard aria-hidden="true" />
-              </button>
-            )}
-            <AnchoredHint
-              anchorRef={directPointerButtonRef}
-              open={directPointerGuidance}
-              preferredPlacement="above-start"
-            >
-              Mouse and keyboard control the PC. Select this button to stop.
-            </AnchoredHint>
-          </div>
-        )}
         <div
-          className={`screen-view-content${viewTransform.scale > 1.01 ? " zoomed" : ""}`}
+          className={`screen-view-content${isZoomed ? " zoomed" : ""}`}
           style={
-            viewTransform.scale > 1.01
+            isZoomed
               ? {
                   transform: `translate3d(${viewTransform.x}px, ${viewTransform.y}px, 0) scale(${viewTransform.scale})`,
                 }
@@ -2421,71 +2370,178 @@ export default function ScreenViewWorkspace({
             <Play aria-hidden="true" /> Show video
           </button>
         )}
-        {viewTransform.scale > 1.01 && (
-          <button
-            type="button"
-            className="screen-view-zoom-reset"
-            onTouchStart={stopScreenGesture}
-            onTouchMove={stopScreenGesture}
-            onTouchEnd={stopScreenGesture}
-            onTouchCancel={stopScreenGesture}
-            onClick={() => {
-              applyViewTransform(identityScreenViewTransform);
-            }}
-            aria-label="Reset screen zoom"
-          >
-            {viewTransform.scale.toFixed(1)}×
-          </button>
-        )}
-        {(screenshotTransfer.presentation.active ||
-          screenshotTransfer.presentation.readyToSave) && (
-          <div
-            className="screen-view-screenshot-transfer"
-            role="status"
-            onTouchStart={stopScreenGesture}
-            onTouchMove={stopScreenGesture}
-            onTouchEnd={stopScreenGesture}
-            onTouchCancel={stopScreenGesture}
-          >
-            <div>
-              <strong>{screenshotTransfer.presentation.fileName}</strong>
-              <span>{screenshotTransfer.presentation.message}</span>
-            </div>
-            {screenshotTransfer.presentation.active && (
-              <progress max={1} value={screenshotTransfer.presentation.progress} />
-            )}
-            {screenshotTransfer.presentation.readyToSave ? (
-              <div className="screen-view-screenshot-ready-actions">
-                <button type="button" onClick={() => void screenshotTransfer.saveReadyFile()}>
-                  <Share2 aria-hidden="true" /> Save / Share
-                </button>
+        <div className="screen-view-bottom-overlays">
+          {(screenshotTransfer.presentation.active ||
+            screenshotTransfer.presentation.readyToSave) && (
+            <div
+              className="screen-view-screenshot-transfer"
+              role="status"
+              onTouchStart={stopScreenGesture}
+              onTouchMove={stopScreenGesture}
+              onTouchEnd={stopScreenGesture}
+              onTouchCancel={stopScreenGesture}
+            >
+              <div>
+                <strong>{screenshotTransfer.presentation.fileName}</strong>
+                <span>{screenshotTransfer.presentation.message}</span>
+              </div>
+              {screenshotTransfer.presentation.active && (
+                <progress max={1} value={screenshotTransfer.presentation.progress} />
+              )}
+              {screenshotTransfer.presentation.readyToSave ? (
+                <div className="screen-view-screenshot-ready-actions">
+                  <button type="button" onClick={() => void screenshotTransfer.saveReadyFile()}>
+                    <Share2 aria-hidden="true" /> Save / Share
+                  </button>
+                  <button
+                    type="button"
+                    className="screen-view-screenshot-icon-action"
+                    aria-label="Discard screenshot"
+                    title="Discard"
+                    onClick={() => void screenshotTransfer.discardReadyFile()}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
                   className="screen-view-screenshot-icon-action"
-                  aria-label="Discard screenshot"
-                  title="Discard"
-                  onClick={() => void screenshotTransfer.discardReadyFile()}
+                  aria-label="Cancel screenshot transfer"
+                  onClick={screenshotTransfer.cancel}
                 >
                   <X aria-hidden="true" />
                 </button>
+              )}
+            </div>
+          )}
+          <ScreenViewRecordingPanel
+            presentation={recording.presentation}
+            onDiscard={() => void recording.discard()}
+            onSave={() => void recording.saveReadyFile()}
+          />
+          <div className="screen-view-bottom-actions">
+            {viewing && (
+              <div className="screen-view-overlay-actions">
+                <button
+                  type="button"
+                  className="screen-view-two-finger-mode"
+                  hidden={!controlsVisible}
+                  onTouchStart={stopScreenGesture}
+                  onTouchMove={stopScreenGesture}
+                  onTouchEnd={stopScreenGesture}
+                  onTouchCancel={stopScreenGesture}
+                  onClick={() => {
+                    setTwoFingerMode(twoFingerMode === "zoom" ? "scroll" : "zoom");
+                  }}
+                  aria-label={`Two-finger mode: ${twoFingerMode === "scroll" ? "Scroll" : "Zoom"}. Switch to ${twoFingerMode === "scroll" ? "Zoom" : "Scroll"}`}
+                >
+                  {twoFingerMode === "scroll" ? "Scroll" : "Zoom"}
+                </button>
+                {controlsVisible && (
+                  <ScreenViewKeyboard
+                    key={`${selected}:${connectionEpoch}:${state}:${capability.directPointer?.permissionGranted}`}
+                    enabled={canUseScreenKeyboard}
+                    send={send}
+                  />
+                )}
+                {capability.directPointer && hasFinePointer && (
+                  <button
+                    ref={directPointerButtonRef}
+                    type="button"
+                    className={`screen-view-mouse-mode${directPointerActive ? " active" : ""}`}
+                    aria-label="Mouse and keyboard control"
+                    aria-pressed={directPointerActive}
+                    aria-disabled={!capability.directPointer.permissionGranted}
+                    title={
+                      capability.directPointer.permissionGranted
+                        ? "Control the mirrored PC with this mouse and keyboard"
+                        : "Allow Pointer and keyboard for this device on the PC"
+                    }
+                    onClick={() => {
+                      if (!capability.directPointer?.permissionGranted) {
+                        setStatus("Allow Pointer and keyboard for this device in PC permissions.");
+                        return;
+                      }
+                      if (directPointerActiveRef.current) {
+                        disableDirectPointer();
+                      } else {
+                        enableDirectPointer();
+                      }
+                    }}
+                  >
+                    <Mouse aria-hidden="true" />
+                    <Keyboard aria-hidden="true" />
+                  </button>
+                )}
+                <AnchoredHint
+                  anchorRef={directPointerButtonRef}
+                  open={directPointerGuidance}
+                  preferredPlacement="above-start"
+                >
+                  Mouse and keyboard control the PC. Select this button to stop.
+                </AnchoredHint>
               </div>
-            ) : (
-              <button
-                type="button"
-                className="screen-view-screenshot-icon-action"
-                aria-label="Cancel screenshot transfer"
-                onClick={screenshotTransfer.cancel}
-              >
-                <X aria-hidden="true" />
-              </button>
+            )}
+            {(showFullscreenKeyboardActions || isZoomed) && (
+              <div className="screen-view-bottom-right-actions">
+                {showFullscreenKeyboardActions && (
+                  <div
+                    className="screen-view-keyboard-shortcuts"
+                    role="group"
+                    aria-label="PC keyboard shortcuts"
+                    onTouchStart={stopScreenGesture}
+                    onTouchMove={stopScreenGesture}
+                    onTouchEnd={stopScreenGesture}
+                    onTouchCancel={stopScreenGesture}
+                  >
+                    {fullscreenKeyboardActions.map(({ label, key, modifiers, Icon }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={!canUseScreenKeyboard}
+                        aria-label={label}
+                        title={
+                          canUseScreenKeyboard
+                            ? label
+                            : state === "paired"
+                              ? "Allow Pointer and keyboard for this device on the PC"
+                              : "Reconnect to the PC to send keys"
+                        }
+                        onClick={() =>
+                          send({
+                            type: "keyboard.special",
+                            key,
+                            ...(modifiers ? { modifiers } : {}),
+                            inputContext: "screen-view",
+                          })
+                        }
+                      >
+                        <Icon aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {isZoomed && (
+                  <button
+                    type="button"
+                    className="screen-view-zoom-reset"
+                    onTouchStart={stopScreenGesture}
+                    onTouchMove={stopScreenGesture}
+                    onTouchEnd={stopScreenGesture}
+                    onTouchCancel={stopScreenGesture}
+                    onClick={() => {
+                      applyViewTransform(identityScreenViewTransform);
+                    }}
+                    aria-label="Reset screen zoom"
+                  >
+                    {viewTransform.scale.toFixed(1)}×
+                  </button>
+                )}
+              </div>
             )}
           </div>
-        )}
-        <ScreenViewRecordingPanel
-          presentation={recording.presentation}
-          onDiscard={() => void recording.discard()}
-          onSave={() => void recording.saveReadyFile()}
-        />
+        </div>
       </div>
       <div className="screen-view-controls">
         {sources.length > 1 && (

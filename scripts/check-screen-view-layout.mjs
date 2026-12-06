@@ -28,6 +28,7 @@ try {
   }
 
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const cdp = await page.context().newCDPSession(page);
   await page.goto(`http://127.0.0.1:${address.port}/?screenPreview=1&mouseState=active`, {
     waitUntil: "networkidle",
   });
@@ -175,7 +176,54 @@ try {
         dispatch("touchend", []);
       });
       await page.locator(".screen-view-content.zoomed").waitFor({ timeout: 3000 });
+      if (viewport.width > viewport.height) {
+        const right = 47;
+        const bottom = 21;
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { right, bottom } });
+        const zoom = await page.getByRole("button", { name: "Reset screen zoom" }).boundingBox();
+        if (
+          !zoom ||
+          zoom.x + zoom.width > viewport.width - right + 1 ||
+          (fullscreen && zoom.y + zoom.height > viewport.height - bottom + 1)
+        ) {
+          throw new Error(`Zoom reset crosses a landscape safe-area inset, fullscreen=${fullscreen}`);
+        }
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { right: 0, bottom: 0 } });
+      }
       const beforeKeyboard = await geometry();
+      const shortcuts = page.getByRole("group", { name: "PC keyboard shortcuts" });
+      if (fullscreen) {
+        const shortcutsFit = await shortcuts.evaluate((group) => {
+          const stage = group.closest(".screen-view-stage").getBoundingClientRect();
+          const zoom = document.querySelector(".screen-view-zoom-reset").getBoundingClientRect();
+          const left = document.querySelector(".screen-view-overlay-actions").getBoundingClientRect();
+          const bounds = group.getBoundingClientRect();
+          return (
+            bounds.left >= stage.left &&
+            bounds.right <= stage.right &&
+            bounds.bottom <= stage.bottom &&
+            stage.bottom - bounds.bottom <= 9 &&
+            (bounds.left >= left.right || bounds.top >= left.bottom) &&
+            bounds.right <= zoom.left &&
+            [...group.querySelectorAll("button")].every((button) => {
+              const { x, y, width, height } = button.getBoundingClientRect();
+              return (
+                width === 40 &&
+                height === 40 &&
+                button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+              );
+            })
+          );
+        });
+        if (!shortcutsFit || (await shortcuts.getByRole("button").count()) !== 3)
+          throw new Error(`Fullscreen shortcuts do not fit at ${JSON.stringify(viewport)}`);
+        if (output && viewport.width !== 320) {
+          const orientation = viewport.width > viewport.height ? "landscape" : "portrait";
+          await page.screenshot({ path: path.join(output, `fullscreen-${orientation}.png`) });
+        }
+      } else if (await shortcuts.count()) {
+        throw new Error("Keyboard shortcuts are visible outside fullscreen");
+      }
       for (const label of ["Show device keyboard", "Show device numeric keyboard"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
         const input = await page.locator(".screen-view-keyboard-input").evaluate((element) => ({
@@ -213,6 +261,7 @@ try {
       }
       if (await page.getByRole("button", { name: /Two-finger mode:/ }).count())
         throw new Error("Scroll/Zoom remains accessible");
+      if (await shortcuts.count()) throw new Error("Fullscreen shortcuts remain accessible");
       if (output && viewport.width === 390 && !fullscreen)
         await page.screenshot({ path: path.join(output, "controls-hidden.png") });
       if (fullscreen)

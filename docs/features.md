@@ -351,9 +351,12 @@ failure keeps session state without a background retry loop.
   **ABC** and **123** beside **Scroll/Zoom** request the device's text or numeric
   keyboard while staying in the mirror. Input is sent live to the PC under
   **Pointer and keyboard** permission, without a visible local editor or Send step.
-  Both actions follow Hide controls. The hidden input stays inside the fullscreen
-  workspace; opening it does not intentionally resize, scroll, or reposition the
-  mirror or controls, and may cover content. Native keyboard layout and fullscreen
+  Fullscreen also places **Enter**, **Copy**, and **Paste** at the bottom in both
+  orientations. They send Enter, Ctrl+C, and Ctrl+V to the focused Windows app
+  under the same permission. Copy and Paste use the PC clipboard. The fullscreen
+  shortcuts and device-keyboard actions follow Hide controls. The hidden input
+  stays inside the fullscreen workspace. Opening the keyboard may cover content
+  while the mirror and controls keep their layout. Native keyboard layout and fullscreen
   interaction remain browser-controlled. Opening or dismissing the keyboard does
   not reset local mirror zoom or pan. Browsers exposing the keyboard-overlay option
   use it while these controls are available and restore it on cleanup. ABC/123

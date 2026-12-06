@@ -205,8 +205,11 @@ with local sound on and PC volume supported), Sound,
 screenshot, record/stop, and expand/restore actions form one top-right overlay group with
 stable ordering and safe-area offsets; their spacing is owned by that
 composition. A matching top-left EyeOff/Eye toggle hides or shows volume, Sound,
-screenshot, record, Scroll/Zoom, and the adjacent ABC/123 device-keyboard actions;
-fullscreen remains at the top right. ABC/123 reuse the Scroll/Zoom pill styling
+screenshot, record, Scroll/Zoom, the adjacent ABC/123 device-keyboard actions,
+and the fullscreen Enter, Copy, and Paste icons. Fullscreen remains at the top
+right. The three keyboard icons sit together at the bottom, wrapping with the
+bottom controls when space is tight. Capture panels sit above them in fullscreen.
+ABC/123 reuse the Scroll/Zoom pill styling
 and send live input through a visually hidden focus target inside the fullscreen
 workspace. They show no local text or editor. Keyboard visibility does not drive
 layout or overlay positioning; the keyboard may cover content. Hiding controls

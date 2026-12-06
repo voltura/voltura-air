@@ -6,6 +6,12 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.6.5
+
+- View PC screen adds fullscreen Enter, Copy, and Paste buttons at the bottom in
+  portrait and landscape. Copy and Paste use the Windows clipboard. The buttons
+  follow Hide controls.
+
 ## v1.6.4
 
 - Apps can show the first window preview over Cloud Relay as soon as the phone

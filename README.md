@@ -43,7 +43,8 @@ to use View PC screen while away from home.
   from the phone, and leaves camera switching and recovery on the existing video track.
 - From another computer, use **View PC screen** with a mouse or trackpad and
   physical keyboard to move, left- or right-click, drag, scroll, and type on
-  the selected Windows display.
+  the selected Windows display. In fullscreen, tap Enter, Copy, or Paste at the
+  bottom to send the shortcut to the PC.
 - Switch between open PC windows with **Apps**. Flick through a circular card
   deck, restore or focus the centered window, close it normally, or open an
   application defined on the PC. Static previews are available when permitted.

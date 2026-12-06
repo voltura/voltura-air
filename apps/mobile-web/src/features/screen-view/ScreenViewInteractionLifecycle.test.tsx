@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { publishScreenViewResult } from "../../foundation/connection/screenViewResultBus";
-import type { ClientMessage } from "../../foundation/protocol/messages";
+import type { ClientMessage, ScreenViewCapability } from "../../foundation/protocol/messages";
 import { defaultTrackpadSettings } from "../../foundation/input/gestures";
 import ScreenViewWorkspace from "./ScreenViewWorkspace";
 
@@ -23,24 +23,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 });
-function setup() {
+
+const capability: ScreenViewCapability = {
+  enabled: true,
+  permissionGranted: true,
+  canView: true,
+  requiresRepair: false,
+  encrypted: true,
+  systemAudio: { codec: "opus", sampleRate: 48000, channels: 2 },
+  maxWidth: 1920,
+  maxHeight: 1080,
+  maxFramesPerSecond: 30,
+  directPointer: { permissionGranted: true },
+};
+
+function setup(browserPreviewState: "active" | "inactive" = "active") {
   const send = vi.fn<(message: ClientMessage) => void>();
   const workspace = (overrides: Partial<ComponentProps<typeof ScreenViewWorkspace>> = {}) => (
     <ScreenViewWorkspace
       activePc={{ customName: false, id: "preview", name: "PC", url: "http://127.0.0.1" }}
-      browserPreviewState="active"
-      capability={{
-        enabled: true,
-        permissionGranted: true,
-        canView: true,
-        requiresRepair: false,
-        encrypted: true,
-        systemAudio: { codec: "opus", sampleRate: 48000, channels: 2 },
-        maxWidth: 1920,
-        maxHeight: 1080,
-        maxFramesPerSecond: 30,
-        directPointer: { permissionGranted: true },
-      }}
+      browserPreviewState={browserPreviewState}
+      capability={capability}
       clientId="client"
       onBack={vi.fn()}
       onOpenKeyboard={vi.fn()}
@@ -73,6 +76,59 @@ function setup() {
   } as DOMRect);
   return { ...view, send, surface, workspace };
 }
+
+it("sends fullscreen Enter, Copy, and Paste through the PC keyboard handler", () => {
+  const { send } = setup("inactive");
+  const shortcuts = [
+    { name: "Enter on PC", key: "Enter" },
+    { name: "Copy on PC", key: "C", modifiers: ["Control"] },
+    { name: "Paste on PC", key: "V", modifiers: ["Control"] },
+  ];
+  expect(screen.queryByRole("group", { name: "PC keyboard shortcuts" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View PC screen full screen" }));
+  send.mockClear();
+
+  for (const { name, ...shortcut } of shortcuts) {
+    const button = screen.getByRole("button", { name });
+    const touch = { identifier: 1, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(button, { touches: [touch], changedTouches: [touch] });
+    fireEvent.touchEnd(button, { touches: [], changedTouches: [touch] });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "keyboard.special",
+      ...shortcut,
+      inputContext: "screen-view",
+    });
+    send.mockClear();
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Hide controls" }));
+  fireEvent(window, new Event("orientationchange"));
+  expect(screen.queryByRole("group", { name: "PC keyboard shortcuts" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show controls" }));
+  expect(screen.getByRole("group", { name: "PC keyboard shortcuts" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+  expect(screen.queryByRole("group", { name: "PC keyboard shortcuts" })).toBeNull();
+});
+
+it("disables fullscreen shortcuts after input permission loss or disconnect", () => {
+  const { rerender, send, workspace } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "View PC screen full screen" }));
+  const expectShortcutsDisabled = () => {
+    send.mockClear();
+    for (const name of ["Enter on PC", "Copy on PC", "Paste on PC"]) {
+      const button = screen.getByRole<HTMLButtonElement>("button", { name });
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(send).not.toHaveBeenCalled();
+  };
+  rerender(workspace({ capability: { ...capability, directPointer: { permissionGranted: false } } }));
+  expectShortcutsDisabled();
+  rerender(workspace({ state: "disconnected" }));
+  expectShortcutsDisabled();
+});
 
 it("drops queued and new direct input before the next frame after unpairing", () => {
   const { rerender, send, surface, workspace } = setup();

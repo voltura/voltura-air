@@ -231,7 +231,7 @@ MIT License
     SOFTWARE
 
 ------------------------------------------------------------------------
-@types/react 19.3.0
+@types/react 19.3.3
 License: MIT
 Source: https://github.com/DefinitelyTyped/DefinitelyTyped
 ------------------------------------------------------------------------
@@ -1261,7 +1261,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-lucide-react 1.76.0
+lucide-react 1.81.0
 License: ISC
 Source: https://github.com/lucide-icons/lucide
 ------------------------------------------------------------------------

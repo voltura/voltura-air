@@ -89,9 +89,9 @@
     "setup:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows.ps1"
   },
   "devDependencies": {
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2007",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
     "sharp": "0.35.5",
     "typescript": "7.0.2"
   },
@@ -106,6 +106,6 @@
   "packageManager": "npm@12.2.3",
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "workerd@1.20261118.1": true
+    "workerd@1.20261123.1": true
   }
 }

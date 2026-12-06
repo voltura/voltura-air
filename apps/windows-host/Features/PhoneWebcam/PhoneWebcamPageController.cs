@@ -8,6 +8,7 @@ namespace VolturaAir.Host.Features.PhoneWebcam;
 internal sealed class PhoneWebcamPageController : IDisposable
 {
     private const string MicrophoneCheckFailed = "Voltura Air could not check VB-CABLE. Try again.";
+    private const string AudioTestPlaying = "Playing CABLE Output through the default Windows speakers.";
     private readonly Window _owner;
     private readonly IPhoneWebcamFeature _phoneWebcam;
     private readonly Action _refresh;
@@ -144,7 +145,8 @@ internal sealed class PhoneWebcamPageController : IDisposable
         if (!CanTestAudio())
         {
             StopAudioMonitor();
-            if (view.AudioTestButton.Visibility == Visibility.Visible)
+            if (view.AudioTestButton.Visibility == Visibility.Visible ||
+                view.AudioTestStatusText.Text == AudioTestPlaying)
             {
                 view.AudioTestStatusText.Visibility = Visibility.Collapsed;
             }
@@ -299,7 +301,7 @@ internal sealed class PhoneWebcamPageController : IDisposable
 
             _audioMonitor = monitor;
             view.AudioTestButton.Content = "Stop audio test";
-            view.AudioTestStatusText.Text = "Playing CABLE Output through the default Windows speakers.";
+            view.AudioTestStatusText.Text = AudioTestPlaying;
             view.AudioTestStatusText.Visibility = Visibility.Visible;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

@@ -11,6 +11,8 @@ create one. Keep the shared notices in
 - View PC screen adds fullscreen Enter, Copy, and Paste buttons at the bottom in
   portrait and landscape. Copy and Paste use the Windows clipboard. The buttons
   follow Hide controls.
+- Phone Webcam clears the audio test's playing status when the microphone becomes
+  unavailable.
 
 ## v1.6.4
 

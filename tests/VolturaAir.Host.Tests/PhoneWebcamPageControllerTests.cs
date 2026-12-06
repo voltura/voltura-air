@@ -255,8 +255,10 @@ public sealed partial class HostUiLayoutTests
         });
     }
 
-    [Fact]
-    public void MicrophoneCapabilityUpdatesDoNotRecreatePreviewAndClearPlayingStatusOnLoss()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MicrophoneCapabilityUpdatesDoNotRecreatePreviewAndClearPlayingStatusOnLoss(bool buttonAlreadyHidden)
     {
         if (ShouldSkipNativeUiLayoutTests()) return;
         RunOnStaThread(() =>
@@ -272,9 +274,17 @@ public sealed partial class HostUiLayoutTests
                 audioMonitorFactory: _ => Task.FromResult<IPhoneWebcamAudioMonitor>(monitor));
             PhoneWebcamPageView view = controller.CreateView();
             view.AudioTestButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            WaitForWpf(() => Equals("Stop audio test", view.AudioTestButton.Content), "audio monitor playback");
+            WaitForWpf(() => view.AudioTestButton.IsEnabled &&
+                Equals("Stop audio test", view.AudioTestButton.Content), "audio monitor playback");
+            Assert.Equal(Visibility.Visible, view.AudioTestButton.Visibility);
+            Assert.Equal(Visibility.Visible, view.AudioTestStatusText.Visibility);
 
             feature.ReportAudioTarget(new(PhoneWebcamAudioTargetState.InstalledButUnavailable, "Unavailable."));
+            if (buttonAlreadyHidden)
+            {
+                // An earlier microphone setup render can hide the button before the capability update.
+                view.AudioTestButton.Visibility = Visibility.Collapsed;
+            }
             WaitForWpf(() => monitor.Disposed, "audio monitor released after endpoint loss");
             Assert.Equal(0, refreshes);
             Assert.False(preview.StopStarted);

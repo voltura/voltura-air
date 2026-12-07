@@ -89,15 +89,15 @@
     "setup:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows.ps1"
   },
   "devDependencies": {
-    "oxfmt": "0.80.0",
-    "oxlint": "1.95.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "typescript": "7.0.2"
   },
   "overrides": {
     "minimatch": "11.0.10",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   },
   "engines": {
     "node": ">=26.13.1 <27",

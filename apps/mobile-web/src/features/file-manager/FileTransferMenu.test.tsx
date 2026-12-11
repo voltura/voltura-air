@@ -164,6 +164,26 @@ describe("FileTransferMenu", () => {
     });
   });
 
+  it.each([
+    [false, "Requires a secure connection."],
+    [true, "This browser doesn’t support saving files."],
+  ] as const)("explains missing storage on secure context %s", (secure, reason) => {
+    vi.stubGlobal("isSecureContext", secure);
+    vi.stubGlobal("FileSystemFileHandle", undefined);
+    renderMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    const save = screen.getByRole("menuitem", { name: "Save to this device" });
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.click(save);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Requirements for Save to this device" }));
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(transferMock.startDownload).not.toHaveBeenCalled();
+    expect(screen.getByRole("menuitem", { name: "Choose file from this device" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+  });
+
   it("shows both one-file directions and photo capture", () => {
     class SupportedFileHandle {
       createWritable() {

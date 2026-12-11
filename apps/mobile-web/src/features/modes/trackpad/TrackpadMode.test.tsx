@@ -123,13 +123,19 @@ describe("TrackpadMode volume control", () => {
 });
 
 describe("TrackpadMode gyro movement", () => {
-  it("gives platform-neutral recovery guidance for a denied motion decision", () => {
+  it.each([
+    ["insecure", "Gyro requires a secure connection. Use Enhanced Direct or Cloud Relay.", false],
+    ["missing-api", "Motion sensors are unavailable in this browser", false],
+    ["denied", "Motion access denied. Reopen Voltura Air or check browser permissions", true],
+    ["no-data", "No motion sensor data received", true],
+  ] as const)("shows actionable recovery for %s", (availability, message, canRetry) => {
+    const enableFromUserGesture = vi.fn();
     render(
       <TrackpadMode
         {...baseProps}
         gyro={{
-          availability: "denied",
-          enableFromUserGesture: vi.fn(),
+          availability,
+          enableFromUserGesture,
           engaged: false,
           selected: true,
           setEngaged: vi.fn(),
@@ -138,10 +144,13 @@ describe("TrackpadMode gyro movement", () => {
       />,
     );
 
-    expect(
-      screen.getByText("Motion access denied. Reopen Voltura Air or check browser permissions"),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
+    if (canRetry) {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(enableFromUserGesture).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    }
   });
 
   it("keeps a surface press motion-free until it becomes a hold", () => {

@@ -69,7 +69,10 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
     }
 
     [Fact]
-    public async Task PairedDeviceNegotiatesVideoOnlySessionAndStopDisposesThePeer()
+    public Task PairedDeviceNegotiatesVideoOnlySessionAndStopDisposesThePeer() =>
+        AirEndurance.RunAsync("Webcam", ExerciseWebcamAsync);
+
+    private static async Task ExerciseWebcamAsync()
     {
         HostPermissionSet originalPermissions = AppPermissionSettings.Load();
         try

@@ -268,7 +268,12 @@ export function useScreenViewRecording(
   }
 
   function acceptChunk(runtime: RecordingRuntime, blob: Blob) {
-    if (runtimeRef.current !== runtime || runtime.discarding || runtime.finalizationStarted || blob.size === 0) {
+    if (
+      runtimeRef.current !== runtime ||
+      runtime.discarding ||
+      runtime.finalizationStarted ||
+      blob.size === 0
+    ) {
       return;
     }
     const projectedBytes = runtime.bytesWritten + runtime.queuedBytes + blob.size;
@@ -540,9 +545,15 @@ export function useScreenViewRecording(
       if (runtimeRef.current !== runtime || runtime.discarding) {
         return;
       }
+      if (result === "download-started") {
+        const message = "Download requested. Check Downloads before discarding.";
+        setPresentation((current) => ({ ...current, message }));
+        notify(message, "neutral");
+        return;
+      }
       runtimeRef.current = null;
-      setPresentation(idlePresentation(result === "shared" ? "Shared." : "Download started."));
-      notify(result === "shared" ? "Shared." : "Download started.", "success");
+      setPresentation(idlePresentation("Shared."));
+      notify("Shared.", "success");
       await cleanUpRecordingStorage(runtime.storage);
     } catch (error) {
       if (runtimeRef.current !== runtime || runtime.discarding) {

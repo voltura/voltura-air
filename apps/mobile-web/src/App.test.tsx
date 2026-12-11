@@ -1250,7 +1250,25 @@ describe("App header and mode navigation", () => {
     },
   );
 
-  it("does not offer Phone webcam over Standard Local HTTP", () => {
+  it("keeps Gyro mouse searchable but disabled on Standard Local HTTP", () => {
+    vi.stubGlobal("isSecureContext", false);
+    const requestPermission = vi.fn();
+    vi.stubGlobal("DeviceMotionEvent", { requestPermission });
+    mockConnection();
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const menu = within(screen.getByRole("dialog", { name: "Menu" }));
+    fireEvent.change(menu.getByRole("searchbox"), { target: { value: "gyro" } });
+    const gyro = menu.getByRole("button", { name: "Gyro mouse" });
+    expect(gyro).toHaveProperty("disabled", true);
+    fireEvent.click(gyro);
+    fireEvent.click(menu.getByRole("button", { name: "Requirements for Gyro mouse" }));
+    expect(menu.getByText("Requires a secure connection.")).toBeTruthy();
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Menu" })).toBeTruthy();
+  });
+
+  it("shows Phone webcam and its requirement without enabling capture over Standard Local HTTP", () => {
     mockConnection({
       phoneWebcamCapability: {
         enabled: true,
@@ -1267,7 +1285,19 @@ describe("App header and mode navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     const menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog")!;
-    expect(within(menu).queryByRole("button", { name: "Phone webcam" })).toBeNull();
+    const webcam = within(menu).getByRole("button", { name: "Phone webcam" });
+    expect(webcam).toHaveProperty("disabled", true);
+    const info = within(menu).getByRole("button", { name: "Requirements for Phone webcam" });
+    fireEvent.click(info);
+    expect(info.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(info.getAttribute("aria-controls")!)?.textContent).toBe(
+      "Requires a secure connection.",
+    );
+    fireEvent.click(webcam);
+    expect(menu.hasAttribute("open")).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Phone webcam" })).toBeNull();
+    fireEvent.change(within(menu).getByRole("searchbox"), { target: { value: "camera" } });
+    expect(within(menu).getByRole("button", { name: "Phone webcam" })).toBe(webcam);
   });
 
   it("leaves third-party notices through the compact mode selector", async () => {
@@ -1667,7 +1697,10 @@ describe("App header and mode navigation", () => {
     fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Remote" }));
 
     expect(document.querySelector(".app-shell")?.classList).toContain("remote-active");
-    expect(await screen.findByRole("button", { name: "Power menu" })).toBeTruthy();
+    // Remote loads on first use, just like the other lazy workspaces.
+    expect(
+      await screen.findByRole("button", { name: "Power menu" }, { timeout: 5000 }),
+    ).toBeTruthy();
     expect(
       JSON.parse(localStorage.getItem("voltura-air.remoteSettings.client-a.pc-a") ?? "{}"),
     ).toMatchObject({ mode: "kodi" });

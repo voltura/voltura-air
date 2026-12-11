@@ -169,6 +169,19 @@ Run the smallest relevant checks:
 UI-only work also receives focused visual verification. Changed external or
 resource boundaries cover success, expected failure, and cleanup/restoration.
 
+### Mobile reliability and host endurance
+
+With Playwright Chromium and WebKit installed, run
+`node scripts/check-mobile-reliability.mjs` for tool discovery, favorites,
+Files and Screen layouts in both themes. Chromium also checks a 128 MiB plus
+17 byte browser file and cross-tab cleanup. Native iPhone saving needs a device.
+
+Set `VOLTURA_AIR_ENDURANCE=1` for the host tests to exercise 500 reconnects,
+500 input acknowledgements and 100 sessions each for Screen and Phone Webcam.
+Run the built test assembly with `-showLiveOutput` to see timing distributions.
+These use in-process TestServer and simulated media. They measure neither
+network latency nor physical device performance.
+
 ## Host options
 
 Packaged Release:

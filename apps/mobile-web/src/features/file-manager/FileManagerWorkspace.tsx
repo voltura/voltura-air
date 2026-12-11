@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import type { ConnectionState } from "../../foundation/connection/connectionTypes";
 import type { PcProfile } from "../../foundation/connection/pcProfiles";
-import { subscribeFileManagerResults } from "../../foundation/connection/fileManagerResultBus";
+import { isTerminalJob, subscribeFileManagerResults } from "../../foundation/connection/fileManagerResultBus";
 import type {
   ClientMessage,
   FileJobSnapshot,
@@ -900,7 +900,7 @@ export default function FileManagerWorkspace({
   const selected = selectedCount(activePanel);
   const single = singleSelected(activePanel);
   const activeJobs = jobs.filter(
-    (job) => !["completed", "failed", "canceled", "interrupted"].includes(job.state),
+    (job) => !isTerminalJob(job.state),
   );
   const leadingJob = activeJobs[0];
   const terminalJobCount = jobs.filter((job) => isTerminalJob(job.state)).length;
@@ -1856,12 +1856,6 @@ function formatDuration(seconds: number): string {
   }
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${seconds % 60}s`;
-}
-
-function isTerminalJob(state: string): boolean {
-  return (
-    state === "completed" || state === "failed" || state === "canceled" || state === "interrupted"
-  );
 }
 
 function hasUniqueIds(items: readonly { id: string }[]): boolean {

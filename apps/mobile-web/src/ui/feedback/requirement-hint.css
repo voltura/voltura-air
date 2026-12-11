@@ -1,0 +1,48 @@
+.requirement-hint {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+
+.requirement-hint > button:first-child {
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+}
+
+.requirement-hint > button:first-child span {
+  white-space: normal;
+  text-overflow: clip;
+  overflow: visible;
+}
+
+.requirement-hint button.requirement-info {
+  display: none;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin-inline-start: var(--space-xs);
+  color: var(--accent);
+}
+
+.requirement-hint small {
+  grid-column: 1 / -1;
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: left;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+@container (width < 14rem) {
+  .requirement-hint button.requirement-info {
+    display: flex;
+  }
+
+  .requirement-hint button[aria-expanded="false"] + small {
+    display: none;
+  }
+}

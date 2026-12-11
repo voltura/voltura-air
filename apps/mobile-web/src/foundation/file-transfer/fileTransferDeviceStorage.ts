@@ -87,19 +87,58 @@ function resolveDeviceFileStorageOwner(): Promise<DeviceFileStorageOwner> {
       return { ownerId: inheritedOwnerId, sweepInheritedOwner: true };
     }
 
-    const ownerId = crypto.randomUUID();
+    const candidate = "v2-" + crypto.randomUUID();
+    // Only directories created under a lifetime lock qualify for cross-session cleanup.
+    const ownerId = (await tryClaimOwner(candidate)) ? candidate : crypto.randomUUID();
     storeOwnerId(ownerId);
-    await tryClaimOwner(ownerId);
     return { ownerId, sweepInheritedOwner: false };
   })();
   return ownerResolution;
 }
 
 export async function ensureDeviceFileStorageInitialized(): Promise<void> {
-  initialization ??= resolveDeviceFileStorageOwner().then(({ ownerId, sweepInheritedOwner }) =>
-    sweepInheritedOwner ? sweepDeviceFileStorageOwner(ownerId) : undefined,
+  initialization ??= resolveDeviceFileStorageOwner().then(
+    async ({ ownerId, sweepInheritedOwner }) => {
+      if (sweepInheritedOwner) {
+        await sweepDeviceFileStorageOwner(ownerId);
+      }
+      await recoverAbandonedTransfers(ownerId);
+    },
   );
   await initialization;
+}
+
+const lockedOwner = /^v2-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+async function recoverAbandonedTransfers(current: string): Promise<void> {
+  try {
+    const locks = navigator.locks;
+    if (!locks) {
+      return;
+    }
+    const root = await navigator.storage.getDirectory();
+    const transfers = await root.getDirectoryHandle(opfsDirectoryName);
+    for await (const name of transfers.keys()) {
+      if (name === current || !lockedOwner.test(name)) {
+        continue;
+      }
+      try {
+        await locks.request(
+          opfsOwnerLockPrefix + name,
+          { mode: "exclusive", ifAvailable: true },
+          async (lock) => {
+            if (lock) {
+              await transfers.removeEntry(name, { recursive: true });
+            }
+          },
+        );
+      } catch {
+        // Leave failed cleanup in place for the next initialization.
+      }
+    }
+  } catch {
+    // Missing storage or enumeration support must not disable new transfers.
+  }
 }
 
 export async function prepareDeviceFileStorage(

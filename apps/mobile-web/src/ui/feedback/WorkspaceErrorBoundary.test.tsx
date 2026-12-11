@@ -15,6 +15,16 @@ describe("WorkspaceErrorBoundary", () => {
     vi.restoreAllMocks();
   });
 
+  it("returns scanner failures to the pairing owner", () => {
+    const recover = vi.fn();
+    render(
+      <WorkspaceErrorBoundary featureName="Scanner" onFailure={recover} onBack={vi.fn()}>
+        <BrokenWorkspace />
+      </WorkspaceErrorBoundary>,
+    );
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
   it("replaces a failed workspace with an actionable visible state", () => {
     const onBack = vi.fn();
     render(

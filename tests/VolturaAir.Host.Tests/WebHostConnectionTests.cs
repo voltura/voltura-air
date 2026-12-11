@@ -48,21 +48,47 @@ public sealed class WebHostConnectionTests : WebHostServiceTestBase
         using var key = new PairingTestKey();
         var clientId = $"client-{Guid.NewGuid():N}";
         var token = fixture.Manager.CreatePairingToken();
-        var pairedOnce = false;
+        var first = await SendHelloAsync(fixture.WebHost, new { type = "pair.hello", clientId, deviceName = "Phone", pairToken = token, reconnectPublicKey = key.PublicKey });
+        Assert.Equal("pair.accepted", first.GetProperty("type").GetString());
+        await WaitForConnectionCleanupAsync(fixture.WebHost);
 
-        for (var iteration = 0; iteration < 20; iteration += 1)
+        await AirEndurance.RunAsync("Reconnect including close and cleanup", async () =>
         {
-            var accepted = !pairedOnce
-                ? await SendHelloAsync(fixture.WebHost, new { type = "pair.hello", clientId, deviceName = "Phone", pairToken = token, reconnectPublicKey = key.PublicKey })
-                : await SendReconnectAsync(fixture.WebHost, clientId, "Phone", key);
-            pairedOnce = true;
+            var accepted = await SendReconnectAsync(fixture.WebHost, clientId, "Phone", key);
 
             Assert.Equal("pair.accepted", accepted.GetProperty("type").GetString());
             await WaitForConnectionCleanupAsync(fixture.WebHost);
-        }
+        }, normal: 19, extended: 500);
 
         Assert.Equal(0, fixture.WebHost.ActiveSocketCount);
         Assert.Equal(0, fixture.WebHost.SendGateCount);
+    }
+
+    [Fact]
+    public async Task RepeatedInputAcknowledgementsMatchTheActiveSession()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowRemoteInput = true });
+        await using var fixture = await WebHostFixture.StartAsync();
+        using WebSocket socket = await ConnectAsync(fixture.WebHost);
+        using var key = new PairingTestKey();
+        var accepted = await SendAndReceiveAsync(socket, new
+        {
+            type = "pair.hello",
+            clientId = "client-benchmark",
+            deviceName = "Phone",
+            pairToken = fixture.Manager.CreatePairingToken(),
+            reconnectPublicKey = key.PublicKey
+        });
+        Assert.Equal("pair.accepted", accepted.GetProperty("type").GetString());
+        int sequence = 0;
+        await AirEndurance.RunAsync("TestServer input acknowledgement", async () =>
+        {
+            var ack = await SendAndReceiveAsync(socket, new { type = "pointer.move", dx = 1, dy = 1, seq = ++sequence });
+            Assert.Equal("input.ack", ack.GetProperty("type").GetString());
+            Assert.Equal(sequence, ack.GetProperty("seq").GetInt32());
+        }, normal: 5, extended: 500);
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", TestContext.Current.CancellationToken);
+        await WaitForConnectionCleanupAsync(fixture.WebHost);
     }
 
     [Fact]

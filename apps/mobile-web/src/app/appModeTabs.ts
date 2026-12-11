@@ -84,6 +84,26 @@ export function getAvailableToolModeIds(
   );
 }
 
+export function getDrawerToolOptions(
+  modeTabs: readonly ModeDefinition[],
+  presentationAvailable: boolean,
+  filesAvailable: boolean,
+  terminalAvailable: boolean,
+) {
+  const otherTools = getAvailableToolModeIds(
+    presentationAvailable,
+    filesAvailable,
+    terminalAvailable,
+  )
+    .filter((id) => !modeTabs.some((mode) => mode.id === id))
+    .map((id) => toolModeDefinitions[id]);
+  return [...modeTabs, ...otherTools].map(({ id, label, ariaLabel, Icon }) => ({
+    id,
+    label: id === "trackpad" || id === "keyboard" || id === "remote" ? label : ariaLabel,
+    Icon,
+  }));
+}
+
 export function getModeTabs(
   fourthMode: ToolAppTab,
   presentationAvailable: boolean,

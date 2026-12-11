@@ -122,6 +122,35 @@ describe("connection sender movement flow control", () => {
     });
   });
 
+  it("stays bounded through 500 stalled movement bursts and resumes without replay", () => {
+    let now = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { hook, options, socket } = createSender();
+    const move = { type: "pointer.move", dx: 1, dy: 1 } satisfies ClientMessage;
+    const timings: number[] = [];
+    let accepted = 0;
+    for (let cycle = 0; cycle < 500; cycle++) {
+      now += 250;
+      const start = performance.now();
+      for (let index = 0; index < 100; index++) {
+        if (hook.result.current.send(move)) {
+          accepted++;
+        }
+      }
+      timings.push(performance.now() - start);
+      expect(options.pendingInputAcksRef.current.size).toBe(1);
+      expect(options.pendingMovementAckRef.current?.followingMovementCount).toBe(4);
+      options.pendingInputAcksRef.current.clear();
+      options.pendingMovementAckRef.current = null;
+    }
+    expect(accepted).toBe(2500);
+    expect(socket.send).toHaveBeenCalledTimes(accepted);
+    if (import.meta.env.VITE_AIR_BENCHMARK === "1") {
+      timings.sort((a, b) => a - b);
+      console.warn("Mock sender, ms per 100 attempts", { median: timings[249], p95: timings[474] });
+    }
+  });
+
   it("bounds movement queued behind an acknowledgement barrier", () => {
     vi.spyOn(Date, "now").mockReturnValue(1_000);
     const { hook, options, socket } = createSender();

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Camera, Download, Share2, Upload, X } from "lucide-react";
 import type { PcProfile } from "../../foundation/connection/pcProfiles";
 import type { ClientMessage } from "../../foundation/protocol/messages";
+import { RequirementHint } from "../../ui/feedback/RequirementHint";
 import { ModalDialog } from "../../ui/overlays/ModalDialog";
 import { supportsDeviceFileStorage } from "../../foundation/file-transfer/fileTransferDeviceStorage";
 import {
@@ -149,7 +150,17 @@ export function FileTransferMenu({
           role="menu"
           aria-label="Transfer files"
         >
-          {supportsDownload && (
+          <RequirementHint
+            label="Save to this device"
+            menuItem
+            reason={
+              supportsDownload
+                ? undefined
+                : window.isSecureContext === false
+                  ? "Requires a secure connection."
+                  : "This browser doesn’t support saving files."
+            }
+          >
             <button
               role="menuitem"
               disabled={!enabled || !canDownload || busy}
@@ -161,7 +172,7 @@ export function FileTransferMenu({
               <Download />
               Save to this device
             </button>
-          )}
+          </RequirementHint>
           <button
             role="menuitem"
             disabled={!enabled || !canModify || busy}

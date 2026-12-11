@@ -3,6 +3,7 @@ import type { useVolturaAirConnection } from "../../foundation/connection/useVol
 
 export type IntroductionCapabilities = Pick<
   ReturnType<typeof useVolturaAirConnection>,
+  | "activePc"
   | "remoteInputPermission"
   | "supportsTextTransfer"
   | "clipboardReadPermission"
@@ -22,6 +23,7 @@ export interface IntroductionStep {
 }
 
 export const toolCopy: Record<string, string> = {
+  find: "Search by task, like typing or scrolling. Tap a star to keep a tool at the top.",
   trackpad: "Control the pointer on your PC.",
   keyboard: "Type on your PC from here.",
   remote: "Control media and navigate your PC.",
@@ -111,9 +113,12 @@ export function getIntroductionCopy(
         ? "See and control your PC screen here."
         : "See your PC screen here."
       : "Screen viewing requires permission or pairing on your PC.",
-    webcam: capabilities.phoneWebcamCapability?.canUse
-      ? "Use your phone as a PC webcam."
-      : "Phone webcam requires permission or pairing on your PC.",
+    webcam:
+      capabilities.activePc && !capabilities.activePc.transportMode
+        ? "Phone webcam requires a secure connection. Use Enhanced Direct or Cloud Relay."
+        : capabilities.phoneWebcamCapability?.canUse
+          ? "Use your phone as a PC webcam."
+          : "Phone webcam requires permission or pairing on your PC.",
     gyro:
       capabilities.remoteInputPermission === false
         ? "Motion pointer control requires permission on your PC."

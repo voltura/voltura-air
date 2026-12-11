@@ -85,6 +85,7 @@
 
 .file-transfer-menu {
   right: 3.6rem;
+  width: min(17rem, 100% - 4.25rem);
 }
 
 .file-transfer-input {
@@ -389,6 +390,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.file-row > span:first-of-type {
+  padding-inline: 0.15rem;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
 .file-row > time {
   display: grid;
   align-self: stretch;
@@ -616,7 +625,7 @@
     min-height: 2.65rem;
   }
 
-  .file-toolbar button span {
+  .file-toolbar > button span {
     display: none;
   }
 }

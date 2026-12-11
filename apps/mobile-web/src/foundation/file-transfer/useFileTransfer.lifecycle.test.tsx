@@ -1,5 +1,6 @@
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFileTransferDataRecord, parseFileTransferRecord } from "./fileTransferRecords";
 import { publishFileManagerResult } from "../connection/fileManagerResultBus";
 import type { ClientMessage } from "../protocol/messages";
 
@@ -74,7 +75,10 @@ class TestPeerConnection {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
   removeEventListener(type: string, listener: EventListener) {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener),
+    );
   }
   deliverChannel(channel: TestDataChannel) {
     this.listeners
@@ -188,12 +192,100 @@ describe("useFileTransfer download lifecycle", () => {
     return hook;
   }
 
+  it("commits a 32 MiB download and its short tail in order before offering a retryable save", async () => {
+    const chunk = new Uint8Array(64 * 1024);
+    const declaredSize = 32 * 1024 * 1024 + 17;
+    const hook = await connected(declaredSize);
+    const channel = TestPeerConnection.latest!.channel;
+    let committed = 0;
+    let acknowledged = 0;
+    channel.send.mockImplementation((data: ArrayBuffer) => {
+      const ack = parseFileTransferRecord(data);
+      expect(ack?.kind).toBe("acknowledgement");
+      expect(ack?.offset).toBe(committed);
+      acknowledged = committed;
+    });
+    const chunks: ArrayBuffer[] = [];
+    storage.writable.write.mockImplementation(async (...args: unknown[]) => {
+      const write = args[0] as { position: number; data: ArrayBuffer };
+      expect(write.position).toBe(committed);
+      expect(new Uint8Array(write.data)[0]).toBe(chunks.length % 256);
+      await Promise.resolve();
+      chunks.push(write.data);
+      committed += write.data.byteLength;
+    });
+    for (let offset = 0; offset < declaredSize; offset += 1024 * 1024) {
+      await act(async () => {
+        for (let i = offset; i < Math.min(offset + 1024 * 1024, declaredSize); i += chunk.length) {
+          chunk.fill((i / chunk.length) % 256);
+          const data = createFileTransferDataRecord(i, chunk.subarray(0, declaredSize - i));
+          channel.dispatch("message", new MessageEvent("message", { data }));
+        }
+        await Promise.resolve();
+      });
+      expect(acknowledged).toBe(Math.min(offset + 1024 * 1024, declaredSize));
+    }
+    storage.handle.getFile.mockResolvedValueOnce(new File(chunks, "transfer.partial"));
+    await act(async () => {
+      publishFileManagerResult({ ...completion, declaredSize });
+      await Promise.resolve();
+    });
+    expect(hook.result.current.presentation.readyToSave).toBe(true);
+    await act(() => hook.result.current.saveReadyFile());
+    expect(storage.remove).not.toHaveBeenCalled();
+    await act(() => hook.result.current.discardReadyFile());
+    expect(storage.remove).toHaveBeenCalledOnce();
+  });
+
+  it.each(["quota", "disconnect"])(
+    "aborts an interrupted write on %s without acknowledging it",
+    async (reason) => {
+      const hook = await connected(2);
+      const channel = TestPeerConnection.latest!.channel;
+      let release!: () => void;
+      storage.writable.write.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            release = () =>
+              reason === "quota"
+                ? reject(new DOMException("Full", "QuotaExceededError"))
+                : resolve();
+          }),
+      );
+      await act(async () => {
+        channel.dispatch(
+          "message",
+          new MessageEvent("message", {
+            data: createFileTransferDataRecord(0, new Uint8Array([1])),
+          }),
+        );
+        await Promise.resolve();
+      });
+      await act(async () => {
+        if (reason === "disconnect") {
+          channel.dispatch("close");
+        }
+        release();
+        await Promise.resolve();
+      });
+      expect(channel.send).not.toHaveBeenCalled();
+      expect(storage.writable.abort).toHaveBeenCalledOnce();
+      expect(storage.remove).toHaveBeenCalledOnce();
+      expect(hook.result.current.presentation.active).toBe(false);
+      expect(hook.result.current.presentation.readyToSave).toBe(false);
+      act(() => hook.result.current.startDownload(target));
+      expect(hook.sent.filter((m) => m.type === "file.transfer.start")).toHaveLength(2);
+    },
+  );
+
   it("removes candidate gathering listeners as soon as a transfer is canceled", async () => {
     const setDescription = TestPeerConnection.prototype.setRemoteDescription;
-    const apply = vi.spyOn(TestPeerConnection.prototype, "setRemoteDescription").mockImplementationOnce(function (this: TestPeerConnection) {
-      this.iceGatheringState = "gathering";
-      return setDescription.call(this);
-    });
+    const apply = vi
+      .spyOn(TestPeerConnection.prototype, "setRemoteDescription")
+      .mockImplementationOnce(function (this: TestPeerConnection) {
+        this.iceGatheringState = "gathering";
+        return setDescription.call(this);
+      });
     const removeListener = vi.spyOn(TestPeerConnection.prototype, "removeEventListener");
     const hook = setup();
     await act(() => {
@@ -267,8 +359,11 @@ describe("useFileTransfer download lifecycle", () => {
   it("keeps download finalization independent of later data-channel messages", async () => {
     const hook = await connected();
     let finishWrite!: () => void;
-    storage.writable.close.mockImplementationOnce(() =>
-      new Promise<void>((resolve) => { finishWrite = resolve; }),
+    storage.writable.close.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        }),
     );
     await act(() => {
       publishFileManagerResult(completion);
@@ -276,7 +371,9 @@ describe("useFileTransfer download lifecycle", () => {
     });
     expect(storage.writable.close).toHaveBeenCalledOnce();
     const peer = TestPeerConnection.latest!;
-    act(() => peer.channel.dispatch("message", new MessageEvent("message", { data: new ArrayBuffer(0) })));
+    act(() =>
+      peer.channel.dispatch("message", new MessageEvent("message", { data: new ArrayBuffer(0) })),
+    );
     expect(storage.writable.abort).not.toHaveBeenCalled();
     await act(() => {
       finishWrite();
@@ -555,10 +652,13 @@ describe("useFileTransfer download lifecycle", () => {
     };
     const hook = renderHook(() => useFileTransfer(pc, "client", true, send));
 
-    const retry = () => act(() => hook.result.current.startScreenCapture({
-      screenOperationId: "screen-request",
-      displayId: "display-1-1",
-    }));
+    const retry = () =>
+      act(() =>
+        hook.result.current.startScreenCapture({
+          screenOperationId: "screen-request",
+          displayId: "display-1-1",
+        }),
+      );
     retry();
     const request = sent.find((message) => message.type === "file.transfer.start");
     if (!request?.operationId) {
@@ -584,7 +684,8 @@ describe("useFileTransfer download lifecycle", () => {
     const send = vi.fn(() => false);
     const hook = startScreenshot(send);
     expect(hook.result.current.presentation).toMatchObject({
-      active: false, message: "The screenshot request could not be sent. Try again.",
+      active: false,
+      message: "The screenshot request could not be sent. Try again.",
     });
     expect(hook.sent.map((message) => message.type)).toEqual(["file.transfer.start"]);
     send.mockReturnValue(true);
@@ -597,7 +698,8 @@ describe("useFileTransfer download lifecycle", () => {
     const hook = renderHook(() => useFileTransfer(pc, "client", true, () => false));
     act(() => hook.result.current.startDownload(target));
     expect(hook.result.current.presentation).toMatchObject({
-      active: false, message: "The file transfer request could not be sent. Try again.",
+      active: false,
+      message: "The file transfer request could not be sent. Try again.",
     });
   });
 
@@ -611,25 +713,30 @@ describe("useFileTransfer download lifecycle", () => {
         sent.push(message);
       };
       const hook = renderHook(() => useFileTransfer(pc, "client", true, send));
-      const start = () => act(() => {
-        if (direction === "download") {
-          hook.result.current.startDownload(target);
-        } else {
-          hook.result.current.startUpload(target, new File(["test"], "upload.txt"));
-        }
-      });
+      const start = () =>
+        act(() => {
+          if (direction === "download") {
+            hook.result.current.startDownload(target);
+          } else {
+            hook.result.current.startUpload(target, new File(["test"], "upload.txt"));
+          }
+        });
       try {
         start();
         const first = sent[0];
         if (first?.type !== "file.transfer.start") {
           throw new Error("Missing file transfer request");
         }
-        act(() => { vi.advanceTimersByTime(30_000); });
+        act(() => {
+          vi.advanceTimersByTime(30_000);
+        });
         expect(sent.at(-1)).toMatchObject({
-          type: "file.transfer.cancel", requestId: first.operationId,
+          type: "file.transfer.cancel",
+          requestId: first.operationId,
         });
         expect(hook.result.current.presentation).toMatchObject({
-          active: false, message: "The PC did not respond to the file transfer request. Try again.",
+          active: false,
+          message: "The PC did not respond to the file transfer request. Try again.",
         });
 
         start();
@@ -638,16 +745,27 @@ describe("useFileTransfer download lifecycle", () => {
           throw new Error("Missing replacement request");
         }
         expect(replacement.operationId).not.toBe(first.operationId);
-        act(() => publishFileManagerResult({
-          type: "file.transfer.start.result", operationId: first.operationId,
-          succeeded: false, message: "Old request response",
-        }));
+        act(() =>
+          publishFileManagerResult({
+            type: "file.transfer.start.result",
+            operationId: first.operationId,
+            succeeded: false,
+            message: "Old request response",
+          }),
+        );
         expect(hook.result.current.presentation.active).toBe(true);
-        act(() => publishFileManagerResult({
-          type: "file.transfer.start.result", operationId: replacement.operationId,
-          succeeded: true, message: "Started", transferId: "new-transfer",
-        }));
-        act(() => { vi.advanceTimersByTime(30_000); });
+        act(() =>
+          publishFileManagerResult({
+            type: "file.transfer.start.result",
+            operationId: replacement.operationId,
+            succeeded: true,
+            message: "Started",
+            transferId: "new-transfer",
+          }),
+        );
+        act(() => {
+          vi.advanceTimersByTime(30_000);
+        });
         expect(sent.at(-1)).toBe(replacement);
         expect(hook.result.current.presentation.active).toBe(true);
       } finally {
@@ -661,19 +779,28 @@ describe("useFileTransfer download lifecycle", () => {
     vi.useFakeTimers();
     try {
       const hook = startScreenshot();
-      act(() => { vi.advanceTimersByTime(30_000); });
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
       expect(hook.sent.at(-1)).toMatchObject({
-        type: "file.transfer.cancel", requestId: hook.requestId,
+        type: "file.transfer.cancel",
+        requestId: hook.requestId,
       });
       expect(hook.result.current.presentation).toMatchObject({
-        active: false, message: "The PC did not respond to the screenshot request. Try again.",
+        active: false,
+        message: "The PC did not respond to the screenshot request. Try again.",
       });
       hook.retry();
       expect(hook.sent.at(-1)).toMatchObject({ type: "file.transfer.start" });
-      act(() => publishFileManagerResult({
-        type: "file.transfer.start.result", operationId: hook.requestId,
-        succeeded: true, message: "Late", transferId: "old-transfer",
-      }));
+      act(() =>
+        publishFileManagerResult({
+          type: "file.transfer.start.result",
+          operationId: hook.requestId,
+          succeeded: true,
+          message: "Late",
+          transferId: "old-transfer",
+        }),
+      );
       expect(hook.result.current.presentation.message).toBe("Capturing…");
       hook.unmount();
     } finally {
@@ -685,11 +812,18 @@ describe("useFileTransfer download lifecycle", () => {
     vi.useFakeTimers();
     try {
       const hook = startScreenshot();
-      act(() => publishFileManagerResult({
-        type: "file.transfer.start.result", operationId: hook.requestId,
-        succeeded: true, message: "Started", transferId: "transfer-a",
-      }));
-      act(() => { vi.advanceTimersByTime(30_000); });
+      act(() =>
+        publishFileManagerResult({
+          type: "file.transfer.start.result",
+          operationId: hook.requestId,
+          succeeded: true,
+          message: "Started",
+          transferId: "transfer-a",
+        }),
+      );
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
       expect(hook.sent.map((message) => message.type)).toEqual(["file.transfer.start"]);
       expect(hook.result.current.presentation.message).toBe("Preparing…");
       hook.unmount();
@@ -700,10 +834,15 @@ describe("useFileTransfer download lifecycle", () => {
 
   it("keeps a fully staged screenshot after the mirror stops", async () => {
     const hook = startScreenshot();
-    act(() => publishFileManagerResult({
-      type: "file.transfer.start.result", operationId: hook.requestId,
-      succeeded: true, message: "Started", transferId: "transfer-a",
-    }));
+    act(() =>
+      publishFileManagerResult({
+        type: "file.transfer.start.result",
+        operationId: hook.requestId,
+        succeeded: true,
+        message: "Started",
+        transferId: "transfer-a",
+      }),
+    );
     await act(() => {
       publishFileManagerResult(offer);
       return Promise.resolve();
@@ -742,7 +881,9 @@ describe("useFileTransfer download lifecycle", () => {
       },
     };
     let transfer: ReturnType<typeof useFileTransfer> | null = null;
-    const send = (message: ClientMessage) => { sent.push(message); };
+    const send = (message: ClientMessage) => {
+      sent.push(message);
+    };
     function Harness() {
       transfer = useFileTransfer(
         {
@@ -795,7 +936,9 @@ describe("useFileTransfer download lifecycle", () => {
       },
     };
     let transfer: ReturnType<typeof useFileTransfer> | null = null;
-    const send = (message: ClientMessage) => { sent.push(message); };
+    const send = (message: ClientMessage) => {
+      sent.push(message);
+    };
     function Harness() {
       transfer = useFileTransfer(
         {
@@ -837,7 +980,9 @@ describe("useFileTransfer download lifecycle", () => {
   it("keeps a canceled iPhone share ready, then clears it after a successful handoff", async () => {
     vi.stubGlobal("RTCPeerConnection", TestPeerConnection);
     const sent: ClientMessage[] = [];
-    const send = (message: ClientMessage) => { sent.push(message); };
+    const send = (message: ClientMessage) => {
+      sent.push(message);
+    };
     const target: FileTransferTarget = {
       sessionId: "session",
       panel: "left",
@@ -921,9 +1066,12 @@ describe("useFileTransfer download lifecycle", () => {
     expect(screen.getByText("ready")).toBeTruthy();
     expect(storage.remove).not.toHaveBeenCalled();
 
+    await act(() => transfer!.saveReadyFile());
+    expect(screen.getByText("ready")).toBeTruthy();
+    expect(storage.remove).not.toHaveBeenCalled();
     storage.save.mockResolvedValueOnce("shared");
     await act(() => transfer!.saveReadyFile());
-    expect(storage.save).toHaveBeenCalledTimes(2);
+    expect(storage.save).toHaveBeenCalledTimes(3);
     expect(screen.getByText("Shared.")).toBeTruthy();
     expect(storage.remove).toHaveBeenCalledOnce();
 
@@ -945,7 +1093,9 @@ describe("useFileTransfer download lifecycle", () => {
       }),
     );
     const sent: ClientMessage[] = [];
-    const send = (message: ClientMessage) => { sent.push(message); };
+    const send = (message: ClientMessage) => {
+      sent.push(message);
+    };
     const target: FileTransferTarget = {
       sessionId: "session",
       panel: "left",

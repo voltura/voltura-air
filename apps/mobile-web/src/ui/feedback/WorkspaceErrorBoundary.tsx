@@ -1,10 +1,11 @@
-import { Component, type ReactNode } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 
 interface Props {
   children: ReactNode;
   featureName: string;
   onBack: () => void;
   recoveryMessage?: string;
+  onFailure?: () => void;
 }
 
 interface State {
@@ -16,6 +17,10 @@ export class WorkspaceErrorBoundary extends Component<Props, State> {
 
   public static getDerivedStateFromError(): State {
     return { failed: true };
+  }
+
+  public componentDidCatch() {
+    this.props.onFailure?.();
   }
 
   public render() {
@@ -31,6 +36,12 @@ export class WorkspaceErrorBoundary extends Component<Props, State> {
       );
     }
 
-    return this.props.children;
+    return (
+      <Suspense
+        fallback={<div className="workspace-loading">Opening {this.props.featureName}…</div>}
+      >
+        {this.props.children}
+      </Suspense>
+    );
   }
 }

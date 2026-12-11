@@ -5,7 +5,7 @@
 }
 
 body:has([data-introduction-controls]) .settings-drawer-scroll-region > *,
-body:has([data-introduction-controls]) .drawer-tool-list > button {
+body:has([data-introduction-controls]) .drawer-tool-list button {
   opacity: 0.58;
 }
 
@@ -15,7 +15,7 @@ body:has([data-introduction-controls])
 body:has([data-introduction-controls])
   .settings-drawer-scroll-region
   > [data-introduction-highlight],
-body:has([data-introduction-controls]) .drawer-tool-list > [data-introduction-highlight],
+body:has([data-introduction-controls]) .drawer-tool-list [data-introduction-highlight],
 body:has([data-introduction-controls]) [data-introduction-highlight] {
   opacity: 1;
 }

@@ -216,8 +216,37 @@ describe("device file storage", () => {
     await clonedTab.prepareDeviceFileStorage(0, "recording-a");
 
     expect(storage.transfers.removeEntry).not.toHaveBeenCalled();
-    expect(storage.transfers.getDirectoryHandle).toHaveBeenCalledWith("tab-b", { create: true });
-    expect(clonedStorage.setItem).toHaveBeenCalledWith("voltura-air-transfer-owner", "tab-b");
+    expect(storage.transfers.getDirectoryHandle).toHaveBeenCalledWith("v2-tab-b", { create: true });
+    expect(clonedStorage.setItem).toHaveBeenCalledWith("voltura-air-transfer-owner", "v2-tab-b");
+  });
+
+  it("reclaims only abandoned locked-format directories after session storage loss", async () => {
+    const locks = exclusiveLockManager();
+    const storage = storageWithEstimate(() => Promise.resolve({}), locks);
+    const dead = "v2-11111111-1111-4111-8111-111111111111";
+    const live = "v2-22222222-2222-4222-8222-222222222222";
+    const failed = "v2-33333333-3333-4333-8333-333333333333";
+    void locks.request(
+      "voltura-air-transfer-owner:" + live,
+      {},
+      () => new Promise<void>(() => undefined),
+    );
+    Object.assign(storage.transfers, {
+      *keys() {
+        yield "legacy";
+        yield "v2-invalid";
+        yield live;
+        yield failed;
+        yield dead;
+      },
+    });
+    vi.mocked(storage.transfers.removeEntry).mockRejectedValueOnce(new Error("busy"));
+    await prepareDeviceFileStorage(1, "new");
+    expect(vi.mocked(storage.transfers.removeEntry).mock.calls).toEqual([
+      [failed, { recursive: true }],
+      [dead, { recursive: true }],
+    ]);
+    expect(storage.directory.getFileHandle).toHaveBeenCalledWith("new.partial", { create: true });
   });
 
   it("uses a fresh owner without sweeping when browser locking fails", async () => {

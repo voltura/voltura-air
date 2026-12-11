@@ -915,7 +915,7 @@ export function CustomScreenWorkspace({
 
 function gyroMessage(availability: GyroAvailability): string {
   if (availability === "insecure") {
-    return "Gyro requires Enhanced capabilities over HTTPS";
+    return "Gyro requires a secure connection. Use Enhanced Direct or Cloud Relay.";
   }
   if (availability === "missing-api") {
     return "Gyro is not available on this device";

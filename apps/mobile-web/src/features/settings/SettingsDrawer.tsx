@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, AppWindow, Bot, Camera, MonitorUp, Orbit, X } from "lucide-react";
+import { Activity, X } from "lucide-react";
 import {
   CustomPointerSettingsSection,
   KeyboardSettingsSection,
@@ -11,6 +11,7 @@ import { ConnectionSettingsSection } from "./ConnectionSettingsSection";
 import { SettingsSectionDetails } from "./SettingsSectionDetails";
 import { ScreenViewingSettingsSection } from "./ScreenViewingSettingsSection";
 import type { SettingsDrawerProps, SettingsSection } from "./SettingsDrawerTypes";
+import { DrawerTools } from "./DrawerTools";
 import { SplitModeSettings } from "./SplitModeSettings";
 
 export function SettingsDrawer(props: SettingsDrawerProps) {
@@ -138,85 +139,7 @@ export function SettingsDrawer(props: SettingsDrawerProps) {
         </header>
 
         <div ref={scrollRegionRef} className="settings-drawer-scroll-region">
-          <section className="drawer-group" aria-labelledby="drawer-tools-title">
-            <h3 id="drawer-tools-title">Tools</h3>
-            <div className="drawer-tool-list">
-              {props.aiAssistantCapability?.canUse && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeThen(props.onOpenAiAssistant);
-                  }}
-                >
-                  <Bot aria-hidden="true" />
-                  <span>AI Assistant</span>
-                </button>
-              )}
-              {props.appsCapability && (
-                <button
-                  type="button"
-                  data-introduction-target="apps"
-                  onClick={() => {
-                    closeThen(props.onOpenApps);
-                  }}
-                >
-                  <AppWindow aria-hidden="true" />
-                  <span>Apps</span>
-                </button>
-              )}
-              {props.screenViewCapability && (
-                <button
-                  type="button"
-                  data-introduction-target="screen"
-                  onClick={() => {
-                    closeThen(props.onOpenScreenView);
-                  }}
-                >
-                  <MonitorUp aria-hidden="true" />
-                  <span>View PC screen</span>
-                </button>
-              )}
-              {props.phoneWebcamCapability && (
-                <button
-                  type="button"
-                  data-introduction-target="webcam"
-                  onClick={() => {
-                    closeThen(props.onOpenPhoneWebcam);
-                  }}
-                >
-                  <Camera aria-hidden="true" />
-                  <span>Phone webcam</span>
-                </button>
-              )}
-              <button
-                type="button"
-                data-introduction-target="gyro"
-                onClick={() => {
-                  closeThen(props.onOpenGyroMouse);
-                }}
-              >
-                <Orbit aria-hidden="true" />
-                <span>Gyro mouse</span>
-              </button>
-              {props.toolOptions
-                .filter(({ id }) => id !== "presentation" || props.presentationAvailable)
-                .map(({ id, Icon, label }) => {
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      data-introduction-target={id}
-                      onClick={() => {
-                        closeThen(() => props.onOpenMode?.(id));
-                      }}
-                    >
-                      <Icon aria-hidden="true" />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-            </div>
-          </section>
+          <DrawerTools settings={props} closeThen={closeThen} />
 
           {(props.customScreens?.length ?? 0) > 0 && (
             <section className="drawer-group" aria-labelledby="drawer-custom-screens-title">

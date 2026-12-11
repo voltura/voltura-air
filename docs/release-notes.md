@@ -6,6 +6,19 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.0
+
+- Find tools by name or task in Menu. Star favorites to keep them at the top.
+  A solid white star marks each favorite in both themes.
+- Retry browser downloads of files, screenshots and recordings before discarding
+  the temporary copy. Air can recover space after an interrupted session.
+- Files, Phone webcam and Gyro mouse explain when a secure connection is needed.
+  Gyro offers Retry only for denied access or missing sensor data.
+- The introduction shows how to find tools. Clear a search with one tap.
+- File sizes wrap on narrow screens and the Files badge resets on PC changes.
+- Diagnostics, notices and QR scanning have recovery actions if they fail to open.
+- Terminal handles sustained output with fewer redundant wakeups.
+
 ## v1.6.6
 
 - View PC screen adds fullscreen Enter, Copy, and Paste buttons at the bottom in

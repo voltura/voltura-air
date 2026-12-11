@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { getAvailableToolModeIds, getEffectiveFourthMode, getModeTabs } from "./appModeTabs";
+import {
+  getDrawerToolOptions,
+  getAvailableToolModeIds,
+  getEffectiveFourthMode,
+  getModeTabs,
+} from "./appModeTabs";
 
 describe("capability-aware app modes", () => {
   it("removes Presentation and uses Dictation for a stale choice when its capability is unavailable", () => {
@@ -24,6 +29,22 @@ describe("capability-aware app modes", () => {
     expect(getModeTabs("files", true, false).at(-1)?.id).toBe("presentation");
     expect(getEffectiveFourthMode("files", false, false)).toBe("dictation");
     expect(getModeTabs("files", false, false).at(-1)?.id).toBe("dictation");
+  });
+
+  it("includes each primary and eligible tool once when Files is pinned", () => {
+    const tabs = getModeTabs("files", true, true, false);
+    const tools = getDrawerToolOptions(tabs, true, true, false);
+    expect(tools.map((tool) => tool.id)).toEqual([
+      "trackpad",
+      "keyboard",
+      "remote",
+      "files",
+      "presentation",
+      "dictation",
+      "text-transfer",
+      "clipboard-read",
+    ]);
+    expect(tools[3]?.label).toBe("Files on PC");
   });
 
   it("offers Files under Tools only when the host supports it", () => {

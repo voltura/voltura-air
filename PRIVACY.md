@@ -16,7 +16,7 @@ The mobile browser stores in local site storage:
 - saved PC addresses and names;
 - private reconnect keys for paired PCs;
 - each paired PC's public identity key and fingerprint;
-- app, keyboard, remote, and trackpad settings; and
+- favorite tool identifiers and app, keyboard, remote, and trackpad settings; and
 - text snippets the user explicitly saves.
 
 The Windows host stores in the current Windows user's registry, application-data
@@ -163,9 +163,11 @@ local Sound control is on at the start. The recording contains the clean PC
 picture without the cursor and device controls, is written in bounded chunks to
 one per-tab temporary browser-storage file, and is never uploaded or copied back
 to the PC. Screen stop, stream loss, the five-minute limit, or foreground loss
-finalizes the available partial for Save/Share or Discard. Successful Save/Share
-or Discard removes it; navigation, page exit, reload, or a later page-start sweep
-removes an abandoned partial. Voltura Air keeps no recording history or recovery
+finalizes the available partial for Save/Share or Discard. Successful native sharing
+or Discard removes it. Browser downloads keep a temporary copy for retry until
+discard or workspace exit. Cleanup after interruption is best effort. A later
+session can remove abandoned lock-protected temporary directories. Older or
+unlocked temporary files may remain until browser site data is cleared. Voltura Air keeps no recording history or recovery
 catalog.
 
 When Phone webcam is enabled and permitted, selected phone camera video and optional,
@@ -241,8 +243,8 @@ System attributes before producing directory metadata; this setting has a
 global value and a per-device override. With the separate Transfer permission,
 one explicitly selected file may travel directly between the paired devices on
 a WebRTC DTLS-protected data channel. PC-to-device content is held in transient
-browser storage until Save/Share and is removed on completion or Files/session
-cleanup; device-to-PC content is held in a journaled partial until commit or
+browser storage until successful native sharing, Discard or Files/session
+cleanup. Browser downloads remain available for retry while Files is open; device-to-PC content is held in a journaled partial until commit or
 cleanup. File paths, names, clipboard file lists, conflict names, temporary
 paths, file contents, and operation contents are excluded from application logs.
 

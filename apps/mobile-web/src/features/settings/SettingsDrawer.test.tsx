@@ -60,7 +60,78 @@ const baseProps = {
   usesLivePairingQr: false,
 };
 
-describe("Gyro mouse tool", () => {
+describe("Drawer tools", () => {
+  it("clears the search and returns focus without closing the menu", () => {
+    vi.stubGlobal("__APP_VERSION__", "test-version");
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: false })),
+    );
+    const onClose = vi.fn();
+    render(<SettingsDrawer {...baseProps} onClose={onClose} />);
+    const search = screen.getByRole("searchbox");
+    const clear = () => screen.queryByRole("button", { name: "Clear tool search" });
+    expect(clear()).toBeNull();
+    fireEvent.change(search, { target: { value: "unknown tool" } });
+    expect(screen.getByText(/No matching tools/)).toBeTruthy();
+    fireEvent.click(clear()!);
+    expect(search).toHaveProperty("value", "");
+    expect(document.activeElement).toBe(search);
+    expect(clear()).toBeNull();
+    expect(screen.getByText("Gyro mouse")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps tour targets mounted across opening and restores favorite primary controls", () => {
+    vi.stubGlobal("__APP_VERSION__", "test-version");
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: false })),
+    );
+    const toolOptions = [
+      { id: "trackpad" as const, label: "Trackpad", Icon: ToolIcon },
+      { id: "keyboard" as const, label: "Keyboard", Icon: ToolIcon },
+      { id: "remote" as const, label: "Remote", Icon: ToolIcon },
+    ];
+    const drawer = (open: boolean) => (
+      <SettingsDrawer {...baseProps} isOpen={open} toolOptions={toolOptions} />
+    );
+    const view = render(drawer(false));
+    const target = view.container.querySelector('[data-introduction-target="keyboard"]');
+    view.rerender(drawer(true));
+    expect(target?.isConnected).toBe(true);
+    for (const { label } of toolOptions) {
+      fireEvent.click(screen.getByRole("button", { name: "Favorite " + label }));
+    }
+    view.unmount();
+    render(drawer(true));
+    for (const { label } of toolOptions) {
+      expect(screen.getByRole("button", { name: "Favorite " + label, pressed: true })).toBeTruthy();
+    }
+    localStorage.clear();
+  });
+
+  it("finds tools by task and keeps favorites above other available tools after reopening", () => {
+    vi.stubGlobal("__APP_VERSION__", "test-version");
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: false })),
+    );
+    const view = render(<SettingsDrawer {...baseProps} />);
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "speech" } });
+    expect(screen.queryByText("Gyro mouse")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Favorite Dictation" }));
+    view.rerender(<SettingsDrawer {...baseProps} isOpen={false} />);
+    view.rerender(<SettingsDrawer {...baseProps} />);
+    expect(view.container.querySelector(".drawer-tool-list button")?.textContent).toBe("Dictation");
+    fireEvent.click(screen.getByRole("button", { name: "Favorite Dictation", pressed: true }));
+    expect(view.container.querySelector(".drawer-tool-list button")?.textContent).toBe(
+      "Gyro mouse",
+    );
+    localStorage.clear();
+  });
+
   it("stays visible and starts from its own Tools shortcut", () => {
     vi.stubGlobal("__APP_VERSION__", "test-version");
     vi.stubGlobal(
@@ -257,6 +328,35 @@ describe("SettingsDrawer", () => {
     expect(backdrop.tabIndex).toBe(-1);
     fireEvent.click(backdrop);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("explains Standard Local without opening the webcam or changing favorites", () => {
+    const onOpenPhoneWebcam = vi.fn();
+    const pc = { id: "local", url: "http://pc.invalid", name: "PC", customName: false };
+    const props = {
+      ...baseProps,
+      onOpenPhoneWebcam,
+      phoneWebcamCapability: {
+        enabled: true,
+        permissionGranted: true,
+        canUse: true,
+        requiresRepair: false,
+        microphoneAvailable: false,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        maxFramesPerSecond: 30,
+      },
+    };
+    const view = render(<SettingsDrawer {...props} activePc={pc} />);
+    const info = screen.getByRole("button", { name: "Requirements for Phone webcam" });
+    fireEvent.click(info);
+    expect(info.getAttribute("aria-expanded")).toBe("true");
+    expect(onOpenPhoneWebcam).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Favorite Phone webcam" })).toBeTruthy();
+    view.rerender(
+      <SettingsDrawer {...props} activePc={{ ...pc, transportMode: "secure-direct" }} />,
+    );
+    expect(screen.queryByRole("button", { name: "Requirements for Phone webcam" })).toBeNull();
   });
 
   it("closes the native drawer before opening a tool", () => {

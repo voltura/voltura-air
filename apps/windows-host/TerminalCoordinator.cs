@@ -263,13 +263,11 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
                 // Validate and commit the signed boundary while the retiring peer still owns its last ACK.
                 if (acknowledgedOffset > session.AcknowledgedOutputOffset)
                 {
-                    session.AcknowledgedOutputOffset = acknowledgedOffset;
-                    while (session.Output.First is { } first && first.Value.EndOffset <= acknowledgedOffset)
-                        session.Output.RemoveFirst();
-                    session.OutputSpace.Release();
+                    session.CommitOutputLocked(acknowledgedOffset);
                 }
                 session.ControlSocket = socket;
                 session.SentOutputOffset = acknowledgedOffset;
+                session.NextUnsent = session.Output.First;
                 reconnect = session.ReconnectLifetime;
                 session.ReconnectLifetime = null;
                 retired = session.TakePeerLocked();
@@ -512,12 +510,7 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
                     throw new IOException("The terminal output pipe closed.");
                 }
                 if (read != bytes.Length) Array.Resize(ref bytes, read);
-                lock (session.Gate)
-                {
-                    session.Output.AddLast(new TerminalOutputChunk(session.NextOutputOffset, bytes));
-                    session.NextOutputOffset += bytes.Length;
-                }
-                session.OutputChanged.Release();
+                lock (session.Gate) session.AppendOutputLocked(bytes);
             }
         }
         catch (OperationCanceledException) when (session.Lifetime.IsCancellationRequested) { }
@@ -547,7 +540,7 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
             {
                 if (!ReferenceEquals(session.Peer, peer)) return;
                 offset = session.SentOutputOffset;
-                chunk = session.Output.FirstOrDefault(item => item.EndOffset > offset);
+                chunk = session.NextUnsent?.Value;
             }
             if (chunk is null) { await session.OutputChanged.WaitAsync(cancellationToken).ConfigureAwait(false); continue; }
             int skip = checked((int)(offset - chunk.Offset));
@@ -557,6 +550,7 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
             {
                 if (!ReferenceEquals(session.Peer, peer)) return;
                 session.SentOutputOffset = chunk.EndOffset;
+                session.NextUnsent = session.NextUnsent?.Next;
             }
         }
     }
@@ -598,14 +592,9 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
                     advanced = record.Offset > session.AcknowledgedOutputOffset;
                     valid = record.Offset >= session.AcknowledgedOutputOffset && record.Offset <= session.SentOutputOffset &&
                         (record.Offset == session.AcknowledgedOutputOffset || session.Output.Any(chunk => chunk.EndOffset == record.Offset));
-                    if (valid)
-                    {
-                        session.AcknowledgedOutputOffset = record.Offset;
-                        while (session.Output.First is { } first && first.Value.EndOffset <= record.Offset) session.Output.RemoveFirst();
-                    }
+                    if (valid && advanced) session.CommitOutputLocked(record.Offset);
                 }
                 if (!valid) { await EndAsync(session, "invalid-offset", expectedPeer: peer).ConfigureAwait(false); return; }
-                if (advanced) session.OutputSpace.Release();
             }
             else { await EndAsync(session, "invalid-record", expectedPeer: peer).ConfigureAwait(false); return; }
         }

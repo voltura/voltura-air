@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getAvailableToolModeIds, toolModeDefinitions } from "./app/appModeTabs";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getDrawerToolOptions } from "./app/appModeTabs";
 import { createSettingsActions, SettingsDrawer } from "./features/settings";
 import { getPcDisplayName } from "./foundation/pairing/pcDisplayName";
 import type {
@@ -30,7 +30,7 @@ import { InfoDialog } from "./ui/overlays/InfoDialog";
 import { CustomScreenWorkspace } from "./features/custom-screens";
 import { incompatibleCustomScreenResponseCode } from "./foundation/connection/useCustomScreens";
 import { WorkspaceErrorBoundary } from "./ui/feedback/WorkspaceErrorBoundary";
-import { subscribeFileManagerResults } from "./foundation/connection/fileManagerResultBus";
+import { useFileJobFeedback } from "./app/useFileJobFeedback";
 import { requestGyroPermission, type GyroActivationRequest } from "./foundation/input/gyroMouse";
 import {
   clearChunkLoadUpdateNotice,
@@ -168,41 +168,7 @@ export function App() {
   const handleGyroActivationConsumed = useCallback((requestId: number) => {
     setGyroActivationRequest((current) => (current?.id === requestId ? null : current));
   }, []);
-  const [activeFileJobCount, setActiveFileJobCount] = useState(0);
-  const fileJobStatesRef = useRef(new Map<string, string>());
-  useEffect(
-    () =>
-      subscribeFileManagerResults((result) => {
-        if (result.type !== "file.jobs.status") {
-          return;
-        }
-        setActiveFileJobCount(
-          result.jobs.filter(
-            (job) => !["completed", "failed", "canceled", "interrupted"].includes(job.state),
-          ).length,
-        );
-        for (const job of result.jobs) {
-          const previous = fileJobStatesRef.current.get(job.jobId);
-          if (previous && previous !== job.state && job.state === "completed") {
-            setTransientFeedback({
-              tone: "success",
-              message: `${job.operation} completed on the PC.`,
-            });
-          } else if (
-            previous &&
-            previous !== job.state &&
-            (job.state === "failed" || job.state === "interrupted")
-          ) {
-            setTransientFeedback({
-              tone: "error",
-              message: job.message ?? `${job.operation} did not complete.`,
-            });
-          }
-          fileJobStatesRef.current.set(job.jobId, job.state);
-        }
-      }),
-    [],
-  );
+  const activeFileJobCount = useFileJobFeedback(activePc?.id, setTransientFeedback);
   const [isThirdPartyNoticesOpen, setIsThirdPartyNoticesOpen] = useState(false);
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
   const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
@@ -875,7 +841,10 @@ export function App() {
           replay={introductionReplay}
         />
         <SettingsDrawer
-          onShowIntroduction={() => setIntroductionReplay((value) => value + 1)}
+          onShowIntroduction={() => {
+            setIsSettingsOpen(false);
+            setIntroductionReplay((value) => value + 1);
+          }}
           introductionConnected={state === "paired"}
           activePc={activePc}
           accentColor={accentColor}
@@ -1033,7 +1002,7 @@ export function App() {
           screenViewCapability={screenViewCapability}
           screenSoundQuality={hostStatus?.screenSoundQuality}
           screenSoundQualityOverridden={hostStatus?.screenSoundQualityOverridden}
-          phoneWebcamCapability={phoneWebcamPcId ? phoneWebcamCapability : undefined}
+          phoneWebcamCapability={activePc ? phoneWebcamCapability : undefined}
           selectPc={(pcId) => {
             requestPresentationConnectionChange("connect", () => {
               selectPc(pcId);
@@ -1050,16 +1019,12 @@ export function App() {
           themeMode={themeMode}
           controlDepth={controlDepth}
           showModeButtons={showModeButtons}
-          toolOptions={[
-            ...modeTabs,
-            ...getAvailableToolModeIds(presentationAvailable, filesAvailable, terminalAvailable)
-              .filter((id) => !modeTabs.some((mode) => mode.id === id))
-              .map((id) => toolModeDefinitions[id]),
-          ].map(({ id, label, ariaLabel, Icon }) => ({
-            id,
-            label: id === "trackpad" || id === "keyboard" || id === "remote" ? label : ariaLabel,
-            Icon,
-          }))}
+          toolOptions={getDrawerToolOptions(
+            modeTabs,
+            presentationAvailable,
+            filesAvailable,
+            terminalAvailable,
+          )}
           trackpadSettings={effectiveTrackpadSettings}
           updateKeyboardSetting={updateKeyboardSetting}
           updateRemoteSetting={updateRemoteSetting}
@@ -1069,14 +1034,25 @@ export function App() {
         />
 
         {livePairingScannerAttempt !== null && (
-          <Suspense fallback={null}>
+          <WorkspaceErrorBoundary
+            key={livePairingScannerAttempt}
+            featureName="QR scanner"
+            onFailure={() =>
+              fallbackFromLivePairingQr(
+                livePairingScannerAttempt,
+                "Scanner unavailable. Choose a QR photo instead.",
+                false,
+              )
+            }
+            onBack={() => fallbackFromLivePairingQr(livePairingScannerAttempt, "", false)}
+          >
             <PairingQrScannerDialog
               key={livePairingScannerAttempt}
               attemptId={livePairingScannerAttempt}
               onAccept={acceptLivePairingQr}
               onFallback={fallbackFromLivePairingQr}
             />
-          </Suspense>
+          </WorkspaceErrorBoundary>
         )}
 
         {activeCustomScreenId === null &&
@@ -1096,59 +1072,61 @@ export function App() {
 
         {isAppsOpen && activePc && activeAppsCapability ? (
           <WorkspaceErrorBoundary
+            key="Apps"
             featureName="Apps"
             onBack={() => {
               setIsAppsOpen(false);
             }}
           >
-            <Suspense fallback={<div className="workspace-loading">Opening Apps…</div>}>
-              <AppsWorkspace
-                key={`${connectionEpoch}-${activePc.id}`}
-                activePc={activePc}
-                appLaunchActions={hostStatus?.appLaunchActions ?? []}
-                appLaunchResult={appLaunchResult}
-                capability={activeAppsCapability}
-                clientId={clientId}
-                onAppLaunch={connection.requestAppLaunch}
-                onBack={() => {
-                  setIsAppsOpen(false);
-                }}
-                onFeedback={(feedbackMessage, tone) => {
-                  setTransientFeedback({ message: feedbackMessage, tone });
-                }}
-                onOpenTrackpad={() => {
-                  selectModeTabWithPresentationGuard("trackpad", "selector");
-                }}
-                pendingAppLaunchId={pendingAppLaunchId}
-                send={send}
-                state={state}
-                supportsRemoteLaunch={supportsRemoteLaunch}
-              />
-            </Suspense>
+            <AppsWorkspace
+              key={`${connectionEpoch}-${activePc.id}`}
+              activePc={activePc}
+              appLaunchActions={hostStatus?.appLaunchActions ?? []}
+              appLaunchResult={appLaunchResult}
+              capability={activeAppsCapability}
+              clientId={clientId}
+              onAppLaunch={connection.requestAppLaunch}
+              onBack={() => {
+                setIsAppsOpen(false);
+              }}
+              onFeedback={(feedbackMessage, tone) => {
+                setTransientFeedback({ message: feedbackMessage, tone });
+              }}
+              onOpenTrackpad={() => {
+                selectModeTabWithPresentationGuard("trackpad", "selector");
+              }}
+              pendingAppLaunchId={pendingAppLaunchId}
+              send={send}
+              state={state}
+              supportsRemoteLaunch={supportsRemoteLaunch}
+            />
           </WorkspaceErrorBoundary>
         ) : isAiAssistantOpen && activePc && aiAssistantCapability ? (
           <WorkspaceErrorBoundary
+            key="AI Assistant"
             featureName="AI Assistant"
             onBack={() => {
               setIsAiAssistantOpen(false);
             }}
           >
-            <Suspense fallback={<div className="workspace-loading">Opening AI Assistant…</div>}>
-              <AiAssistantWorkspace
-                key={`${connectionEpoch}-${activePc.id}`}
-                activePc={activePc}
-                capability={aiAssistantCapability}
-                clientId={clientId}
-                onBack={() => {
-                  setIsAiAssistantOpen(false);
-                }}
-                send={send}
-                state={state}
-              />
-            </Suspense>
+            <AiAssistantWorkspace
+              key={`${connectionEpoch}-${activePc.id}`}
+              activePc={activePc}
+              capability={aiAssistantCapability}
+              clientId={clientId}
+              onBack={() => {
+                setIsAiAssistantOpen(false);
+              }}
+              send={send}
+              state={state}
+            />
           </WorkspaceErrorBoundary>
         ) : isDiagnosticsOpen ? (
-          <Suspense fallback={<div className="workspace-loading">Opening Diagnostics…</div>}>
+          <WorkspaceErrorBoundary
+            key="Diagnostics"
+            featureName="Diagnostics"
+            onBack={() => setIsDiagnosticsOpen(false)}
+          >
             <DiagnosticsWorkspace
               state={state}
               screenSoundQuality={hostStatus?.screenSoundQuality}
@@ -1164,63 +1142,68 @@ export function App() {
                 setIsDiagnosticsOpen(false);
               }}
             />
-          </Suspense>
+          </WorkspaceErrorBoundary>
         ) : isThirdPartyNoticesOpen ? (
-          <Suspense fallback={<div className="workspace-loading">Opening notices…</div>}>
+          <WorkspaceErrorBoundary
+            key="notices"
+            featureName="notices"
+            onBack={() => setIsThirdPartyNoticesOpen(false)}
+          >
             <ThirdPartyNoticesWorkspace
               onBack={() => {
                 setIsThirdPartyNoticesOpen(false);
               }}
             />
-          </Suspense>
+          </WorkspaceErrorBoundary>
         ) : showPhoneWebcamWorkspace && activePc && activePhoneWebcamCapability ? (
-          <WorkspaceErrorBoundary featureName="Phone webcam" onBack={closePhoneWebcam}>
-            <Suspense fallback={<div className="workspace-loading">Opening Phone webcam…</div>}>
-              <PhoneWebcamWorkspace
-                activePc={activePc}
-                capability={activePhoneWebcamCapability}
-                capabilityConfirmed={Boolean(phoneWebcamCapability)}
-                clientId={clientId}
-                connectionEpoch={connectionEpoch}
-                onBack={closePhoneWebcam}
-                send={send}
-                state={state}
-              />
-            </Suspense>
+          <WorkspaceErrorBoundary
+            key="Phone webcam"
+            featureName="Phone webcam"
+            onBack={closePhoneWebcam}
+          >
+            <PhoneWebcamWorkspace
+              activePc={activePc}
+              capability={activePhoneWebcamCapability}
+              capabilityConfirmed={Boolean(phoneWebcamCapability)}
+              clientId={clientId}
+              connectionEpoch={connectionEpoch}
+              onBack={closePhoneWebcam}
+              send={send}
+              state={state}
+            />
           </WorkspaceErrorBoundary>
         ) : isScreenViewOpen && activePc && activeScreenViewCapability ? (
           <WorkspaceErrorBoundary
+            key="Screen"
             featureName="Screen"
             onBack={() => {
               setIsScreenViewOpen(false);
             }}
           >
-            <Suspense fallback={<div className="workspace-loading">Opening Screen…</div>}>
-              <ScreenViewWorkspace
-                audioState={connection.audioState}
-                supportsVolumeControl={connection.supportsVolumeControl}
-                activePc={activePc}
-                capability={activeScreenViewCapability}
-                clientId={clientId}
-                connectionEpoch={connectionEpoch}
-                onBack={() => {
-                  setIsScreenViewOpen(false);
-                }}
-                onOpenKeyboard={() => {
-                  setIsScreenViewOpen(false);
-                  selectModeTabWithPresentationGuard("keyboard", "selector");
-                }}
-                onTransferNotice={(message, tone) => {
-                  setTransientFeedback({
-                    message,
-                    tone: tone === "neutral" ? "pending" : tone,
-                  });
-                }}
-                send={send}
-                state={state}
-                trackpadSettings={effectiveTrackpadSettings}
-              />
-            </Suspense>
+            <ScreenViewWorkspace
+              audioState={connection.audioState}
+              supportsVolumeControl={connection.supportsVolumeControl}
+              activePc={activePc}
+              capability={activeScreenViewCapability}
+              clientId={clientId}
+              connectionEpoch={connectionEpoch}
+              onBack={() => {
+                setIsScreenViewOpen(false);
+              }}
+              onOpenKeyboard={() => {
+                setIsScreenViewOpen(false);
+                selectModeTabWithPresentationGuard("keyboard", "selector");
+              }}
+              onTransferNotice={(message, tone) => {
+                setTransientFeedback({
+                  message,
+                  tone: tone === "neutral" ? "pending" : tone,
+                });
+              }}
+              send={send}
+              state={state}
+              trackpadSettings={effectiveTrackpadSettings}
+            />
           </WorkspaceErrorBoundary>
         ) : activeCustomScreenId !== null ? (
           <CustomScreenWorkspace
@@ -1248,25 +1231,24 @@ export function App() {
           />
         ) : tab === "files" && fileManagerCapability && activePc ? (
           <WorkspaceErrorBoundary
+            key="Files"
             featureName="Files"
             onBack={() => {
               selectModeTabWithPresentationGuard("trackpad", "selector");
             }}
           >
-            <Suspense fallback={<div className="workspace-loading">Opening Files…</div>}>
-              <FileManagerWorkspace
-                key={`${connectionEpoch}-${String(fileManagerCapability.canBrowse)}-${String(fileManagerCapability.canModify)}-${String(fileManagerCapability.canTransfer)}-${String(fileManagerCapability.hidesProtectedSystemItems)}`}
-                activePc={activePc}
-                capability={fileManagerCapability}
-                clientId={clientId}
-                canMirrorView={canMirrorFileView}
-                connectionEpoch={connectionEpoch}
-                mirrorViewUnavailableMessage={mirrorFileViewUnavailableMessage}
-                onMirrorView={openScreenViewFromFiles}
-                send={send}
-                state={state}
-              />
-            </Suspense>
+            <FileManagerWorkspace
+              key={`${connectionEpoch}-${String(fileManagerCapability.canBrowse)}-${String(fileManagerCapability.canModify)}-${String(fileManagerCapability.canTransfer)}-${String(fileManagerCapability.hidesProtectedSystemItems)}`}
+              activePc={activePc}
+              capability={fileManagerCapability}
+              clientId={clientId}
+              canMirrorView={canMirrorFileView}
+              connectionEpoch={connectionEpoch}
+              mirrorViewUnavailableMessage={mirrorFileViewUnavailableMessage}
+              onMirrorView={openScreenViewFromFiles}
+              send={send}
+              state={state}
+            />
           </WorkspaceErrorBoundary>
         ) : tab !== "terminal" ? (
           <ModeWorkspace
@@ -1334,20 +1316,19 @@ export function App() {
         ) : null}
         {terminalEverOpened && terminalCapability && activePc && (
           <WorkspaceErrorBoundary
+            key="Terminal"
             featureName="Terminal"
             onBack={() => selectModeTabWithPresentationGuard("trackpad", "selector")}
           >
-            <Suspense fallback={<div className="workspace-loading">Opening Terminal…</div>}>
-              <TerminalWorkspace
-                active={isTerminalWorkspaceVisible}
-                activePc={activePc}
-                capability={terminalCapability}
-                clientId={clientId}
-                connectionEpoch={connectionEpoch}
-                send={send}
-                state={state}
-              />
-            </Suspense>
+            <TerminalWorkspace
+              active={isTerminalWorkspaceVisible}
+              activePc={activePc}
+              capability={terminalCapability}
+              clientId={clientId}
+              connectionEpoch={connectionEpoch}
+              send={send}
+              state={state}
+            />
           </WorkspaceErrorBoundary>
         )}
 

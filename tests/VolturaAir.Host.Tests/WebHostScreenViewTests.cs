@@ -176,12 +176,15 @@ public sealed class WebHostScreenViewTests : WebHostServiceTestBase
     }
 
     [Fact]
-    public async Task TestServerBindsOfferAndAnswerToThePairedClientAndReleasesCaptureOnStop()
+    public Task TestServerBindsOfferAndAnswerToThePairedClientAndReleasesCaptureOnStop() =>
+        AirEndurance.RunAsync("Screen", ExerciseScreenAsync);
+
+    private static async Task ExerciseScreenAsync()
     {
         HostPermissionSet originalPermissions = AppPermissionSettings.Load();
         try
         {
-            AppPermissionSettings.Save(originalPermissions with { AllowScreenViewing = true });
+            AppPermissionSettings.Save(originalPermissions with { AllowScreenViewing = true, AllowRemoteInput = true });
             var capture = new FakeScreenViewCaptureSource();
             await using var fixture = await WebHostFixture.StartAsync(screenViewCapture: capture);
             using var reconnectKey = new PairingTestKey();
@@ -222,6 +225,10 @@ public sealed class WebHostScreenViewTests : WebHostServiceTestBase
             Assert.True(answered.GetProperty("succeeded").GetBoolean());
             await activityStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
             await capture.Captured.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            JsonElement ack = await SendUntilTypeAsync(control,
+                new { type = "pointer.move", dx = 1, dy = 1, seq = 1 }, "input.ack");
+            Assert.Equal(1, ack.GetProperty("seq").GetInt32());
 
             JsonElement switched = await SendUntilTypeAsync(control, new
             {
@@ -525,7 +532,8 @@ public sealed class WebHostScreenViewTests : WebHostServiceTestBase
         await SendAsync(socket, payload);
         for (int attempt = 0; attempt < 8; attempt++)
         {
-            string text = await ReceiveTextAsync(socket, new CancellationTokenSource(TimeSpan.FromSeconds(2)).Token);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            string text = await ReceiveTextAsync(socket, timeout.Token);
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.GetProperty("type").GetString() == expectedType) return document.RootElement.Clone();
         }

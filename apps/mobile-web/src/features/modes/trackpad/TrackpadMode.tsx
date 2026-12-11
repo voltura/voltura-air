@@ -599,7 +599,7 @@ export function TrackpadMode({
                   ? "Tap to click · Double-tap to double-click · Hold to move · Two fingers to scroll"
                   : gyroMessage(gyro.availability)}
             </strong>
-            {gyro.availability !== "ready" && (
+            {(gyro.availability === "denied" || gyro.availability === "no-data") && (
               <button
                 type="button"
                 onClick={(event) => {
@@ -685,7 +685,7 @@ const disabledGyro = {
 
 function gyroMessage(availability: GyroAvailability): string {
   if (availability === "insecure") {
-    return "Gyro requires Enhanced capabilities over HTTPS";
+    return "Gyro requires a secure connection. Use Enhanced Direct or Cloud Relay.";
   }
   if (availability === "missing-api") {
     return "Motion sensors are unavailable in this browser";

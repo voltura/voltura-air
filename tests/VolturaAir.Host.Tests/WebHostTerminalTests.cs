@@ -8,6 +8,30 @@ namespace VolturaAir.Host.Tests;
 public sealed class WebHostTerminalTests : WebHostServiceTestBase
 {
     [Fact]
+    public async Task SmallOutputBurstsCoalesceWakeupsAndPreserveTheNextUnsentChunk()
+    {
+        await using var session = new TerminalSession("session", "client", new FakeTerminalProcess(false));
+        lock (session.Gate)
+        {
+            for (int i = 0; i < 10_000; i++) session.AppendOutputLocked([1]);
+            Assert.Same(session.Output.First, session.NextUnsent);
+            session.NextUnsent = session.Output.Last;
+            for (int i = 1; i < 10_000; i++) session.CommitOutputLocked(i);
+            Assert.Same(session.Output.First, session.NextUnsent);
+            Assert.Equal(1, session.OutputSpace.CurrentCount);
+            Assert.Equal(1, session.OutputChanged.CurrentCount);
+        }
+        await session.OutputChanged.WaitAsync(TestContext.Current.CancellationToken);
+        lock (session.Gate)
+        {
+            session.NextUnsent = null;
+            session.AppendOutputLocked([2]);
+            Assert.Same(session.Output.Last, session.NextUnsent);
+            Assert.Equal(1, session.OutputChanged.CurrentCount);
+        }
+    }
+
+    [Fact]
     public async Task AuthenticatedTerminalStreamsBytesAndStopsTheWholeProcessLifetime()
     {
         var processFactory = new FakeTerminalProcessFactory();

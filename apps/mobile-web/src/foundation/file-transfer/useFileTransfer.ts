@@ -260,7 +260,11 @@ export function useFileTransfer(
         }
       });
       const channelFailed = () => {
-        if (runtime.channel === channel && !runtime.transportComplete && !hasTransferredData(runtime)) {
+        if (
+          runtime.channel === channel &&
+          !runtime.transportComplete &&
+          !hasTransferredData(runtime)
+        ) {
           fail(runtime, "The file data channel was lost.");
         }
       };
@@ -885,19 +889,20 @@ export function useFileTransfer(
       if (runtimeRef.current !== runtime) {
         return;
       }
+      if (result === "download-started") {
+        const message = "Download requested. Check Downloads before discarding.";
+        setPresentation((current) => ({ ...current, message }));
+        onTransferNotice?.(message, "neutral");
+        return;
+      }
       runtimeRef.current = null;
       const generation = ++generationRef.current;
       await closeRuntime(runtime, true);
       if (generationRef.current !== generation) {
         return;
       }
-      if (result === "shared") {
-        setPresentation(idlePresentation("Shared."));
-        onTransferNotice?.("Shared.", "success");
-        return;
-      }
-      setPresentation(idlePresentation("Download started."));
-      onTransferNotice?.("Download started.", "success");
+      setPresentation(idlePresentation("Shared."));
+      onTransferNotice?.("Shared.", "success");
     } catch (error) {
       if (runtimeRef.current !== runtime) {
         return;

@@ -206,6 +206,18 @@ describe("guided introduction lifecycle", () => {
     expect(card.style.bottom).toBe("");
   });
 
+  it("explains finding and starring tools without activating the search field", async () => {
+    render(<Harness />);
+    const input = document.createElement("input");
+    input.dataset.introductionTarget = "find";
+    document.querySelector(".settings-drawer-scroll-region")!.prepend(input);
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await advance(50);
+    expect(screen.getByText(/Tap a star/)).toBeTruthy();
+    expect(input.hasAttribute("data-introduction-highlight")).toBe(true);
+    expect(document.activeElement).not.toBe(input);
+  });
   it("positions each stop before six-second playback and waits for Done", async () => {
     render(<Harness />);
     await start();

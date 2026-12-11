@@ -7,8 +7,26 @@ internal sealed class TerminalSession : IAsyncDisposable
 {
     internal readonly Lock Gate = new();
     internal readonly LinkedList<TerminalOutputChunk> Output = [];
-    internal readonly SemaphoreSlim OutputChanged = new(0);
-    internal readonly SemaphoreSlim OutputSpace = new(0);
+    internal LinkedListNode<TerminalOutputChunk>? NextUnsent;
+    internal readonly SemaphoreSlim OutputChanged = new(0, 1);
+    internal readonly SemaphoreSlim OutputSpace = new(0, 1);
+
+    // Publishers hold Gate. Waiters always recheck the queue after waking.
+    internal void AppendOutputLocked(byte[] bytes)
+    {
+        var node = Output.AddLast(new TerminalOutputChunk(NextOutputOffset, bytes));
+        NextUnsent ??= node;
+        NextOutputOffset += bytes.Length;
+        if (OutputChanged.CurrentCount == 0) OutputChanged.Release();
+    }
+
+    internal void CommitOutputLocked(long offset)
+    {
+        AcknowledgedOutputOffset = offset;
+        while (Output.First is { } first && first.Value.EndOffset <= offset) Output.RemoveFirst();
+        if (OutputSpace.CurrentCount == 0) OutputSpace.Release();
+    }
+
     internal readonly SemaphoreSlim Negotiation = new(1, 1);
     internal readonly Channel<byte[]> Input = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions
     {

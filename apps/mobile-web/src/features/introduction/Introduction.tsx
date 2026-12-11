@@ -204,7 +204,7 @@ export function Introduction(props: IntroductionProps) {
     <>
       <ConfirmationDialog
         title="Welcome to Voltura Air"
-        description="Connected! Discover what you can do."
+        description="You’re connected. Take a quick tour to find tools and save favorites."
         isOpen={welcome && props.connected && !props.busy}
         confirmLabel="Show me"
         cancelLabel="Skip"

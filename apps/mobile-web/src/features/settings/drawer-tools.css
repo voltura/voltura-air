@@ -1,0 +1,70 @@
+.drawer-tool-favorites {
+  grid-template-columns: minmax(0, 1fr) var(--control-prominent-height);
+}
+
+.drawer-tool-favorites .requirement-hint > button:first-child {
+  padding-block: 0;
+}
+
+.drawer-tool-favorites button.icon-button {
+  justify-content: center;
+  height: var(--control-prominent-height);
+  align-self: start;
+  width: 100%;
+}
+
+.drawer-tool-favorites button[aria-pressed="false"] {
+  --control-background: var(--surface);
+
+  border-color: var(--border);
+}
+
+.drawer-tool-favorites button[aria-pressed="true"] {
+  --control-background: var(--action);
+}
+
+.drawer-tool-favorites button[aria-pressed="true"] svg {
+  color: var(--on-action);
+}
+
+.drawer-tool-favorites button[aria-pressed="false"] svg {
+  color: var(--muted);
+}
+
+.drawer-tool-search {
+  position: relative;
+}
+
+.drawer-tool-search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-min-height);
+  padding: var(--space-sm) var(--space-md);
+  padding-inline-end: var(--control-min-height);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
+  color: var(--text);
+  background: var(--surface);
+  font-size: 1rem;
+}
+
+.drawer-tool-search input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.drawer-tool-search input:focus {
+  border-color: var(--focus);
+}
+
+.drawer-tool-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.drawer-tool-search .icon-action {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: var(--control-min-height);
+  color: var(--muted);
+}

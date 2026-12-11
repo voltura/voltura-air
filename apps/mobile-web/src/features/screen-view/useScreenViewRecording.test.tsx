@@ -241,11 +241,18 @@ describe("useScreenViewRecording", () => {
   it("settles timed-out storage preparation and disposes the writer if it arrives later", async () => {
     vi.useFakeTimers();
     let finish!: (value: typeof storage.prepared) => void;
-    storage.prepare.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    storage.prepare.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const source = sourceStream();
     const hook = renderHook(() => useScreenViewRecording());
     let start!: Promise<boolean>;
-    act(() => { start = hook.result.current.start(source.stream, false); });
+    act(() => {
+      start = hook.result.current.start(source.stream, false);
+    });
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     await expect(start).resolves.toBe(false);
     expect(hook.result.current.presentation.phase).toBe("error");
@@ -257,14 +264,22 @@ describe("useScreenViewRecording", () => {
       finish({ ...storage.prepared, storedName: "late-recording.partial" });
       await Promise.resolve();
     });
-    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(storage.directory, "late-recording.partial");
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(
+      storage.directory,
+      "late-recording.partial",
+    );
     expect(FakeMediaRecorder.instances).toHaveLength(0);
     expect(hook.result.current.presentation.phase).toBe("error");
   });
 
   it("cancels preparation if visibility changes before the recording view rerenders", async () => {
     let finish!: (value: typeof storage.prepared) => void;
-    storage.prepare.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    storage.prepare.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const source = sourceStream();
     const hook = renderHook(() => useScreenViewRecording());
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
@@ -286,7 +301,12 @@ describe("useScreenViewRecording", () => {
   it("releases capture after a live chunk write stalls without waiting for another chunk", async () => {
     vi.useFakeTimers();
     let finish!: () => void;
-    storage.writable.write.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    storage.writable.write.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const source = sourceStream();
     const hook = renderHook(() => useScreenViewRecording());
     await act(() => hook.result.current.start(source.stream, false));
@@ -308,7 +328,12 @@ describe("useScreenViewRecording", () => {
 
   it("shows finalizing after spontaneous stop and preserves only the chunks emitted before it", async () => {
     let finish!: () => void;
-    storage.writable.close.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    storage.writable.close.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const hook = renderHook(() => useScreenViewRecording());
     await act(() => hook.result.current.start(sourceStream().stream, false));
     const recorder = FakeMediaRecorder.instances.at(-1)!;
@@ -330,15 +355,25 @@ describe("useScreenViewRecording", () => {
 
   it("discards only the retired partial after its delayed commit finishes", async () => {
     let finish!: () => void;
-    storage.writable.close.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    storage.prepare.mockResolvedValueOnce({ ...storage.prepared, storedName: "retired-recording.partial" });
+    storage.writable.close.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    storage.prepare.mockResolvedValueOnce({
+      ...storage.prepared,
+      storedName: "retired-recording.partial",
+    });
     const hook = renderHook(() => useScreenViewRecording());
     await act(() => hook.result.current.start(sourceStream().stream, false));
     act(() => FakeMediaRecorder.instances.at(-1)!.emitData(new Blob(["chunk"])));
     act(() => hook.result.current.stop());
     await waitFor(() => expect(storage.writable.close).toHaveBeenCalledOnce());
     let discarded!: Promise<void>;
-    act(() => { discarded = hook.result.current.discard(); });
+    act(() => {
+      discarded = hook.result.current.discard();
+    });
     expect(storage.remove).not.toHaveBeenCalled();
     expect(storage.writable.abort).not.toHaveBeenCalled();
     await act(() => hook.result.current.start(sourceStream().stream, false));
@@ -346,7 +381,10 @@ describe("useScreenViewRecording", () => {
       finish();
       await discarded;
     });
-    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(storage.directory, "retired-recording.partial");
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(
+      storage.directory,
+      "retired-recording.partial",
+    );
     expect(hook.result.current.presentation.phase).toBe("recording");
   });
   it.each(["close", "commit"])(
@@ -449,7 +487,19 @@ describe("useScreenViewRecording", () => {
       await pending;
     });
   });
+  it("keeps a browser download retryable until discarded", async () => {
+    const hook = await readyRecording();
+    await act(() => hook.result.current.saveReadyFile());
+    expect(hook.result.current.presentation.phase).toBe("ready");
+    expect(hook.result.current.presentation.message).toContain("Check Downloads");
+    await act(() => hook.result.current.saveReadyFile());
+    expect(storage.save).toHaveBeenCalledTimes(2);
+    expect(storage.remove).not.toHaveBeenCalled();
+    await act(() => hook.result.current.discard());
+    expect(storage.remove).toHaveBeenCalledOnce();
+  });
   it("acknowledges a successful save before temporary-file cleanup finishes", async () => {
+    storage.save.mockResolvedValueOnce("shared");
     const hook = await readyRecording();
     let finish!: () => void;
     storage.remove.mockImplementationOnce(
@@ -463,7 +513,7 @@ describe("useScreenViewRecording", () => {
       pending = hook.result.current.saveReadyFile();
       await Promise.resolve();
     });
-    expect(hook.result.current.presentation.message).toBe("Download started.");
+    expect(hook.result.current.presentation.message).toBe("Shared.");
     expect(hook.result.current.busy).toBe(false);
     await act(async () => {
       finish();
@@ -756,6 +806,7 @@ describe("useScreenViewRecording", () => {
     expect(source.video.stop).not.toHaveBeenCalled();
     expect(source.video.clones[0]?.stop).toHaveBeenCalledOnce();
     expect(result.current.presentation.fileName).toMatch(/\.mp4$/u);
+    storage.save.mockResolvedValueOnce("shared");
     await act(() => result.current.saveReadyFile());
     expect(storage.save).toHaveBeenCalledOnce();
     expect(storage.remove).toHaveBeenCalledWith(storage.directory, "recording.partial");
@@ -935,6 +986,7 @@ describe("useScreenViewRecording", () => {
 
   it("contains write and cleanup failures without stopping the source stream", async () => {
     storage.writable.write.mockRejectedValueOnce(new Error("write failed"));
+    storage.save.mockResolvedValueOnce("shared");
     storage.remove.mockRejectedValueOnce(new Error("cleanup failed"));
     const source = sourceStream();
     const { result, unmount } = renderHook(() => useScreenViewRecording());
@@ -1040,7 +1092,10 @@ describe("useScreenViewRecording", () => {
       result.current.reportAudioUnavailable();
     });
 
-    expect(result.current.presentation).toMatchObject({ phase: "finalizing", message: "Finalizing…" });
+    expect(result.current.presentation).toMatchObject({
+      phase: "finalizing",
+      message: "Finalizing…",
+    });
     expect(notice).not.toHaveBeenCalled();
     await act(() => result.current.discard());
   });
@@ -1064,6 +1119,7 @@ describe("useScreenViewRecording", () => {
   });
 
   it("reports a successful handoff truthfully when temporary-file removal must wait", async () => {
+    storage.save.mockResolvedValueOnce("shared");
     storage.remove.mockRejectedValueOnce(new Error("cleanup failed"));
     const source = sourceStream();
     const { result, unmount } = renderHook(() => useScreenViewRecording());
@@ -1077,7 +1133,7 @@ describe("useScreenViewRecording", () => {
     await act(() => result.current.saveReadyFile());
 
     expect(result.current.presentation.phase).toBe("idle");
-    expect(result.current.presentation.message).toBe("Download started.");
+    expect(result.current.presentation.message).toBe("Shared.");
     expect(storage.remove).toHaveBeenCalledOnce();
     unmount();
   });

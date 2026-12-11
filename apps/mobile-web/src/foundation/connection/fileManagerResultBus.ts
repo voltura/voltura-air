@@ -1,4 +1,4 @@
-import type { FileManagerServerMessage } from "../protocol/messages";
+import type { FileManagerServerMessage, FileJobState } from "../protocol/messages";
 
 type Listener = (message: FileManagerServerMessage) => void;
 const listeners = new Set<Listener>();
@@ -14,4 +14,10 @@ export function subscribeFileManagerResults(listener: Listener): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+export function isTerminalJob(state: FileJobState): boolean {
+  return (
+    state === "completed" || state === "failed" || state === "canceled" || state === "interrupted"
+  );
 }

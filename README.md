@@ -261,7 +261,7 @@ Support is optional:
 
 ## Develop from source
 
-Requirements: Node.js 26.13.1 LTS, npm 12.2.3, the .NET 10.0.404 SDK,
+Requirements: Node.js 26.13.1 LTS, npm 12.2.3, the .NET 10.0.405 SDK,
 PowerShell 7.6.9 LTS, PHP 8.5.12 or newer on the 8.5 line, NSIS 3.13 or newer, and Visual Studio 2026 18.9 or newer with
 the **Desktop development with C++** workload. `npm run tools:check` verifies
 the installed toolchain before a broad build.

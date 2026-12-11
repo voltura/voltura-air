@@ -162,7 +162,7 @@ async function verifyMaintainedInventory() {
     "SharpGen.Runtime and SharpGen.Runtime.COM | 2.4.2-beta",
     "Concentus | 2.2.3",
     "NAudio.Wasapi and NAudio.Core | 3.3.0",
-    "System.Numerics.Tensors | 10.0.15",
+    "System.Numerics.Tensors | 10.0.16",
   ];
   for (const expected of requiredInventoryText) {
     if (!inventory.includes(expected)) {

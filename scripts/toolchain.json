@@ -10,13 +10,13 @@
     },
     "npm": { "minimum": "12.2.3", "policy": "patch-line" },
     "dotnet": {
-      "minimum": "10.0.404",
+      "minimum": "10.0.405",
       "policy": "exact",
       "package": "Microsoft.DotNet.SDK.10",
       "command": "dotnet.exe",
       "arguments": ["--version"]
     },
-    "runtime": { "minimum": "10.0.15", "policy": "patch-line" },
+    "runtime": { "minimum": "10.0.16", "policy": "patch-line" },
     "powershell": {
       "minimum": "7.6.9",
       "policy": "patch-line",

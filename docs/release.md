@@ -69,7 +69,7 @@ configure and check production access and the existing update signing key.
 See [machine setup](setup.md#windows-machine-setup).
 
 - Windows, Node.js 26 LTS (26.13.1 or newer within 26.x), npm 12.2.3 or a newer
-  12.2 patch, .NET SDK 10.0.404, PowerShell 7.6.9 LTS or a newer 7.6 patch, Git,
+  12.2 patch, .NET SDK 10.0.405, PowerShell 7.6.9 LTS or a newer 7.6 patch, Git,
   and NSIS 3.13 or newer.
 - Visual Studio 2026 18.9 or newer with the Desktop development with C++ workload,
   v143 toolset, Windows SDK 10.0.26100.0, and bundled CMake.
@@ -79,7 +79,7 @@ See [machine setup](setup.md#windows-machine-setup).
 - No workflow YAML under `.github/workflows`.
 - One committed non-empty target section in `docs/release-notes.md`.
 
-Installed .NET runtimes may advance from 10.0.15 within the 10.0 patch line;
+Installed .NET runtimes may advance from 10.0.16 within the 10.0 patch line;
 PSScriptAnalyzer may advance within 1.25.x. Preview versions are not accepted.
 `scripts/toolchain.json` owns the release machine policy. Update its SDK pin and
 `global.json` together with both installer restores because SDK patches can

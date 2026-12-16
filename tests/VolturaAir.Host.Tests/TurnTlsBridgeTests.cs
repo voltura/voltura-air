@@ -165,6 +165,27 @@ public sealed class TurnTlsBridgeTests
     }
 
     [Fact]
+    public async Task ScreenPeerAcceptsLongRelayCredentialsThroughTheLoopbackBridge()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // Production TURN credentials hit MSVC's extended regex limit with this length.
+        string username = new('u', 113);
+        string credential = new('p', 64);
+        var socket = new FakeTurnDatagramSocket(51234);
+        TurnTlsBridge? bridge = null;
+        using (var peer = new ScreenViewWebRtcPeer(new ScreenViewPeerConfiguration(
+            [$"turns:{username}:{credential}@turn.cloudflare.com:443?transport=tcp"], RelayOnly: true),
+            endpoint => bridge = new TurnTlsBridge(endpoint, socket, (_, _) => Task.FromResult(Stream.Null))))
+        {
+            Assert.NotNull(bridge);
+            Assert.False(socket.Disposed);
+        }
+        await bridge.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(socket.Disposed);
+    }
+
+    [Fact]
     public async Task BridgeReportsTlsFailureAndCleansUpWithoutOpeningPorts()
     {
         var socket = new FakeTurnDatagramSocket(41234);

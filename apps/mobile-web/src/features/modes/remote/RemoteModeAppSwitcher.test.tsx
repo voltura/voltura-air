@@ -4,10 +4,13 @@ import { RemoteMode } from "./RemoteMode";
 import { renderRemote } from "./remoteModeTestUtils";
 describe("RemoteMode app switcher", () => {
   beforeEach(() => {
+    // jsdom only recognizes its mouse pointer. These tests dispatch synthetic touches.
+    vi.spyOn(Element.prototype, "setPointerCapture").mockReturnValue(undefined);
     vi.useFakeTimers();
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 

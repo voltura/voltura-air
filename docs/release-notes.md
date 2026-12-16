@@ -6,6 +6,12 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.1
+
+- Fixed **View PC screen** failing to start over Cloud Relay with the message
+  “The WebRTC screen transport is unavailable on this PC.” Install the Windows
+  update and reconnect your phone. You can keep your existing pairing.
+
 ## v1.7.0
 
 - Find tools by name or task in Menu. Star favorites to keep them at the top.

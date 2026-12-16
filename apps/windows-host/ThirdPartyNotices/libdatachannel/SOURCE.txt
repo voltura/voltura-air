@@ -6,7 +6,7 @@ Distributed binary
 
 File: datachannel.dll
 Target: Windows x64
-SHA-256: 88cba93015800e9c33dd0824d68629a5ef8c1d5f50d4fdd836a2c8df69d94e1b
+SHA-256: c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638
 
 MPL-covered source
 ------------------
@@ -24,20 +24,22 @@ Pinned upstream submodules at that tag:
   usrsctp:      fec583d54493f879d2ae44a743423bf8a04371ab
   nlohmann JSON: 55f93686c01528224f448c19128836e7df245f72
 
-libjuice is also licensed under the Mozilla Public License 2.0. The shipped DLL
-was compiled from a clean upstream checkout at these revisions; no
-libdatachannel or libjuice source files were modified. The tracked rebuild
-recipe is scripts/build-libdatachannel.ps1.
+libjuice is also licensed under the Mozilla Public License 2.0. The only source
+change is the src/configuration.cpp fix from upstream commit
+8331679631c0c48a064805e397f7f68b611eebae. It uses the default regex grammar
+for ICE URLs so long TURN credentials do not exhaust MSVC's match budget.
+The full modified file is included as configuration.cpp.txt under MPL 2.0.
+The tracked rebuild recipe is scripts/build-libdatachannel.ps1.
 
 Build evidence
 --------------
 
-The binary was built by Voltura with Visual Studio 2026 18.9/CMake as a shared
+The binary was built by Voltura with Visual Studio 2026 18.12/CMake as a shared
 libdatachannel DLL with statically linked dependencies and static MSVC runtime.
 WebSocket, examples, and upstream tests were disabled; media remained enabled.
 OpenSSL 3.6.3 port revision 0 was built by vcpkg for x64-windows-static from
 baseline dc597a1a553bf65d2883ac61efa5a42db41cdd51. Embedded source paths
-identify the clean libdatachannel and bundled libjuice/usrsctp trees.
+identify the libdatachannel and bundled libjuice/usrsctp trees.
 
 Replacement binaries must not be accepted without running the tracked recipe,
 reviewing the resulting dependency/ABI surface, exercising Screen viewing, and

@@ -54,6 +54,7 @@ function Assert-ScreenWebRtcPayload {
         "ThirdPartyNotices\libdatachannel\plog-LICENSE.txt",
         "ThirdPartyNotices\libdatachannel\usrsctp-LICENSE.txt",
         "ThirdPartyNotices\libdatachannel\SOURCE.txt",
+        "ThirdPartyNotices\libdatachannel\configuration.cpp.txt",
         "PhoneWebcam\VolturaAir.WebcamSetup.exe",
         "PhoneWebcam\MICROSOFT-WINDOWS-CAMERA-LICENSE.txt",
         "wwwroot\third-party-notices.txt"

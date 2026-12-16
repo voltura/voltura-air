@@ -90,6 +90,18 @@ foreach ($entry in $expectedSubmodules.GetEnumerator()) {
     }
 }
 
+# Backport only the ICE URL fix from upstream 8331679631c0c48a064805e397f7f68b611eebae.
+# MSVC's extended grammar exhausts its match budget on long TURN credentials.
+$configurationPath = Join-Path $sourceDirectory 'src\configuration.cpp'
+$source = [IO.File]::ReadAllText($configurationPath)
+$original = 'static const std::regex r(rs, std::regex::extended);'
+if ($source.IndexOf($original, [StringComparison]::Ordinal) -lt 0 -or
+    $source.IndexOf($original, [StringComparison]::Ordinal) -ne $source.LastIndexOf($original, [StringComparison]::Ordinal)) {
+    throw 'Expected exactly one upstream ICE URL matcher.'
+}
+[IO.File]::WriteAllText($configurationPath, $source.Replace($original, 'static const std::regex r(rs);'))
+Copy-Item -LiteralPath $configurationPath -Destination (Join-Path $OutputDirectory 'configuration.cpp.txt') -Force
+
 $prefixPath = Join-Path $vcpkgInstallDirectory "x64-windows-static"
 & $cmake `
     -S $sourceDirectory `
@@ -107,7 +119,7 @@ $prefixPath = Join-Path $vcpkgInstallDirectory "x64-windows-static"
     "-DCMAKE_PREFIX_PATH=$prefixPath"
 if ($LASTEXITCODE -ne 0) { throw "libdatachannel configuration failed." }
 
-& $cmake --build $buildDirectory --config Release --target datachannel
+& $cmake --build $buildDirectory --config Release --target datachannel --parallel 6
 if ($LASTEXITCODE -ne 0) { throw "libdatachannel build failed." }
 
 $builtDll = Join-Path $buildDirectory "Release\datachannel.dll"

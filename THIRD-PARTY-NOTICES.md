@@ -17,11 +17,13 @@ liability on behalf of a third-party contributor.
 
 The Windows host distributes a Voltura-built `datachannel.dll` for Screen
 viewing. The current binary has SHA-256
-`88cba93015800e9c33dd0824d68629a5ef8c1d5f50d4fdd836a2c8df69d94e1b`.
+`c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638`.
 Embedded build paths identify libdatachannel v0.24.5 and its bundled libjuice,
 libsrtp, usrsctp, and plog sources; the binary identifies OpenSSL 3.6.3. The
-DLL was compiled from a clean upstream checkout without changes to
-libdatachannel or libjuice source files. Its tracked rebuild recipe is
+DLL includes the ICE URL parser change from
+[upstream commit 8331679](https://github.com/paullouisageneau/libdatachannel/commit/8331679631c0c48a064805e397f7f68b611eebae)
+to support longer TURN credentials. The complete modified source file ships as
+`ThirdPartyNotices/libdatachannel/configuration.cpp.txt`. Its tracked rebuild recipe is
 [`scripts/build-libdatachannel.ps1`](scripts/build-libdatachannel.ps1).
 
 The corresponding upstream libdatachannel source is available from the
@@ -69,9 +71,9 @@ license text and copyright notices.
 
 | Component | Version | Use | License/source |
 | --- | --- | --- | --- |
-| noble-curves and noble-hashes | 2.4.0 | Pairing and relay-session cryptography fallback | [MIT; paulmillr/noble-curves](https://github.com/paulmillr/noble-curves) and [paulmillr/noble-hashes](https://github.com/paulmillr/noble-hashes) |
+| noble-curves and noble-hashes | 2.5.0 | Pairing and relay-session cryptography fallback | [MIT; paulmillr/noble-curves](https://github.com/paulmillr/noble-curves) and [paulmillr/noble-hashes](https://github.com/paulmillr/noble-hashes) |
 | jsQR | 1.4.0 | Pairing QR decoding | [Apache 2.0; cozmo/jsQR](https://github.com/cozmo/jsQR) |
-| Lucide React | 1.87.0 | User-interface icons | [ISC and derived Feather icons under MIT; lucide-icons/lucide](https://github.com/lucide-icons/lucide) |
+| Lucide React | 1.89.0 | User-interface icons | [ISC and derived Feather icons under MIT; lucide-icons/lucide](https://github.com/lucide-icons/lucide) |
 | React, React DOM, and Scheduler | 19.3.1 / 0.28.0 | Mobile user interface runtime | [MIT; facebook/react](https://github.com/facebook/react) |
 | xterm.js and FitAddon | 6.0.0 / 0.11.0 | Mobile Terminal rendering and responsive sizing | [MIT; xtermjs/xterm.js](https://github.com/xtermjs/xterm.js) |
 
@@ -91,7 +93,7 @@ files.
 
 | Component | Version | Use | License/source |
 | --- | --- | --- | --- |
-| `ws` | 8.23.1 | WebSocket server | [MIT; websockets/ws](https://github.com/websockets/ws) |
+| `ws` | 8.23.2 | WebSocket server | [MIT; websockets/ws](https://github.com/websockets/ws) |
 | `tsx` | 4.23.15 | Runs the standalone TypeScript entry point | [MIT; privatenumber/tsx](https://github.com/privatenumber/tsx) |
 | `esbuild` | 0.28.2 | Transforms TypeScript for `tsx` | [MIT; evanw/esbuild](https://github.com/evanw/esbuild) |
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = path.join(repoRoot, "apps", "mobile-web", "public", "third-party-notices.txt");
 const checkOnly = process.argv.includes("--check");
-const nativeBinarySha256 = "88cba93015800e9c33dd0824d68629a5ef8c1d5f50d4fdd836a2c8df69d94e1b";
+const nativeBinarySha256 = "c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638";
 
 const components = await collectMobileProductionComponents();
 
@@ -218,6 +218,7 @@ async function verifyMaintainedInventory() {
   const requiredNoticePaths = [
     ["apps", "windows-host", "ThirdPartyNotices", "README.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "libdatachannel", "SOURCE.txt"],
+    ["apps", "windows-host", "ThirdPartyNotices", "libdatachannel", "configuration.cpp.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "managed", "Microsoft.Web.WebView2-LICENSE.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "managed", "Microsoft.Web.WebView2-NOTICE.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "managed", "Markdig-LICENSE.txt"],

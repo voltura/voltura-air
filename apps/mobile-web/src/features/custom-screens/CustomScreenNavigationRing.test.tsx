@@ -1,10 +1,16 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { TouchEventHandler } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomScreenNavigationRing } from "./CustomScreenNavigationRing";
 
 describe("CustomScreenNavigationRing", () => {
+  beforeEach(() => {
+    // jsdom only recognizes its mouse pointer. These tests dispatch synthetic touches.
+    vi.spyOn(Element.prototype, "setPointerCapture").mockReturnValue(undefined);
+  });
+
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 

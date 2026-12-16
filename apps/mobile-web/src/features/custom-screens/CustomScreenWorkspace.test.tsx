@@ -102,11 +102,14 @@ const definition: CustomScreenDefinition = {
 
 describe("CustomScreenWorkspace", () => {
   beforeEach(() => {
+    // jsdom only recognizes its mouse pointer. These tests dispatch synthetic touches.
+    vi.spyOn(Element.prototype, "setPointerCapture").mockReturnValue(undefined);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

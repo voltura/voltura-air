@@ -265,6 +265,23 @@ public sealed class ScreenViewQualityControllerTests
     }
 
     [Fact]
+    public void ReceiverDowngradeRetiresSenderPressureFromThePreviousProfile()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var controller = new ScreenViewQualityController(Source(1920, 1080, 144), DirectScreenQualityMode.Automatic);
+        Assert.False(controller.ReportBackpressure(now));
+        Assert.False(controller.ReportBackpressure(now.AddMilliseconds(200)));
+        Assert.False(controller.ReportReceiverQuality(Unhealthy, now.AddSeconds(1)));
+        Assert.True(controller.ReportReceiverQuality(Unhealthy, now.AddSeconds(3)));
+        ScreenViewQualityProfile reduced = controller.Current;
+
+        Assert.False(controller.ReportBackpressure(now.AddMilliseconds(3100)));
+        Assert.False(controller.ReportBackpressure(now.AddMilliseconds(3200)));
+        Assert.Equal(reduced, controller.Current);
+        Assert.True(controller.ReportBackpressure(now.AddMilliseconds(3300)));
+    }
+
+    [Fact]
     public void SenderDowngradeRetiresDecoderFaultsFromThePreviousProfile()
     {
         var now = DateTimeOffset.UtcNow;

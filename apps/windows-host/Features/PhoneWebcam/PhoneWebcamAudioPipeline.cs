@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Concentus;
 using Concentus.Enums;
+using Concentus.Structs;
 using NAudio.Wave;
 
 namespace VolturaAir.Host.Features.PhoneWebcam;
@@ -15,14 +16,11 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
     private const int MaximumFrameSamplesPerChannel = 5760;
     private const int OpusFrameStep = SampleRate / 400; // 2.5 milliseconds
     private const int MaximumConcealmentSamples = SampleRate * 60 / 1000;
+    private const int MaximumBurstPackets = 3;
+    private const int MaximumBurstSamples = SampleRate * 60 / 1000;
     private const int MaximumInvalidPacketStreak = 50;
     private static readonly TimeSpan MaximumBufferedAudio = TimeSpan.FromMilliseconds(200);
-    private readonly Channel<EncodedAudioPacket> _packets = Channel.CreateBounded<EncodedAudioPacket>(new BoundedChannelOptions(1)
-    {
-        FullMode = BoundedChannelFullMode.DropOldest,
-        SingleReader = true,
-        SingleWriter = false
-    });
+    private readonly Channel<EncodedAudioPacket> _packets = Channel.CreateBounded<EncodedAudioPacket>(MaximumBurstPackets);
     private readonly Lock _packetGate = new();
     private readonly Lock _lifecycleGate = new();
     private readonly TaskCompletionSource _startFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,6 +35,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
     private int _disposed;
     private ushort? _expectedSequence;
     private long _receivedAudioPackets;
+    private long _receivedSamples;
     private bool _transportGap;
 
     private PhoneWebcamAudioPipeline(
@@ -119,7 +118,20 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
             if (payload.IsEmpty) return;
 
             Interlocked.Exchange(ref _invalidPacketStreak, 0);
-            _packets.Writer.TryWrite(new EncodedAudioPacket(payload, header.Timestamp, ++_receivedAudioPackets, _transportGap));
+            // Count bundled frames too. Invalid packets still go through the decoder's
+            // corruption handling and occupy a packet slot regardless of duration.
+            int samples = Math.Max(0, OpusPacketInfo.GetNumSamples(payload.Span, SampleRate));
+            long number = ++_receivedAudioPackets;
+            if (_packets.Reader.TryPeek(out var oldest) &&
+                (number - oldest.Number >= MaximumBurstPackets ||
+                 _receivedSamples + samples - oldest.StartSample > MaximumBurstSamples))
+            {
+                // Only Submit writes under this gate. A real overrun drops the backlog
+                // and the decoder observes the local skip via the packet number.
+                DiscardPendingPackets();
+            }
+            _packets.Writer.TryWrite(new EncodedAudioPacket(payload, header.Timestamp, number, _receivedSamples, _transportGap));
+            _receivedSamples += samples;
             _transportGap = false;
         }
     }
@@ -152,7 +164,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
                     }
                     else if (gap > 0 && (packet.TransportGap || corruptPacketStreak != 0))
                     {
-                        int concealedSamples = decoder.Decode([], pcm, gap, false);
+                        int concealedSamples = RecoverMissingSamples(decoder, packet.Payload.Span, pcm, gap);
                         // An empty device buffer has already begun supplying silence for the gap.
                         if (_buffer.BufferedBytes > 0) WritePcm(pcm, concealedSamples);
                         concealedSinceDecodedPacket += gap;
@@ -191,6 +203,25 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
         }
     }
 
+    private static int RecoverMissingSamples(IOpusDecoder decoder, ReadOnlySpan<byte> nextPacket, Span<short> pcm, int gap)
+    {
+        // The next packet is already here. Opus can use its in-band redundancy for the
+        // missing speech and otherwise falls back to ordinary loss concealment.
+        if (gap % (SampleRate / 100) == 0)
+        {
+            try
+            {
+                int recovered = decoder.Decode(nextPacket, pcm, gap, true);
+                if (recovered > 0) return recovered;
+            }
+            catch (OpusException exception) when (exception.OpusErrorCode == OpusError.OPUS_INVALID_PACKET)
+            {
+                // Conceal the gap separately. Normal decoding still accounts for the corrupt packet.
+            }
+        }
+        return decoder.Decode([], pcm, gap, false);
+    }
+
     private void WritePcm(ReadOnlySpan<short> pcm, int samplesPerChannel)
     {
         if (samplesPerChannel <= 0 || Volatile.Read(ref _disposed) != 0) return;
@@ -199,8 +230,13 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
         _buffer.AddSamples(bytes);
     }
 
+    private void DiscardPendingPackets()
+    {
+        while (_packets.Reader.TryRead(out _)) { }
+    }
+
     private readonly record struct EncodedAudioPacket(
-        ReadOnlyMemory<byte> Payload, uint Timestamp, long Number, bool TransportGap);
+        ReadOnlyMemory<byte> Payload, uint Timestamp, long Number, long StartSample, bool TransportGap);
 
     private void OnPlaybackStopped(object? sender, PhoneWebcamAudioStoppedEventArgs args)
     {
@@ -244,7 +280,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
         }
         finally
         {
-            _packets.Reader.TryRead(out _);
+            DiscardPendingPackets();
             _output.Stopped -= OnPlaybackStopped;
             _buffer.ClearBuffer();
             try

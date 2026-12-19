@@ -132,6 +132,7 @@ internal sealed class ScreenViewQualityController
             int better = FindNextAvailableBetter(now);
             if (better < 0) return false;
             int previousIndex = _index;
+            _backpressureCount = 0;
             _index = better;
             _upgradeTrialPreviousIndex = previousIndex;
             _upgradeTrialUntil = now + UpgradeTrial;
@@ -254,6 +255,7 @@ internal sealed class ScreenViewQualityController
         _healthySince = null;
         _upgradeTrialPreviousIndex = null;
         if (_index >= _profiles.Count - 1) return false;
+        _backpressureCount = 0;
         _index++;
         return true;
     }
@@ -269,6 +271,7 @@ internal sealed class ScreenViewQualityController
         if (_upgradeTrialPreviousIndex is not int previous) return false;
         _unsupportedUntil[_index] = now + FailedUpgradeCooldown;
         _index = previous;
+        _backpressureCount = 0;
         _upgradeTrialPreviousIndex = null;
         _consecutiveUnhealthy = 0;
         _healthySince = null;

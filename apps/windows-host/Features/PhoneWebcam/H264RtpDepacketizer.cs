@@ -41,6 +41,9 @@ internal sealed class H264RtpDepacketizer : IDisposable
         // A subsequent timestamp change with continuous sequence numbers is a new boundary.
         if (_discardUntilMarker && (_discardTimestamp is null || _discardTimestamp == timestamp))
         {
+            // A malformed header or padding gap left the timestamp unknown. This first
+            // video packet is unsafe, but it identifies the picture being discarded.
+            _discardTimestamp ??= timestamp;
             if (marker) _discardUntilMarker = false;
             return new H264DepacketizeResult(null, true);
         }

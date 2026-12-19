@@ -202,6 +202,9 @@ The coordinator resolves override then global default into one lock-free cached
 active-session value. The existing encoder reads it between audio frames and
 updates Opus bitrate/channel mode in place, without capture restart, a new peer,
 track replacement, negotiation, mute changes, or video-budget changes.
+The encoder reads complete PCM frames directly from the capture block and
+buffers only a split frame. Cancellation stops queued audio between frames
+and discards an encode that finishes after cancellation.
 Cursor/status/audio availability uses the `screen-events` data channel, so media backpressure cannot
 consume the command socket's serialized send queue.
 
@@ -236,15 +239,29 @@ no media, and video still accounts for their sequence numbers. `PhoneWebcamVideo
 keeps the latest pending encoded access unit and carries forward the H.264
 configuration from separately received records even when those records are
 displaced. An RTP discontinuity or a dropped queue entry returns the decoder to
-keyframe recovery. The pipeline publishes one latest fixed-size NV12 frame to
-the feature-owned pipe. Concurrent retirement calls await the same decoder
-worker and release pending input.
+keyframe recovery. `Nv12FrameComposer` centers the visible aperture on the
+1920 × 1080 canvas without upscaling. Frames that fit use direct copies.
+Larger frames use an area filter that weights the overlap of each source sample
+with the output pixel. It filters luma and each chroma component separately,
+uses one row of intermediate sums and rounds once after both passes. Codec
+padding stays outside the filter. The pipeline publishes one latest fixed-size
+NV12 frame to the feature-owned pipe. Concurrent retirement calls await the
+same decoder worker and release pending input.
+
 The optional microphone passes the peer-owned RTP packet to Opus decoding
 without another payload copy. The receiver checks the negotiated payload type
 and accepts bundled Opus frames within the RTP datagram limit. Recent duplicate
-and late packets are ignored.
-Short RTP losses and isolated corrupt Opus packets use up to 60 ms of packet
-loss concealment while audio is still buffered for playback. A sustained streak
+and late packets are ignored. Decoding starts as soon as a packet is available.
+While the decoder is busy, the queue retains up to three packets totaling up
+to 60 ms of encoded audio, counting all frames in each packet. Exceeding either
+limit replaces the backlog with the newest complete packet. A single longer
+packet can still play on its own. The separate PCM playback buffer holds up
+to 200 ms.
+
+Short RTP losses and isolated corrupt Opus packets share a 60 ms recovery
+budget. For whole 10 ms gaps, the decoder uses in-band repair data from the
+next packet when present and falls back to loss concealment. It adds recovered
+samples only while audio is still buffered for playback. A sustained streak
 of corrupt packets fails the microphone pipeline. The pipeline accounts for
 padding-only sequence numbers without decoding audio. Longer clock interruptions
 and locally dropped packets discard old PCM and resume at the latest audio
@@ -351,7 +368,9 @@ profile, and all other SPS fields remain intact.
 Capability-checked ICodecAPI controls request keyframes and update bitrate without
 replacing the transform where supported. Rejected controls, ignored keyframe
 requests, or format changes use the existing replacement path. Recovery remains
-pending until a keyframe is encoded. On a capture timeout the converter can
+pending until a keyframe is encoded. After a rejected video send the coordinator
+withholds dependent pictures until the peer accepts a keyframe. Each quality
+profile starts with a fresh count of sender pressure events. On a capture timeout the converter can
 reuse its NV12 output or render the cached desktop at new dimensions. The capture
 session releases each acquired DXGI frame. Optional low-latency and
 peak-constrained rate controls preserve existing budgets and driver fallback.

@@ -6,25 +6,38 @@ internal static class ScreenViewH264ColorMetadata
 {
     public static byte[] Apply(byte[] annexB)
     {
-        using var output = new MemoryStream(annexB.Length + 16);
+        // Only stage the rewritten headers. The final picture can be much larger than the SPS.
+        using var output = new MemoryStream();
+        int copied = 0;
         int position = 0;
         while (position < annexB.Length)
         {
             int prefix = PrefixLength(annexB, position);
             if (prefix == 0) throw Invalid();
             int start = position + prefix;
-            int end = start;
-            while (end < annexB.Length && PrefixLength(annexB, end) == 0) end++;
-            output.Write(annexB.AsSpan(position, prefix));
+            int end = NextStartCode(annexB.AsSpan(start)) + start;
             if (start < end && (annexB[start] & 31) == 7)
             {
-                output.WriteByte(annexB[start]);
+                output.Write(annexB.AsSpan(copied, start + 1 - copied));
                 output.Write(RewriteSequence(annexB.AsSpan(start + 1, end - start - 1)));
+                copied = end;
             }
-            else output.Write(annexB.AsSpan(start, end - start));
             position = end;
         }
-        return output.ToArray();
+        if (copied == 0) return annexB;
+        int written = (int)output.Length;
+        byte[] result = GC.AllocateUninitializedArray<byte>(checked(written + annexB.Length - copied));
+        output.GetBuffer().AsSpan(0, written).CopyTo(result);
+        annexB.AsSpan(copied).CopyTo(result.AsSpan(written));
+        return result;
+    }
+
+    internal static int NextStartCode(ReadOnlySpan<byte> data)
+    {
+        ReadOnlySpan<byte> suffix = [0, 0, 1];
+        int index = data.IndexOf(suffix);
+        if (index < 0) return data.Length;
+        return index > 0 && data[index - 1] == 0 ? index - 1 : index;
     }
 
     private static byte[] RewriteSequence(ReadOnlySpan<byte> escaped)

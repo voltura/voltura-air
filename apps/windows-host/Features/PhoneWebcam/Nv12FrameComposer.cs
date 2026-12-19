@@ -1,7 +1,12 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
 namespace VolturaAir.Host.Features.PhoneWebcam;
 
 internal static class Nv12FrameComposer
 {
+    internal const int MaximumDimension = 4096;
+
     internal static void FitIntoCanvas(
         ReadOnlySpan<byte> source,
         int sourceWidth,
@@ -14,7 +19,8 @@ internal static class Nv12FrameComposer
         int targetWidth,
         int targetHeight)
     {
-        if (sourceWidth <= 0 || sourceHeight <= 0 || sourceStride < sourceWidth || sourceBufferHeight < sourceHeight ||
+        if (sourceWidth is <= 0 or > MaximumDimension || sourceHeight is <= 0 or > MaximumDimension ||
+            sourceStride < sourceWidth || sourceBufferHeight < sourceHeight ||
             sourceLeft < 0 || sourceTop < 0 || sourceLeft > sourceStride - sourceWidth ||
             sourceTop > sourceBufferHeight - sourceHeight || (sourceBufferHeight & 1) != 0 ||
             (sourceLeft & 1) != 0 || (sourceTop & 1) != 0 ||
@@ -77,59 +83,99 @@ internal static class Nv12FrameComposer
             return;
         }
 
+        int sourceUv = sourceStride * sourceBufferHeight;
+        int targetUv = targetWidth * targetHeight;
         if (fittedWidth == sourceWidth && fittedHeight == sourceHeight)
         {
             for (int row = 0; row < sourceHeight; ++row)
                 source.Slice((sourceTop + row) * sourceStride + sourceLeft, sourceWidth)
                     .CopyTo(target.Slice((top + row) * targetWidth + left, sourceWidth));
-        }
-        else
-        {
-            Span<int> lumaColumns = stackalloc int[fittedWidth];
-            for (int column = 0; column < fittedWidth; ++column)
-                lumaColumns[column] = column * sourceWidth / fittedWidth;
-            for (int row = 0; row < fittedHeight; ++row)
-            {
-                int sourceRow = row * sourceHeight / fittedHeight;
-                Span<byte> targetRow = target.Slice((top + row) * targetWidth + left, fittedWidth);
-                ReadOnlySpan<byte> sourceRowData = source.Slice((sourceTop + sourceRow) * sourceStride + sourceLeft, sourceWidth);
-                for (int column = 0; column < fittedWidth; ++column)
-                    targetRow[column] = sourceRowData[lumaColumns[column]];
-            }
-        }
-
-        int sourceUv = sourceStride * sourceBufferHeight;
-        int targetUv = targetWidth * targetHeight;
-        int fittedChromaHeight = fittedHeight / 2;
-        int sourceChromaHeight = sourceHeight / 2;
-        int fittedChromaWidth = fittedWidth / 2;
-        int sourceChromaWidth = sourceWidth / 2;
-        if (fittedWidth == sourceWidth && fittedHeight == sourceHeight)
-        {
             for (int row = 0; row < sourceHeight / 2; ++row)
                 source.Slice(sourceUv + (sourceTop / 2 + row) * sourceStride + sourceLeft, sourceWidth)
                     .CopyTo(target.Slice(targetUv + (top / 2 + row) * targetWidth + left, sourceWidth));
+            return;
         }
-        else
+
+        ScalePlane(source[(sourceTop * sourceStride + sourceLeft)..], sourceStride, sourceWidth, sourceHeight,
+            target[(top * targetWidth + left)..], targetWidth, fittedWidth, fittedHeight, 1);
+        ScalePlane(source[(sourceUv + sourceTop / 2 * sourceStride + sourceLeft)..], sourceStride, sourceWidth, sourceHeight,
+            target[(targetUv + top / 2 * targetWidth + left)..], targetWidth, fittedWidth, fittedHeight, 2);
+    }
+
+    private readonly record struct Coverage(int First, int Last, int FirstWeight, int LastWeight)
+    {
+        internal static Coverage For(int position, int extent, int unit)
         {
-            Span<int> chromaColumns = stackalloc int[fittedChromaWidth];
-            for (int column = 0; column < fittedChromaWidth; ++column)
-                chromaColumns[column] = column * sourceChromaWidth / fittedChromaWidth * 2;
-            for (int row = 0; row < fittedChromaHeight; ++row)
+            int start = position * extent;
+            int end = start + extent;
+            int first = start / unit;
+            int last = (end - 1) / unit;
+            return new(first, last, (first + 1) * unit - start, first == last ? 0 : end - last * unit);
+        }
+    }
+
+    private static void ScalePlane(ReadOnlySpan<byte> source, int stride, int sourceWidth, int sourceHeight,
+        Span<byte> target, int targetStride, int width, int height, int components)
+    {
+        // Both planes use the same ratios. Measuring coverage in half-size units
+        // keeps 255 * 2048 * 2048 within an int even at the decoder limit.
+        int area = (sourceWidth / 2) * (sourceHeight / 2);
+        // Replace per-byte division with an exact integer quotient. Rounding
+        // the reciprocal up adds less than 2^30 / 2^52 to the quotient,
+        // smaller than the minimum step 1 / area (area <= 2^22).
+        const int precision = 52;
+        long reciprocal = ((1L << precision) + area - 1) / area;
+        Span<Coverage> columns = stackalloc Coverage[width];
+        for (int x = 0; x < width; ++x)
+        {
+            Coverage c = Coverage.For(x / components, sourceWidth / 2, width / 2);
+            int channel = x % components;
+            columns[x] = new(c.First * components + channel, c.Last * components + channel, c.FirstWeight, c.LastWeight);
+        }
+
+        Span<int> vertical = stackalloc int[sourceWidth];
+        for (int y = 0; y < height / components; ++y)
+        {
+            Coverage rows = Coverage.For(y, sourceHeight / 2, height / 2);
+            vertical.Clear();
+            for (int row = rows.First; row <= rows.Last; ++row)
             {
-                int sourceRow = row * sourceChromaHeight / fittedChromaHeight;
-                ReadOnlySpan<byte> sourceRowData = source.Slice(
-                    sourceUv + (sourceTop / 2 + sourceRow) * sourceStride + sourceLeft,
-                    sourceWidth);
-                Span<byte> targetRow = target.Slice(targetUv + (top / 2 + row) * targetWidth + left, fittedWidth);
-                for (int column = 0; column < fittedChromaWidth; ++column)
-                {
-                    int sourceColumn = chromaColumns[column];
-                    targetRow[column * 2] = sourceRowData[sourceColumn];
-                    targetRow[column * 2 + 1] = sourceRowData[sourceColumn + 1];
-                }
+                int weight = row == rows.First ? rows.FirstWeight : row == rows.Last ? rows.LastWeight : height / 2;
+                AddRow(source.Slice(row * stride, sourceWidth), vertical, weight);
+            }
+
+            // Keep U and V independent and round only after both passes.
+            Span<byte> output = target.Slice(y * targetStride, width);
+            for (int x = 0; x < output.Length; ++x)
+            {
+                Coverage c = columns[x];
+                int sum = vertical[c.First] * c.FirstWeight + vertical[c.Last] * c.LastWeight;
+                for (int i = c.First + components; i < c.Last; i += components)
+                    sum += vertical[i] * (width / 2);
+                output[x] = (byte)(((sum + area / 2) * reciprocal) >> precision);
             }
         }
+    }
+
+    private static void AddRow(ReadOnlySpan<byte> pixels, Span<int> sums, int weight)
+    {
+        int x = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var factor = new Vector<int>(weight);
+            Span<Vector<int>> blocks = MemoryMarshal.Cast<int, Vector<int>>(sums);
+            for (int i = 0; x <= pixels.Length - Vector<byte>.Count; x += Vector<byte>.Count, i += 4)
+            {
+                Vector.Widen(new Vector<byte>(pixels[x..]), out var low, out var high);
+                Vector.Widen(Vector.AsVectorInt16(low), out var a, out var b);
+                Vector.Widen(Vector.AsVectorInt16(high), out var c, out var d);
+                blocks[i] += a * factor;
+                blocks[i + 1] += b * factor;
+                blocks[i + 2] += c * factor;
+                blocks[i + 3] += d * factor;
+            }
+        }
+        for (; x < pixels.Length; ++x) sums[x] += pixels[x] * weight;
     }
 
     private static void FillMargins(Span<byte> plane, int stride, int height,

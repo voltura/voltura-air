@@ -88,8 +88,10 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         await AssertBufferedAudioAsync(buffer, frameBytes * 2);
     }
 
-    [Fact]
-    public async Task OpusPacketCanContainSeveralFramesWithinTheRtpDatagramLimit()
+    [Theory]
+    [InlineData(2, 280_000)]
+    [InlineData(4, 140_000)]
+    public async Task OpusPacketCanContainSeveralFramesWithinTheRtpDatagramLimit(int frames, int bitrate)
     {
         const int samples = 960;
         const int frameBytes = samples * 2 * sizeof(short);
@@ -97,12 +99,12 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         await using PhoneWebcamAudioPipeline pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
         var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
         using IOpusEncoder encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
-        encoder.Bitrate = 280_000;
+        encoder.Bitrate = bitrate;
         encoder.UseVBR = false;
         byte[] frame = Encode(encoder, samples);
         var repacketizer = new OpusRepacketizer();
-        Assert.Equal(OpusError.OPUS_OK, repacketizer.AddPacket(frame, 0, frame.Length));
-        Assert.Equal(OpusError.OPUS_OK, repacketizer.AddPacket(frame, 0, frame.Length));
+        for (int i = 0; i < frames; ++i)
+            Assert.Equal(OpusError.OPUS_OK, repacketizer.AddPacket(frame, 0, frame.Length));
         byte[] opus = new byte[PhoneWebcamWebRtcPeer.MaximumAudioRtpPacketBytes];
         int length = repacketizer.CreatePacket(opus, 0, opus.Length);
         Assert.True(length > 1275);
@@ -112,7 +114,7 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         pipeline.Start();
         pipeline.Submit(rtp);
 
-        await AssertBufferedAudioAsync(buffer, frameBytes * 2);
+        await AssertBufferedAudioAsync(buffer, frameBytes * frames);
     }
 
     [Theory]
@@ -159,7 +161,90 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         pipeline.Submit(next);
         pipeline.Submit(first);
         pipeline.Start();
-        await AssertBufferedAudioAsync(buffer, frameBytes * 2);
+        await AssertBufferedAudioAsync(buffer, frameBytes * 3);
+    }
+
+    [Theory]
+    [InlineData(3, 960, 3)]
+    [InlineData(4, 480, 1)]
+    [InlineData(5, 960, 2)]
+    [InlineData(2, 1920, 1)]
+    [InlineData(2, 2880, 1)]
+    public async Task MicrophoneDecodesShortBurstsInOrderAndRestartsAtNewestOnOverrun(
+        int packets, int samples, int retained)
+    {
+        var factory = new FakeDeviceFactory(new FakeRecorder());
+        await using var pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
+        var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
+        using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
+        using var reference = OpusCodecFactory.CreateDecoder(48000, 2);
+        var expected = new short[retained * samples * 2];
+        int written = 0;
+        ushort sequence = ushort.MaxValue - 1;
+        uint timestamp = uint.MaxValue - (uint)samples + 1;
+
+        // Queue before Start to simulate a busy decoder without depending on thread timing.
+        for (int i = 0; i < packets; ++i)
+        {
+            byte[] frame = Encode(encoder, samples);
+            pipeline.Submit(CreateRtpPacket(sequence++, timestamp, frame));
+            timestamp = unchecked(timestamp + (uint)samples);
+            if (i == 0) pipeline.Submit(CreateRtpPacket(sequence++, timestamp, [0, 2], padding: true));
+            if (i >= packets - retained)
+            {
+                Assert.Equal(samples, reference.Decode(frame, expected.AsSpan(written), samples, false));
+                written += samples * 2;
+            }
+        }
+
+        pipeline.Start();
+        byte[] played = new byte[expected.Length * sizeof(short)];
+        await AssertBufferedAudioAsync(buffer, played.Length);
+        Assert.Equal(played.Length, buffer.Read(played));
+        Assert.Equal(System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan()).ToArray(), played);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), buffer.BufferDuration);
+    }
+
+    [Fact]
+    public async Task MicrophoneUsesInBandRecoveryWithoutDelayingTheNextPacket()
+    {
+        const int samples = 960;
+        const int frameBytes = samples * 2 * sizeof(short);
+        var factory = new FakeDeviceFactory(new FakeRecorder());
+        await using var pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
+        var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
+        using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_VOIP);
+        encoder.Bitrate = 32_000;
+        encoder.ForceChannels = 1;
+        encoder.UseInbandFEC = true;
+        encoder.PacketLossPercent = 15;
+        using var reference = OpusCodecFactory.CreateDecoder(48000, 2);
+        using var concealment = OpusCodecFactory.CreateDecoder(48000, 2);
+        var expected = new short[samples * 2 * 3];
+        var predicted = new short[samples * 2];
+        pipeline.Start();
+        for (ushort i = 0; i < 3; i++)
+        {
+            byte[] frame = Encode(encoder, samples);
+            Assert.Equal(samples, reference.Decode(frame, expected, samples, false));
+            Assert.Equal(samples, concealment.Decode(frame, predicted, samples, false));
+            pipeline.Submit(CreateRtpPacket(i, (uint)i * samples, frame));
+            await AssertBufferedAudioAsync(buffer, frameBytes);
+            if (i < 2) buffer.ClearBuffer();
+        }
+
+        _ = Encode(encoder, samples); // Lost in transit.
+        byte[] next = Encode(encoder, samples);
+        Assert.Equal(samples, reference.Decode(next, expected.AsSpan(samples * 2), samples, true));
+        Assert.Equal(samples, concealment.Decode([], predicted, samples, false));
+        Assert.False(expected.AsSpan(samples * 2, samples * 2).SequenceEqual(predicted));
+        Assert.Equal(samples, reference.Decode(next, expected.AsSpan(samples * 4), samples, false));
+        pipeline.Submit(CreateRtpPacket(4, 4 * samples, next));
+
+        await AssertBufferedAudioAsync(buffer, 3 * frameBytes);
+        var played = new byte[3 * frameBytes];
+        Assert.Equal(played.Length, buffer.Read(played));
+        Assert.Equal(System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan()).ToArray(), played);
     }
 
     [Fact]

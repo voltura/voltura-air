@@ -155,19 +155,21 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         await AssertControlHealthyAsync(control);
     }
 
-    [Fact]
-    public async Task RecoveryWaitsForAnAcceptedKeyFrameBeforeSendingDependentFrames()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoveryWaitsForAnAcceptedKeyFrameBeforeSendingDependentFrames(bool captureFailed)
     {
         AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowScreenViewing = true });
         int captured = 0;
         var capture = new AdaptiveCaptureSource
         {
-            CaptureFailuresRemaining = 1,
+            CaptureFailuresRemaining = captureFailed ? 1 : 0,
             CaptureOverride = async (_, profile, _, token) =>
             {
                 int index = ++captured;
                 if (index > 4) await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                bool keyFrame = index % 2 == 0;
+                bool keyFrame = index == 4 || index == (captureFailed ? 2 : 1);
                 return new([0, 0, 0, 1, keyFrame ? (byte)0x65 : (byte)0x41, checked((byte)index)],
                     profile.MaxWidth, profile.MaxHeight, profile.FramesPerSecond, keyFrame);
             }
@@ -181,8 +183,8 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         await StartAndAnswerAsync(control, key, "screen-recovery-keyframe");
         await peer.AcceptedFrame.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
-        Assert.Equal(new byte[] { 2, 4 }, peer.SentVideoMarkers.ToArray());
-        Assert.All(capture.ForceKeyFrameRequests.Take(5), requested => Assert.True(requested));
+        Assert.Equal(new byte[] { captureFailed ? (byte)2 : (byte)1, 4 }, peer.SentVideoMarkers.ToArray());
+        Assert.All(capture.ForceKeyFrameRequests.Take(captureFailed ? 5 : 4), requested => Assert.True(requested));
         await AssertControlHealthyAsync(control);
     }
 

@@ -129,10 +129,8 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
             if (encodedSample is null)
                 throw new ScreenViewCaptureException("encoder-failed", "The Windows H.264 encoder returned no video sample.");
             byte[] bytes = ReadSample(encodedSample);
-            bool hasSequence = ContainsNalType(bytes, 7);
+            var (hasSequence, hasPicture, keyFrame) = InspectAnnexB(bytes);
             if (hasSequence) bytes = ScreenViewH264ColorMetadata.Apply(bytes);
-            bool keyFrame = ContainsNalType(bytes, 5);
-            bool hasPicture = (hasSequence || keyFrame) && ContainsNalType(bytes, 8);
             if (keyFrame && !(hasSequence && hasPicture) && _parameterSets.Length == 0)
                 RefreshParameterSets();
             bytes = ApplyKeyFrameParameters(bytes, hasSequence, hasPicture, keyFrame, ref _parameterSets);
@@ -307,22 +305,31 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
         }
     }
 
+    internal static (bool HasSequence, bool HasPicture, bool KeyFrame) InspectAnnexB(ReadOnlySpan<byte> accessUnit)
+    {
+        uint types = AnnexBNalTypes(accessUnit);
+        return ((types & (1u << 7)) != 0, (types & (1u << 8)) != 0, (types & (1u << 5)) != 0);
+    }
+
+    private static uint AnnexBNalTypes(ReadOnlySpan<byte> accessUnit)
+    {
+        uint types = 0;
+        ReadOnlySpan<byte> startCode = [0, 0, 1];
+        while (accessUnit.Length >= 4)
+        {
+            // A four-byte start code contains the same three-byte suffix.
+            int prefix = accessUnit.IndexOf(startCode);
+            if (prefix < 0 || prefix + 3 >= accessUnit.Length) break;
+            accessUnit = accessUnit[(prefix + 3)..];
+            types |= 1u << (accessUnit[0] & 0x1f);
+        }
+        return types;
+    }
+
     internal static bool ContainsNalType(ReadOnlySpan<byte> accessUnit, byte nalType)
     {
         if (StartsWithAnnexB(accessUnit))
-        {
-            ReadOnlySpan<byte> startCode = [0, 0, 1];
-            while (accessUnit.Length >= 4)
-            {
-                // A four-byte start code contains the same three-byte suffix.
-                int prefix = accessUnit.IndexOf(startCode);
-                if (prefix < 0 || prefix + 3 >= accessUnit.Length) return false;
-                int header = prefix + 3;
-                if ((accessUnit[header] & 0x1f) == nalType) return true;
-                accessUnit = accessUnit[header..];
-            }
-            return false;
-        }
+            return nalType < 32 && (AnnexBNalTypes(accessUnit) & (1u << nalType)) != 0;
         int offset = 0;
         while (offset + 4 <= accessUnit.Length)
         {
@@ -339,7 +346,7 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
     {
         if (configuration.Length > MaximumParameterSetBytes) return [];
         byte[] annexB = StartsWithAnnexB(configuration) ? configuration.ToArray() : ConvertAvcConfiguration(configuration);
-        return ContainsNalType(annexB, 7) && ContainsNalType(annexB, 8) ? annexB : [];
+        return InspectAnnexB(annexB) is (true, true, _) ? annexB : [];
     }
 
     internal static byte[] ApplyKeyFrameParameters(byte[] accessUnit, bool hasSequence, bool hasPicture,
@@ -362,13 +369,10 @@ internal sealed class ScreenViewHardwareH264Encoder : IScreenViewFrameEncoder
     private static byte[] ExtractInBandParameterSets(ReadOnlySpan<byte> accessUnit)
     {
         using var parameterSets = new MemoryStream();
-        ReadOnlySpan<byte> startCodeSuffix = [0, 0, 1];
         while (StartsWithAnnexB(accessUnit))
         {
             int prefixLength = accessUnit[2] == 1 ? 3 : 4;
-            int relativeNext = accessUnit[prefixLength..].IndexOf(startCodeSuffix);
-            int end = relativeNext < 0 ? accessUnit.Length : prefixLength + relativeNext;
-            if (relativeNext > 0 && accessUnit[end - 1] == 0) end--;
+            int end = prefixLength + ScreenViewH264ColorMetadata.NextStartCode(accessUnit[prefixLength..]);
             if (end > prefixLength && (accessUnit[prefixLength] & 0x1f) is 7 or 8)
             {
                 if (end > MaximumParameterSetBytes - parameterSets.Length) return [];

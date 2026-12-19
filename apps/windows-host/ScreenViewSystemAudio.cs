@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Concentus;
 using Concentus.Enums;
@@ -68,6 +69,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
     private const int MaximumQueuedFrames = 5;
     private const int MaximumOpusPacketBytes = 1275;
     private const int CaptureGapTolerance = FrameSamples;
+    private static readonly ReadOnlyMemory<byte> Silence = new byte[FrameBytes * MaximumQueuedFrames];
     private readonly Channel<bool> _defaultDeviceChanges = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
     private readonly AudioFrameClock _frameClock = new();
@@ -86,9 +88,9 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         if (length == 0) return null;
 
         int discarded = alignedLength - length;
-        byte[] bytes = new byte[length];
-        if ((flags & AudioClientBufferFlags.Silent) == 0)
-            data.Slice(discarded, length).CopyTo(bytes);
+        ReadOnlyMemory<byte> bytes = (flags & AudioClientBufferFlags.Silent) != 0
+            ? Silence[..length]
+            : data.Slice(discarded, length).ToArray();
         long? timestamp = qpcPosition >= 0 && (flags & AudioClientBufferFlags.TimestampError) == 0
             ? TimestampFromPosition(qpcPosition) + discarded / SampleBytes
             : null;
@@ -96,7 +98,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         return new(bytes, timestamp, samplePosition + discarded / SampleBytes, discontinuity);
     }
 
-    internal sealed record AudioBlock(byte[] Bytes, long? Timestamp, long SamplePosition, bool Discontinuity);
+    internal sealed record AudioBlock(ReadOnlyMemory<byte> Bytes, long? Timestamp, long SamplePosition, bool Discontinuity);
 
     // The same RTP track survives output-device changes, so each new run keeps this floor.
     internal sealed class AudioFrameClock
@@ -149,15 +151,14 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
     {
         ScreenViewSoundQuality appliedSoundQuality = getSoundQuality();
         using IOpusEncoder encoder = CreateEncoder(appliedSoundQuality);
-        // A full capture block can follow up to one unfinished Opus frame.
-        byte[] pending = new byte[FrameBytes * MaximumQueuedFrames + FrameBytes - SampleBytes];
-        short[] pcm = new short[FrameSamples * Channels];
+        byte[] pending = new byte[FrameBytes];
         byte[] encodedPacket = new byte[MaximumOpusPacketBytes];
         int pendingLength = 0;
         long? expectedCaptureTimestamp = null;
         long? expectedSamplePosition = null;
         await foreach (AudioBlock block in blocks.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Count dropped PCM from the capture sample positions. Use QPC only for gaps in
             // the capture itself, comparing adjacent blocks so ordinary clock drift stays local.
             long droppedSamples = (block.SamplePosition - expectedSamplePosition) ?? 0;
@@ -179,30 +180,43 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
             long? observedTimestamp = captureGap >= -CaptureGapTolerance ? block.Timestamp : null;
             expectedCaptureTimestamp = (observedTimestamp ?? predictedCaptureTimestamp) + samples;
             expectedSamplePosition = block.SamplePosition + samples;
-            block.Bytes.CopyTo(pending.AsSpan(pendingLength));
-            pendingLength += block.Bytes.Length;
-
-            int consumed = 0;
-            while (pendingLength - consumed >= FrameBytes)
+            ReadOnlySpan<byte> remaining = block.Bytes.Span;
+            while (!remaining.IsEmpty)
             {
+                // A canceled channel reader can still yield buffered blocks. Stop between
+                // frames even when a single WASAPI callback supplied several of them.
+                cancellationToken.ThrowIfCancellationRequested();
+                ReadOnlySpan<byte> frame;
+                if (pendingLength == 0 && remaining.Length >= FrameBytes)
+                {
+                    frame = remaining[..FrameBytes];
+                    remaining = remaining[FrameBytes..];
+                }
+                else
+                {
+                    int take = Math.Min(FrameBytes - pendingLength, remaining.Length);
+                    remaining[..take].CopyTo(pending.AsSpan(pendingLength));
+                    pendingLength += take;
+                    remaining = remaining[take..];
+                    if (pendingLength < FrameBytes) break;
+                    frame = pending;
+                    pendingLength = 0;
+                }
                 ScreenViewSoundQuality soundQuality = getSoundQuality();
                 if (soundQuality != appliedSoundQuality)
                 {
                     ApplyEncodingProfile(encoder, soundQuality);
                     appliedSoundQuality = soundQuality;
                 }
-                Buffer.BlockCopy(pending, consumed, pcm, 0, FrameBytes);
-                int encoded = encoder.Encode(pcm, FrameSamples, encodedPacket, MaximumOpusPacketBytes);
+                int encoded = encoder.Encode(MemoryMarshal.Cast<byte, short>(frame), FrameSamples, encodedPacket, MaximumOpusPacketBytes);
+                cancellationToken.ThrowIfCancellationRequested();
                 uint timestamp = frameClock.TakeFrame();
                 if (encoded > 0)
                 {
                     byte[] packet = encodedPacket.AsSpan(0, encoded).ToArray();
                     _ = send(new(packet, timestamp));
                 }
-                consumed += FrameBytes;
             }
-            pendingLength -= consumed;
-            if (consumed > 0 && pendingLength > 0) Buffer.BlockCopy(pending, consumed, pending, 0, pendingLength);
         }
     }
 

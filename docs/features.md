@@ -454,13 +454,16 @@ failure keeps session state without a background retry loop.
   adds no webcam-specific account, billing, entitlement, or quota.
 - The host receives one H.264 track, bounds encoded and decoded work to latest-frame
   capacity, coalesces closely spaced keyframe requests, decodes through Media
-  Foundation, and normalizes portrait, landscape,
-  and lower-resolution input into fixed NV12 1920 x 1080 output. The native camera
+  Foundation, and centers the image on a fixed NV12 1920 x 1080 canvas.
+  Larger frames are area-averaged to reduce jagged edges and shimmer in fine
+  detail. Smaller frames keep their original resolution. The native camera
   advertises only NV12 1920 x 1080 at 30 fps. A transient camera handoff retains the
   last valid frame; explicit stop, session loss, removal, and shutdown clear it
   immediately to the waiting frame.
 - Optional audio adds one bounded Opus track, decoded in managed code and written
-  to the exact detected VB-CABLE endpoint. When its playback buffer fills, the
+  to the exact detected VB-CABLE endpoint. Short bursts of microphone packets
+  are decoded in order without waiting for more packets. If the decoder falls
+  behind, it resumes with the newest packet. When the playback buffer fills, the
   newest complete audio frame takes precedence. An unexpected playback stop
   ends the audio-enabled webcam session. VB-CABLE is third-party donationware,
   is not included or distributed with Voltura Air, and must be obtained directly

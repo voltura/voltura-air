@@ -27,8 +27,8 @@ public sealed class ScreenViewSystemAudioTests
 
         Assert.NotNull(block);
         Assert.Equal(size, block.Bytes.Length);
-        Assert.Equal(41, block.Bytes[0]);
-        Assert.Equal(42, block.Bytes[^1]);
+        Assert.Equal(41, block.Bytes.Span[0]);
+        Assert.Equal(42, block.Bytes.Span[^1]);
         Assert.Equal(48_002L, block.Timestamp);
         Assert.Equal(7, block.SamplePosition);
         Assert.True(block.Discontinuity);
@@ -45,7 +45,7 @@ public sealed class ScreenViewSystemAudioTests
             3);
 
         Assert.NotNull(block);
-        Assert.Equal([0, 0, 0, 0], block.Bytes);
+        Assert.Equal([0, 0, 0, 0], block.Bytes.ToArray());
         Assert.Null(block.Timestamp);
         Assert.True(block.Discontinuity);
     }
@@ -55,7 +55,7 @@ public sealed class ScreenViewSystemAudioTests
     {
         var queue = ScreenViewSystemAudioCapture.CreatePendingAudioQueue();
         for (int index = 0; index < 6; index++)
-            Assert.True(queue.Writer.TryWrite(new([0, 0, 0, 0], 0, index, false)));
+            Assert.True(queue.Writer.TryWrite(new(new byte[4], 0, index, false)));
 
         Assert.True(queue.Reader.TryRead(out var first));
         Assert.Equal(1, first.SamplePosition);
@@ -63,6 +63,62 @@ public sealed class ScreenViewSystemAudioTests
         Assert.Equal(2, second.SamplePosition);
         queue.Writer.TryComplete();
         Assert.False(queue.Writer.TryWrite(first));
+    }
+
+    [Fact]
+    public async Task CancellationStopsWithinABlockAndDiscardsQueuedAudio()
+    {
+        using var stop = new CancellationTokenSource();
+        var queue = ScreenViewSystemAudioCapture.CreatePendingAudioQueue();
+        for (int i = 0; i < 5; i++)
+            Assert.True(queue.Writer.TryWrite(Block(4800, 10_000 + i * 4800, i * 4800)));
+        queue.Writer.Complete();
+        int sent = 0;
+        var clock = new ScreenViewSystemAudioCapture.AudioFrameClock();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, clock, _ =>
+            {
+                sent++;
+                stop.Cancel();
+                return true;
+            }, () => ScreenViewSoundQuality.High, stop.Token));
+
+        Assert.Equal(1, sent);
+        Assert.Equal(10_960u, clock.TakeFrame());
+    }
+
+    [Fact]
+    public async Task FragmentedCaptureProducesTheSameOpusPacketsAsWholeFrames()
+    {
+        byte[] source = new byte[960 * 4 * 4];
+        new Random(17).NextBytes(source);
+        async Task<List<byte[]>> EncodeAsync(int[] sizes)
+        {
+            var queue = ScreenViewSystemAudioCapture.CreatePendingAudioQueue();
+            int position = 0;
+            foreach (int samples in sizes)
+            {
+                byte[] capture = source.AsSpan(position * 4, samples * 4).ToArray();
+                var block = ScreenViewSystemAudioCapture.CopyAudioBlock(capture, 0, position * TimeSpan.TicksPerSecond / 48_000, position);
+                Assert.NotNull(block);
+                Array.Clear(capture);
+                Assert.True(queue.Writer.TryWrite(block));
+                position += samples;
+            }
+            queue.Writer.Complete();
+            List<byte[]> packets = [];
+            await ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, new(), frame =>
+            {
+                packets.Add(frame.Bytes);
+                return true;
+            }, () => ScreenViewSoundQuality.High, TestContext.Current.CancellationToken);
+            Assert.Equal(4, packets.Count);
+            return packets;
+        }
+
+        var whole = await EncodeAsync([960, 960, 960, 960]);
+        var split = await EncodeAsync([1, 958, 1922, 959]);
+        for (int i = 0; i < whole.Count; i++) Assert.Equal(whole[i], split[i]);
     }
 
     [Fact]

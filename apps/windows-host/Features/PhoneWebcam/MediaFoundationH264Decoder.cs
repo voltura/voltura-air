@@ -13,7 +13,7 @@ internal sealed partial class MediaFoundationH264Decoder : IDisposable
     internal const int Height = 1080;
     internal const int FrameBytes = Width * Height * 3 / 2;
     private const int Maximum1080pDecoderBytes = Width * 1088 * 3 / 2;
-    private const int MaximumDecodedDimension = 4096;
+    private const int MaximumDecodedDimension = Nv12FrameComposer.MaximumDimension;
     private const int MaximumDecodedStride = 8192;
     private const int MaximumDecodedBytes = MaximumDecodedStride * MaximumDecodedDimension * 3 / 2;
     private const int MaximumConsecutiveFormatChanges = 8;

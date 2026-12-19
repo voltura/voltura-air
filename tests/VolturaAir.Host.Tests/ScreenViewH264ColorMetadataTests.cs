@@ -27,6 +27,19 @@ public sealed class ScreenViewH264ColorMetadataTests
     }
 
     [Fact]
+    public void MixedPrefixesPreservePicturesAndRewriteEverySequence()
+    {
+        byte[] picture = [0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0, 0, 3, 1, 2];
+        byte[] input = [.. picture, .. Sequence, .. picture, .. Sequence[1..], .. picture];
+        byte[] rewritten = ScreenViewH264ColorMetadata.Apply(Sequence);
+        byte[] expected = [.. picture, .. rewritten, .. picture, .. rewritten[1..], .. picture];
+        Assert.Equal((true, true, true), ScreenViewHardwareH264Encoder.InspectAnnexB(input));
+        Assert.Equal(expected, ScreenViewH264ColorMetadata.Apply(input));
+        Assert.Equal((false, false, false), ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 1, 0x41, 0, 0, 1]));
+        Assert.Equal((false, false, true), ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 0, 1, 0x65]));
+    }
+
+    [Fact]
     public void AccessUnitsWithoutSequenceHeadersAreUnchanged()
     {
         byte[] frame = [0, 0, 0, 1, 0x41, 5, 6, 0, 0, 3, 0];

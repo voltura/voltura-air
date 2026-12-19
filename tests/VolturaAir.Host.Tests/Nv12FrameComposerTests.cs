@@ -55,24 +55,78 @@ public sealed class Nv12FrameComposerTests
 
         Nv12FrameComposer.FitIntoCanvas(source, 4, 8, 4, 0, 0, 8, result, 8, 4);
 
-        Assert.Equal([16, 16, 20, 22, 16, 16, 16, 16], result.AsSpan(0, 8).ToArray());
-        Assert.Equal([16, 16, 44, 46, 16, 16, 16, 16], result.AsSpan(24, 8).ToArray());
-        Assert.Equal([128, 128, 52, 53, 128, 128, 128, 128], result.AsSpan(32, 8).ToArray());
+        Assert.Equal([16, 16, 23, 25, 16, 16, 16, 16], result.AsSpan(0, 8).ToArray());
+        Assert.Equal([16, 16, 47, 49, 16, 16, 16, 16], result.AsSpan(24, 8).ToArray());
+        Assert.Equal([128, 128, 55, 56, 128, 128, 128, 128], result.AsSpan(32, 8).ToArray());
     }
 
     [Theory]
+    [InlineData(2)]
+    [InlineData(10)]
+    [InlineData(18)]
+    [InlineData(20)]
+    [InlineData(26)]
+    [InlineData(38)]
+    public void DownscalingAveragesOnlyVisibleSamplesInEachPlane(int width)
+    {
+        const int stride = 47;
+        byte[] source = new byte[stride * 44 * 3 / 2];
+        new Random(31).NextBytes(source);
+        byte[] target = new byte[width * width * 3 / 2];
+        Nv12FrameComposer.FitIntoCanvas(source, 40, 40, stride, 2, 2, 44, target, width, width);
+        CheckPlane(2 * stride + 2, 0, 1);
+        CheckPlane(45 * stride + 2, width * width, 2);
+
+        void CheckPlane(int start, int output, int channels)
+        {
+            // Integrate over a common integer grid independently of the scaler's row weights.
+            int size = 40 / channels;
+            int fitted = width / channels;
+            for (int y = 0; y < fitted; ++y)
+                for (int x = 0; x < fitted; ++x)
+                    for (int channel = 0; channel < channels; ++channel)
+                    {
+                        int sum = 0;
+                        for (int dy = 0; dy < size; ++dy)
+                            for (int dx = 0; dx < size; ++dx)
+                            {
+                                int row = (y * size + dy) / fitted;
+                                int column = (x * size + dx) / fitted;
+                                sum += source[start + row * stride + column * channels + channel];
+                            }
+                        Assert.Equal((sum + size * size / 2) / (size * size), target[output++]);
+                    }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void HalvingCheckerboardIsStableAcrossOnePixelMovement(int phase)
+    {
+        byte[] source = new byte[64 * 32 * 3 / 2];
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 64; ++x)
+                source[y * 64 + x] = (byte)(((x + y + phase) & 1) == 0 ? 16 : 235);
+        byte[] result = new byte[32 * 16 * 3 / 2];
+        Nv12FrameComposer.FitIntoCanvas(source, 64, 32, 64, 0, 0, 32, result, 32, 16);
+        Assert.All(result[..(32 * 16)], value => Assert.Equal(126, value));
+    }
+
+    [Theory]
+    [InlineData(4096, 4096, 2, 2)]
     [InlineData(2148, 2, 1920, 2)]
     [InlineData(2, 2140, 2, 1080)]
     public void DownscalingUsesEveryPixelAlongTheLimitingDimension(
         int sourceWidth, int sourceHeight, int targetWidth, int targetHeight)
     {
         byte[] source = new byte[sourceWidth * sourceHeight * 3 / 2];
-        Array.Fill(source, (byte)201);
+        Array.Fill(source, byte.MaxValue);
         byte[] result = new byte[targetWidth * targetHeight * 3 / 2];
         Nv12FrameComposer.FitIntoCanvas(
             source, sourceWidth, sourceHeight, sourceWidth, 0, 0, sourceHeight, result, targetWidth, targetHeight);
 
-        Assert.All(result, value => Assert.Equal(201, value));
+        Assert.All(result, value => Assert.Equal(byte.MaxValue, value));
     }
 
     [Theory]

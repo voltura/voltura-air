@@ -144,6 +144,29 @@ public sealed class H264RtpDepacketizerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void MissingMarkerAfterUnknownLossDoesNotSwallowTheNextRecoveryKeyFrame(bool paddingGap)
+    {
+        using var depacketizer = new H264RtpDepacketizer();
+        Assert.Null(depacketizer.Push(Packet(1, 10, false, [0x61, 1])).AccessUnit);
+        byte[] interrupted = paddingGap ? Packet(3, 99, false, [0, 2]) : [0x80];
+        if (paddingGap) interrupted[0] |= 0x20;
+        Assert.True(depacketizer.Push(interrupted).RequestKeyFrame);
+        Assert.Null(depacketizer.Push(Packet(4, 11, false, [0x61, 2])).AccessUnit);
+        Assert.Null(depacketizer.Push(Packet(5, 11, false, [0x61, 3])).AccessUnit);
+        byte[] padding = Packet(6, 12, false, [0, 2]);
+        padding[0] |= 0x20;
+        Assert.Null(depacketizer.Push(padding).AccessUnit);
+
+        Assert.Null(depacketizer.Push(Packet(7, 12, false, [0x7c, 0x85, 4])).AccessUnit);
+        var recovered = depacketizer.Push(Packet(8, 12, true, [0x7c, 0x45, 5]));
+        Assert.True(recovered.Discontinuity);
+        Assert.Equal([0, 0, 0, 1, 0x65, 4, 5], recovered.AccessUnit);
+        Assert.False(depacketizer.Push(Packet(9, 13, true, [0x61, 6])).Discontinuity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void UnknownGapBoundaryDoesNotPublishAPartialPicture(bool paddingGap)
     {
         using var depacketizer = new H264RtpDepacketizer();

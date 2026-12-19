@@ -6,6 +6,17 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.2
+
+- **View PC screen** recovers from interrupted video sends without showing
+  frames that depend on a missing picture. Screen sharing also uses less CPU
+  for video processing and stops sending queued sound sooner when you disconnect.
+- **Phone Webcam** reduces shimmer and jagged edges in fine detail when fitting
+  portrait or high-resolution video into the Windows camera frame.
+- **Phone Webcam** keeps short bursts of microphone audio in order and can
+  recover missing speech from the next packet when the phone includes repair
+  data. Install the Windows update and reconnect with your existing pairing.
+
 ## v1.7.1
 
 - Fixed **View PC screen** failing to start over Cloud Relay with the message

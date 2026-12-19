@@ -941,6 +941,9 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     }
                     else
                     {
+                        // The encoder can ignore a keyframe request for one frame. The
+                        // viewer cannot decode a picture that references the rejected send.
+                        originalNeedsKeyFrame = true;
                         active.RequestKeyFrame();
                         active.ReportBackpressure();
                     }

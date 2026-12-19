@@ -248,15 +248,14 @@ impact without implying encrypted internet transport.
 ## Release-specific verification
 
 The full release gate is mandatory. Add focused manual checks when the release
-touches pairing, WebSockets, protocol, input, power/session actions, installer
-runtime acquisition, or recovery. Validate actual affected production paths,
+touches pairing, WebSockets, protocol, input, power/session actions, or recovery.
+Validate actual affected production paths,
 including failure and reconnect/cleanup.
 
 Before announcement, confirm:
 
 - expected version diff and all automated gates;
 - ZIP plus both installers and their SHA-256 hashes;
-- clean-profile install of the runtime-downloading and full installers;
 - Windows file/product and host/mobile displayed versions;
 - fresh QR pairing and reconnect;
 - when Screen viewing changes: short-QR scan at normal camera distance,
@@ -267,6 +266,28 @@ Before announcement, confirm:
   revocation/disconnect/lock cleanup, slow-client behavior, and no command-channel
   degradation over a real phone and Wi-Fi;
 - public copy, links, package labels, and screenshots.
+
+### When to test installers
+
+Skip installer acceptance tests and Windows Sandbox by default. Compare the
+release with the last published version. Run an installation test only when
+you can identify a change that could affect the installation or maintenance
+path being tested. A version bump, a rebuilt executable, or changes confined
+to screen sharing, webcam processing, audio, or UI do not qualify on their own.
+
+- For changes to runtime detection or downloads, test the standard installer
+  on a clean profile without the required runtime.
+- For changes to self-contained runtime bundling, test the full installer.
+- For changes to shared setup logic, packaged dependencies, file layout, or
+  installed startup requirements, test both variants if both are affected.
+- For changes to upgrade, rollback, uninstall, permissions, or Phone Webcam
+  component maintenance, start from the relevant installed state and exercise
+  the affected operation.
+
+Use Windows Sandbox only when the affected scenario needs a clean or isolated
+Windows environment. A requested local installation does not trigger additional
+installer tests. Keep the aggregate automated gate, release packaging, signing,
+and artifact verification in the normal release workflow.
 
 Installer choices and requirements are owned by the
 [README](../README.md#download-and-install).

@@ -72,6 +72,12 @@ Release readiness requires the full aggregate gate with zero failures. Fix valid
 failures regardless of origin. A retry pass does not close a transient failure until
 its cause is stabilized and the full gate passes again.
 
+Skip installer acceptance tests and Windows Sandbox by default. Run them only
+when a change since the last published release affects installation, upgrade,
+removal, recovery, or startup of the installed app. Test only the affected
+paths and installer variants. A version bump, rebuilt binaries, or media-only
+changes do not trigger these tests. See `docs/release.md` for the decision rule.
+
 Assess docs every task. If durable truth changed, find its owner via `docs/README.md`;
 edit in place, remove superseded/duplicate text, and update derived surfaces.
 Otherwise do not edit docs. Never create a document with an existing owner.

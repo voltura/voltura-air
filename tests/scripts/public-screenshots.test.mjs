@@ -27,6 +27,17 @@ function extractScreenshots(contents) {
   return [...new Set(contents.match(screenshotPattern) ?? [])].sort();
 }
 
+test("the public demo serves its English caption track as WebVTT", async () => {
+  const site = new URL("../../apps/public-site/", import.meta.url);
+  const rules = await readFile(new URL(".htaccess", site), "utf8");
+  assert.match(rules, /^AddType\s+text\/vtt\s+\.vtt\s*$/mu);
+  const page = await readFile(new URL("index.php", site), "utf8");
+  const track = page.match(/<track\b[^>]*src="([^"]+\.vtt(?:\?[^"]*)?)"[^>]*srclang="en"/u);
+  assert.ok(track);
+  const captions = await readFile(new URL(track[1], site), "utf8");
+  assert.match(captions, /^WEBVTT\r?\n\r?\n.* --> /u);
+});
+
 test("public screenshot inventory stays curated and aligned", async () => {
   const [
     captureScript,

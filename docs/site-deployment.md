@@ -25,6 +25,10 @@ development app remains a lightweight test-only publication. If an open client
 requests a removed Vite chunk, it performs one guarded fresh-app refresh and
 reconnects normally from the current build.
 
+The home page video includes an English caption track. The site root
+`.htaccess` serves `.vtt` files as `text/vtt`. After changing the video or track,
+verify the response type and cue playback on the published site.
+
 ## Feature explorer
 
 The public, account-free feature explorer is served at

@@ -433,14 +433,22 @@ async function runLocalReleaseUnlocked(
       checked("git", ["fetch", "origin", "main"]);
       checked("git", ["merge-base", "--is-ancestor", "origin/main", "HEAD"]);
       checked("git", ["push", "--dry-run", "origin", "HEAD:main"], { captureOutput: true });
-      const releasePages = JSON.parse(
-        checked(
-          "gh",
-          ["api", "--paginate", "--slurp", `repos/${repository}/releases?per_page=100`],
-          { captureOutput: true },
-        ),
-      );
-      const latest = resolveLatestPublishedRelease(releasePages.flat());
+      // Keep assets and release notes out of the synchronous command buffer.
+      const releases = checked(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          `repos/${repository}/releases?per_page=100`,
+          "--jq",
+          ".[] | {tag_name, draft}",
+        ],
+        { captureOutput: true },
+      )
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const latest = resolveLatestPublishedRelease(releases);
 
       const packagePath = path.join(repositoryRoot, "package.json");
       const currentVersion = String(JSON.parse(await readFile(packagePath, "utf8")).version ?? "");

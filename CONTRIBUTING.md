@@ -6,7 +6,9 @@ Voltura Air is a small freeware project from Voltura AB. Contributions should ke
 
 ## Good first contributions
 
-- Bug reports with clear reproduction steps.
+- [Bug reports](https://github.com/voltura/voltura-air/issues/new?template=bug_report.yml) with clear reproduction steps.
+- [Feature requests](https://github.com/voltura/voltura-air/issues/new?template=feature_request.yml) describing a real task and what would make it easier.
+- Custom remote layouts shared through the [community library](https://voltura.se/air/screens/).
 - UI polish that keeps the app simple on phones, tablets, and Windows.
 - Documentation fixes.
 - Small accessibility improvements.

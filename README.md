@@ -4,17 +4,34 @@
   <img src="apps/windows-host/Assets/VolturaAir-256.png" alt="Voltura Air application icon" width="128">
 </p>
 
-Turn a phone, tablet, or browser into a wireless remote&mdash;and live screen
-viewer or Windows webcam with optional phone audio&mdash;for a Windows 11 PC. With a mouse or trackpad and physical keyboard,
-**View PC screen** also lets you work on that PC from another computer. No
-app-store install or Voltura account is required. Direct LAN remains the default;
-on Direct LAN, enhanced device features can add sensor-powered controls while
-established traffic stays local. An optional Cloud relay is available for
-networks that block inbound PC connections.
+**Watch your PC screen with sound, send photos straight to a Windows folder, or
+use your phone as a webcam and PowerPoint remote.** Voltura Air is free and open
+source. Install it on Windows 11, scan the pairing code and use your phone’s
+browser. No mobile app or Voltura account required.
 
-Watch setup and Cloud relay walkthroughs on the official
-[Voltura Air YouTube channel](https://www.youtube.com/@voltura-air), including how
-to use View PC screen while away from home.
+**[Download for Windows 11](https://github.com/voltura/voltura-air/releases/latest)** ·
+[Choose a setup](https://voltura.se/air/feature-explorer/) ·
+[Watch the 16-second demo](https://youtube.com/shorts/QNrMHU-eO4Y)
+
+[![Watch five ways to use your phone with Windows 11 in one minute](apps/public-site/assets/voltura-air-card.jpg)](https://youtu.be/J4OQqpruCrg)
+
+### Try one thing first
+
+- **[Save a phone photo straight to a PC folder](https://voltura.se/air/feature-explorer/?mode=local&feature=photo).**
+  In **Files on PC**, choose a folder, then **Transfer → Take photo**. The image goes straight there.
+- **[Leave the room without pausing](https://voltura.se/air/feature-explorer/?mode=enhanced&feature=screen).**
+  Open **View PC screen**, choose a display and turn on **Sound**. Protected video may block capture.
+- **[Use your phone as a webcam](https://voltura.se/air/feature-explorer/?mode=enhanced&feature=webcam).**
+  Select the optional **Phone Webcam** installer component and use Enhanced Direct or Cloud relay.
+- **[Run your slides](https://voltura.se/air/feature-explorer/?mode=enhanced&feature=presentation).**
+  Aim the laser pointer, mark breaks and review your PowerPoint report on Windows.
+- **[Build a custom remote](https://voltura.se/air/screens/).**
+  Start with a shared layout or arrange your own controls in the visual editor.
+
+Direct LAN is the default. Enhanced Direct adds HTTPS features while established
+traffic stays local. Optional [Cloud relay](https://voltura.se/air/feature-explorer/?mode=relay&feature=screen)
+works across networks. Keep the PC awake and signed in.
+See the [YouTube guides](https://www.youtube.com/@voltura-air) for setup.
 
 <p align="center">
   <a href="https://sourceforge.net/projects/voltura-air/"><img src="https://sourceforge.net/cdn/syndication/badge_img/4136157/oss-users-love-us-black" alt="SourceForge Users Love Us" width="95"></a>
@@ -55,22 +72,21 @@ to use View PC screen while away from home.
   a file and continue into the PC screen mirror. Its compact Transfer menu can
   save one selected PC file to the device, upload one chosen device file, or
   take one photo and save it into the active PC folder.
-- Ask the **AI Assistant** from the Windows host or a personal paired device how
-  Voltura Air works, troubleshoot a feature, or investigate information
-  available to your Windows account. The host entry stays visible when Codex is
-  unavailable; the paired-device tool appears when it is ready. Questions are
-  typed on the host and can also be dictated on supported mobile browsers.
+- Ask the **AI Assistant** for help with Air or find likely document filenames.
+  This optional tool uses a separate Codex installation and sign-in on the PC.
+  It can search filenames, paths and metadata without reading document contents
+  or running commands. On paired devices it requires **My device**.
 - Open an interactive Windows PowerShell session with **Terminal** over Direct
   LAN or Cloud relay, with touch shortcuts, selectable output, copy, scrolling,
   and authenticated reconnect. PowerShell runs with the signed-in Windows
   user's normal access.
-- Control presentations, use a laser pointer, track time, and review saved
-  reports on the PC.
-- Dictate, reuse snippets, and send text to a PC app, document, email draft, or
-  clipboard. Supporting HTTPS browsers can paste from the current device's
-  clipboard, get PC clipboard text into a visible box, or fetch fresh PC
-  clipboard text directly into the current phone, tablet, or computer's
-  clipboard.
+- Control PowerPoint, use the laser pointer, reopen a deck linked to a saved
+  report, and review presenting time, slide ranges and breaks on the PC.
+  Google Slides and PDF/browser presentations use shortcut controls.
+- Dictation sends completed phrases to the focused app as you speak. Pause
+  stops delivery while browser recognition may continue. Use **Send text to PC**
+  to review text or reuse snippets before sending. You can also request
+  clipboard text explicitly with **Get text from PC**.
 - Control media, volume, browser tabs, windows, and applications selected on
   the PC.
 - Design reusable Custom screens on the PC with responsive buttons, shortcuts,
@@ -78,7 +94,8 @@ to use View PC screen while away from home.
   trackpads, navigation rings, and D-pads; preview and assign them, export or
   import `.volturascreen` packages, or browse the
   [community library](https://voltura.se/air/screens/).
-- Keep the PC awake, lock it, blank its displays, restart it, or shut it down.
+- Toggle Keep awake from your phone or set a timer in Windows Preferences.
+  Lock the PC, blank its displays, restart it or shut it down when permitted.
 - Optionally simulate activity without moving or clicking the pointer.
 - Combine a keyboard and trackpad on a landscape tablet.
 
@@ -254,7 +271,13 @@ Do not publish vulnerability details or pairing credentials in a public issue.
 
 ## Support
 
-Support is optional:
+If Air helps you, a GitHub star makes it easier to find again.
+[Request a feature](https://github.com/voltura/voltura-air/issues/new?template=feature_request.yml),
+[report a bug](https://github.com/voltura/voltura-air/issues/new?template=bug_report.yml)
+or [send a pull request](CONTRIBUTING.md). Include the device, browser and
+task you tried. Keep pairing codes and private details out of public reports.
+
+Optional donations help support development.
 
 - [Ko-fi](https://ko-fi.com/voltura)
 - [PayPal](https://www.paypal.me/voltura)

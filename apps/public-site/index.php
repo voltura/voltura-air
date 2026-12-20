@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Voltura Air - View and Control Your Windows 11 PC</title>
+    <title>Voltura Air | Control your Windows 11 PC from your phone</title>
     <meta
       name="description"
-      content="Use your phone, tablet, or browser to control a Windows 11 PC. View its screen live and work from another computer with a physical mouse and keyboard over Direct LAN or an optional end-to-end encrypted Cloud relay."
+      content="Watch your PC screen with sound, transfer photos and files, run PowerPoint or use your phone as a webcam. Free for Windows 11. No phone app or account needed."
     >
     <meta name="author" content="Voltura AB">
     <meta name="application-name" content="Voltura Air">
@@ -21,32 +21,49 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Voltura Air">
     <meta property="og:locale" content="en_US">
-    <meta property="og:title" content="Voltura Air - View and Control Your Windows 11 PC">
+    <meta property="og:title" content="Voltura Air | Control your Windows 11 PC from your phone">
     <meta
       property="og:description"
-      content="Use your phone, tablet, or browser to control a Windows 11 PC. View its screen live and work from another computer with a physical mouse and keyboard over Direct LAN or an optional end-to-end encrypted Cloud relay."
+      content="Watch your PC screen with sound, transfer photos and files, run PowerPoint or use your phone as a webcam. Free for Windows 11. No phone app or account needed."
     >
     <meta property="og:url" content="https://voltura.se/air/">
-    <meta property="og:image" content="https://voltura.se/air/assets/voltura-air-host-dark.png">
-    <meta property="og:image:secure_url" content="https://voltura.se/air/assets/voltura-air-host-dark.png">
-    <meta property="og:image:type" content="image/png">
-    <meta property="og:image:alt" content="Voltura Air Windows host and mobile remote control screens">
+    <meta property="og:image" content="https://voltura.se/air/assets/voltura-air-card.jpg">
+    <meta property="og:image:secure_url" content="https://voltura.se/air/assets/voltura-air-card.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The same sunset playing on a PC and a phone with Voltura Air">
 
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Voltura Air - View and Control Your Windows 11 PC">
+    <meta name="twitter:title" content="Voltura Air | Control your Windows 11 PC from your phone">
     <meta
       name="twitter:description"
-      content="Use your phone, tablet, or browser to control a Windows 11 PC. View its screen live and work from another computer with a physical mouse and keyboard over Direct LAN or an optional end-to-end encrypted Cloud relay."
+      content="Watch your PC screen with sound, transfer photos and files, run PowerPoint or use your phone as a webcam. Free for Windows 11. No phone app or account needed."
     >
-    <meta name="twitter:image" content="https://voltura.se/air/assets/voltura-air-host-dark.png">
-    <meta name="twitter:image:alt" content="Voltura Air Windows host and mobile remote control screens">
+    <meta name="twitter:image" content="https://voltura.se/air/assets/voltura-air-card.jpg">
+    <meta name="twitter:image:alt" content="The same sunset playing on a PC and a phone with Voltura Air">
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoObject",
+        "name": "5 ways to use your phone with Windows 11 | Voltura Air in 60 seconds",
+        "description": "Watch a PC screen with sound, send a photo to a Windows folder, use a phone as a webcam, present slides and build a custom remote.",
+        "thumbnailUrl": "https://voltura.se/air/assets/voltura-air-demo-poster.png?v=20261220",
+        "uploadDate": "2026-12-20",
+        "duration": "PT59S",
+        "contentUrl": "https://voltura.se/air/assets/voltura-air-demo.mp4?v=20261220",
+        "sameAs": "https://www.youtube.com/watch?v=J4OQqpruCrg",
+        "inLanguage": "en"
+      }
+    </script>
 
     <link rel="icon" href="./assets/voltura-air-icon.svg" type="image/svg+xml">
     <link rel="icon" href="./favicon-32.png" sizes="32x32" type="image/png">
     <link rel="icon" href="./favicon-16.png" sizes="16x16" type="image/png">
     <link rel="icon" href="./favicon.ico" sizes="any">
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-    <link rel="stylesheet" href="./styles.css?v=20261104-sourceforge">
+    <link rel="stylesheet" href="./styles.css?v=20261220-demo">
   </head>
   <body>
     <header class="site-header">
@@ -71,18 +88,15 @@
     <main>
       <section class="hero">
         <div class="hero-media" aria-hidden="true">
-          <img class="hero-host" src="./assets/voltura-air-host-dark.png" alt="">
-          <img class="hero-phone" src="./assets/voltura-air-iphone-dark.png" alt="">
+          <img src="./assets/voltura-air-movie.webp" alt="" width="1920" height="1080" fetchpriority="high">
         </div>
         <div class="hero-copy">
-          <p class="eyebrow">Free Windows 11 remote and webcam &mdash; local or cloud relay</p>
+          <p class="eyebrow">Free &amp; open source · Windows 11</p>
           <h1>Voltura Air</h1>
-          <p class="tagline">Turn your phone into the remote and webcam your PC is missing.</p>
+          <p class="tagline">Your PC. On your phone.</p>
           <p class="lede">
-            Control your PC with trackpad, keyboard, media and presentation remotes, file/text tools, and live screen control.
-            Use your phone as a Windows webcam with optional audio.
-            Pair by QR code&mdash;no account or phone app required.
-            Connect over LAN or optional end-to-end encrypted cloud relay.
+            Watch with sound, send photos straight to a PC folder, run PowerPoint or use your phone as a webcam.
+            Install on Windows and scan the QR code. No phone app or account needed.
           </p>
           <div class="actions">
             <a class="button primary" href="https://github.com/voltura/voltura-air/releases/latest">Download for Windows</a>
@@ -112,7 +126,7 @@
         <div class="section-heading video-showcase-heading">
           <h2 id="watch-heading">See Voltura Air in action</h2>
           <p id="watch-description">
-            Your phone as a Windows remote and webcam—in 60 seconds.
+            Five ways to use your phone with Windows 11 in one minute.
           </p>
         </div>
         <div class="video-showcase-frame">
@@ -120,17 +134,18 @@
             controls
             playsinline
             preload="none"
-            poster="./assets/voltura-air-demo-poster.png?v=20260905-extended"
-            aria-label="60-second Voltura Air product demo, including dictation, PowerShell, Files on PC, and Phone Webcam"
+            poster="./assets/voltura-air-demo-poster.png?v=20261220"
+            aria-label="Voltura Air demo with PC screen and sound, photo transfer, webcam, PowerPoint and custom controls"
             aria-describedby="watch-description"
           >
-            <source src="./assets/voltura-air-demo.mp4?v=20260905-extended" type="video/mp4">
-            <a href="./assets/voltura-air-demo.mp4?v=20260905-extended">Open or download the Voltura Air demo video.</a>
+            <source src="./assets/voltura-air-demo.mp4?v=20261220" type="video/mp4">
+            <track kind="captions" src="./assets/voltura-air-demo.en.vtt?v=20261220" srclang="en" label="English">
+            <a href="./assets/voltura-air-demo.mp4?v=20261220">Open or download the Voltura Air demo video.</a>
           </video>
         </div>
         <p class="video-showcase-fallback">
-          Trouble playing the video?
-          <a href="./assets/voltura-air-demo.mp4?v=20260905-extended">Open or download the MP4.</a>
+          <a href="https://youtu.be/J4OQqpruCrg">Watch on YouTube</a> or
+          <a href="./assets/voltura-air-demo.mp4?v=20261220">open the MP4.</a>
         </p>
         <div class="video-showcase-heading">
           <p>
@@ -150,8 +165,8 @@
           <p>View one selected Windows display and its system sound live, then use any browser with a mouse or trackpad and physical keyboard to click, drag, scroll, and type directly on it. Fullscreen includes touch controls for Enter, Copy, and Paste on the PC. Sound starts muted on every connection.</p>
         </article>
         <article>
-          <h2>View PC screen from a touch device</h2>
-          <p>View one selected Windows display and its system sound live on a phone or tablet. Sound starts muted and offers High, Standard, and Low quality choices with a PC default and optional setting for each device. Use touch gestures for cursor movement, local zoom and pan, and scrolling, with a separate Click control for precise clicks. Capture a native PNG, or record up to five minutes of the clean PC picture locally with PC sound when Sound is on at the start, then save or share the browser-selected MP4 or WebM file from the device.</p>
+          <h2>Watch your PC screen with sound</h2>
+          <p>Keep a video playing on the PC and tap Sound to hear it on your phone. Check a running job on the move with Cloud relay. Some content blocks capture. Zoom, scroll, take a screenshot or record up to five minutes on supported devices. <a href="./feature-explorer/?mode=enhanced&amp;feature=screen">Set up screen viewing</a></p>
         </article>
         <article>
           <h2>Switch between open apps</h2>
@@ -163,35 +178,35 @@
         </article>
         <article>
           <h2>Ask the AI Assistant</h2>
-          <p>Type or dictate a question to get Voltura Air help, troubleshoot a feature, or investigate information available to your Windows account from a personal paired device. It appears when Codex is installed and signed in on the PC and works over Direct LAN or Cloud relay.</p>
+          <p>Get help with Voltura Air or find likely document filenames on your PC. This optional tool uses a separate Codex installation and sign-in. Only the My device profile can access it from a paired browser.</p>
         </article>
         <article>
           <h2>Use your phone as a webcam</h2>
-          <p>Use any paired-phone camera as a Windows webcam over Enhanced Direct or Cloud relay. Optional audio is off by default and supports mute and testing. It requires separately installed <a href="https://vb-audio.com/Cable/">VB-CABLE</a>, third-party donationware from VB-Audio that is not included with Voltura Air and is used under its own licence.</p>
+          <p>Show your desk during a call. Select the optional Phone Webcam component during Windows installation, then use Enhanced Direct or Cloud relay. Optional microphone audio starts off and requires <a href="https://vb-audio.com/Cable/">VB-CABLE</a>, separate donationware from VB-Audio. <a href="./feature-explorer/?mode=enhanced&amp;feature=webcam">Set up the webcam</a></p>
         </article>
         <article>
-          <h2>Files</h2>
-          <p>Browse files on the PC or mapped drives. Use one or two touch panels for file management, save one selected PC file to your device, or upload one chosen device file into the active PC folder.</p>
+          <h2>Send photos and files both ways</h2>
+          <p>Open Files on PC on your phone. Choose the Windows folder, then Transfer → Take photo. You can also upload a file or <a href="./feature-explorer/?mode=enhanced&amp;feature=download">save a PC file to your phone</a>. Transfers handle one file at a time. <a href="./feature-explorer/?mode=local&amp;feature=photo">Try a photo over Wi-Fi</a></p>
         </article>
         <article>
-          <h2>Cloud relay for restricted networks</h2>
-          <p>Connect through restricted company or guest networks without an incoming PC firewall exception. Keep the same QR pairing, trusted devices, and permissions.</p>
+          <h2>Check your PC away from home</h2>
+          <p>Choose Cloud relay before you leave and keep the PC awake. Both devices connect outward over the internet. Media uses a shared monthly allowance. <a href="./feature-explorer/?mode=relay&amp;feature=screen">See the remote setup</a></p>
         </article>
         <article>
-          <h2>Presentation remote</h2>
-          <p>Control PowerPoint, Google Slides, and PDF/browser presentations with a laser pointer, timer, and saved reports.</p>
+          <h2>Run PowerPoint from your phone</h2>
+          <p>Change slides and aim a laser pointer with the trackpad or Gyro. Reopen a previous deck and review presentation time, slide ranges and breaks. Google Slides and PDF use shortcut controls. <a href="./feature-explorer/?mode=enhanced&amp;feature=presentation">Try the presentation remote</a></p>
         </article>
         <article>
           <h2>Text and dictation</h2>
-          <p>Dictate, reuse snippets, or compose text, then send it to a PC app or clipboard. Supporting HTTPS browsers can paste from this device's clipboard, get PC clipboard text into a visible box, or fetch fresh PC clipboard text directly into the current phone, tablet, or computer's clipboard.</p>
+          <p>Dictation sends each final phrase to the focused PC app as you speak. Pause stops delivery while the microphone may still be active. To review text or reuse a snippet before sending, choose Send text to PC. <a href="./feature-explorer/?mode=enhanced&amp;feature=text">See text options</a></p>
         </article>
         <article>
           <h2>Couch remote</h2>
           <p>Control media, volume, YouTube, Kodi, browser tabs, windows, and approved PC apps.</p>
         </article>
         <article>
-          <h2>Custom screens</h2>
-          <p>Build responsive control screens with buttons, panels, trackpads, navigation rings, and D-pads. Preview, assign, import, export, or browse reviewed community designs.</p>
+          <h2>Build your own remote</h2>
+          <p>Arrange buttons, shortcuts, trackpads and panels in the visual Windows editor. Preview and assign your layout, export a .volturascreen file or import a design from the <a href="./screens/">community library</a>. <a href="./feature-explorer/?mode=enhanced&amp;feature=custom">See how to share a layout</a></p>
         </article>
         <article>
           <h2>PC actions</h2>
@@ -207,8 +222,8 @@
         <div class="assistant-showcase-copy">
           <p class="eyebrow">Help from your PC</p>
           <h2 id="assistant-showcase-title">Ask in plain language</h2>
-          <p>Open AI Assistant from Tools and ask how Voltura Air works or what to check next. Short live updates show that the Assistant is still investigating before its complete answer arrives.</p>
-          <p class="assistant-showcase-note">Available to trusted My device pairings when Codex is installed and signed in. The Assistant is read-only but can inspect information with the same Windows-user access as local Codex.</p>
+          <p>Open AI Assistant from Menu and ask how Voltura Air works or what to check next. Short live updates show that the Assistant is still investigating before its complete answer arrives.</p>
+          <p class="assistant-showcase-note">Available to trusted My device pairings when Codex is installed and signed in. It can look up filenames, paths and metadata. It cannot read your document contents, run commands or change files.</p>
         </div>
         <div class="assistant-chat" aria-label="Example AI Assistant conversation">
           <div class="assistant-chat-message user">
@@ -465,7 +480,7 @@
         <ol class="steps">
           <li>Install and start Voltura Air on the Windows 11 PC you want to control.</li>
           <li>Scan the pairing QR code. Direct uses the same Wi-Fi/LAN; Enhanced Direct also needs internet for secure setup, while optional Cloud relay connects both devices outward.</li>
-          <li>Choose the control surface you need and start using the PC.</li>
+          <li>Tap <strong>Show me</strong> for a tour or search Menu for the tool you need. On Windows, open Connection → How connections work → Play flow to see how each route works.</li>
           <li>Optionally add the mobile page to your home screen for faster access later.</li>
         </ol>
       </section>
@@ -518,7 +533,7 @@
           <details class="faq-item">
             <summary>Can I use Voltura Air outside my home network?</summary>
             <div class="faq-answer">
-              <p>Yes, through optional Cloud relay. It avoids an incoming PC firewall exception, but Voltura Air is not a general public-internet remote-control service.</p>
+              <p>Yes. Choose Cloud relay on the PC and pair before you leave. Keep the PC awake, signed in and connected to the internet. Relay media shares a monthly service allowance.</p>
             </div>
           </details>
           <details class="faq-item">
@@ -542,7 +557,7 @@
           <details class="faq-item">
             <summary>Is Voltura Air free and open source?</summary>
             <div class="faq-answer">
-              <p>Yes. It has no account, subscription, trial, or feature locks, and its source is available under the MIT License.</p>
+              <p>Yes. Voltura Air is free under the MIT License. Pairing needs no account. Sharing or rating a layout in the separate community library requires a library account.</p>
             </div>
           </details>
           <details class="faq-item">
@@ -561,15 +576,14 @@
         </div>
         <div>
           <p>
-            Voltura Air is MIT-licensed. Follow the source quick start, inspect
-            or adapt the code, report issues, or contribute improvements.
-            Custom screens are a good place to explore the Windows editor,
-            responsive mobile UI, local storage, and authenticated protocol
-            working together.
+            Tell us what you wanted to do with your phone and where you got stuck.
+            We welcome feature requests and pull requests. You can also share a layout
+            in the <a href="./screens/">custom screen library</a> without writing code.
           </p>
           <div class="actions">
             <a class="button primary" href="https://github.com/voltura/voltura-air#develop-from-source">Start developing</a>
             <a class="button secondary" href="https://github.com/voltura/voltura-air">View source</a>
+            <a class="button secondary" href="https://github.com/voltura/voltura-air/issues/new?template=feature_request.yml">Request a feature</a>
             <a class="button secondary" href="./stats.html">Code statistics</a>
             <a class="button secondary" href="https://github.com/voltura/voltura-air/blob/main/CONTRIBUTING.md">Contribute</a>
           </div>
@@ -579,11 +593,11 @@
       <section id="support" class="content-section split">
         <div>
           <p class="eyebrow">Freeware</p>
-          <h2>Free without limits</h2>
+          <h2>Free and open source</h2>
         </div>
         <div>
           <p>
-            Use every feature without payment, registration, or a trial. Optional donations support continued development.
+            The Windows app and browser controls are free. Optional donations support continued development.
           </p>
           <div class="actions">
             <a class="button primary" href="https://ko-fi.com/voltura">Support on Ko-fi</a>

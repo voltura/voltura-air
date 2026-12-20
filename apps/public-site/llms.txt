@@ -1,8 +1,8 @@
 # Voltura Air
 
 Voltura Air is free, open-source Windows software from Voltura AB. It turns a
-phone, tablet, or browser-capable device into a local-network control surface
-for a Windows 11 PC.
+phone, tablet, or browser-capable device into a remote for a Windows 11 PC.
+Use a trusted local network or the optional Cloud relay over the internet.
 
 ## Core capabilities
 
@@ -10,29 +10,33 @@ for a Windows 11 PC.
   and tablets, keyboard, browser-supported dictation, media remote, and
   landscape split mode.
 - Live viewing of one selected Windows display over Direct LAN or optional Cloud
-  relay, with touch or physical mouse and keyboard control, local zoom, and a
+  relay, with optional PC sound, touch or physical mouse and keyboard control, local zoom, and a
   native PNG Save/Share action plus five-minute device-local MP4/WebM recording.
 - A circular Apps deck for previewing and switching between eligible open PC
   windows, closing them normally, and opening applications defined on the PC.
 - An interactive Windows PowerShell Terminal over Direct LAN or Cloud relay,
   with a dedicated per-device permission and the signed-in Windows user's access.
 - A read-only AI Assistant on the Windows host and trusted My device pairings
-  when Codex is installed and signed in.
+  when Codex is installed and signed in. It provides app guidance and can
+  find likely document names and metadata without opening their contents.
 - Presentation mode for PowerPoint, Google Slides, and
-  PDF/browser control, with trackpad, native laser pointer, timer, statistics,
-  and optional reports stored on the PC.
+  PDF/browser control, with trackpad, Voltura Air laser pointer, timer and
+  optional reports stored on the PC. PowerPoint reports show presentation
+  time, slide ranges and breaks.
 - YouTube, Kodi, browser, media, volume, window, and approved application
   controls.
 - Custom screens designed on the PC with responsive buttons,
   collapsible panels, safe shortcuts/actions, optional regular or collapsible
   trackpads, read-only Windows preview, and per-device assignment.
+  The visual editor imports and exports .volturascreen packages.
 - Acknowledged text transfer to reviewed PC destinations and an explicit,
   host-permitted PC clipboard text read.
 - A touch-first Files on PC tool for browsing and managing files on the Windows
   host or mapped drives, with one/two-panel layouts, background
   operations, Windows clipboard integration, and separate host permissions.
   One explicitly selected file can also be saved to the device or uploaded into
-  the active PC folder.
+  the active PC folder. Transfer → Take photo saves the image returned by the
+  camera or picker straight to that folder.
 - An optional Phone webcam tool with default-off audio that exposes a selected
   paired-phone camera over Enhanced Direct or Relay. Active audio can be muted from
   the phone and tested through the Windows page. Audio requires user-installed
@@ -76,6 +80,8 @@ portable ZIP.
 ## Authoritative links
 
 - Product page: https://voltura.se/air/
+- One-minute demo: https://youtu.be/J4OQqpruCrg
+- Community screen library: https://voltura.se/air/screens/
 - Interactive feature explorer: https://voltura.se/air/feature-explorer/
 - Implemented capabilities: https://github.com/voltura/voltura-air/blob/main/docs/features.md
 - Setup: https://github.com/voltura/voltura-air/blob/main/docs/setup.md

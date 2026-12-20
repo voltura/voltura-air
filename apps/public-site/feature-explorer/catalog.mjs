@@ -1,6 +1,6 @@
 export const SOURCE = {
-  sha: "95d1816a9f4f1cb4a33873c81c9d3987bad7b8f3",
-  date: "5 September 2026",
+  sha: "ff55ff58c53aa0d414c2b445d7ca236229e033f0",
+  date: "20 December 2026",
   base: "https://github.com/voltura/voltura-air",
 };
 export const devices = {
@@ -91,36 +91,56 @@ export const goals = [
 export const permissions = {
   input: "Pointer and keyboard",
   screen: "View PC screen",
-  webcam: "Phone webcam",
+  webcam: "Use phone as webcam",
   browse: "Browse and open files",
   change: "Change files",
   transfer: "Transfer files",
   apps: "Control open applications",
   launch: "Application launch",
-  presentation: "Presentation",
+  presentation: "Presentation control",
   clipboard: "Read PC clipboard",
   terminal: "Terminal",
-  volume: "Volume",
-  lock: "Lock",
-  blackout: "Blackout",
-  sleep: "Sleep",
-  restart: "Restart",
-  shutdown: "Shutdown",
+  volume: "Volume control",
+  lock: "Lock PC",
+  blackout: "Blackout display",
+  sleep: "PC sleep",
+  displays: "Control displays",
+  saver: "Screen saver",
+  signout: "Sign out",
+  web: "Open web addresses",
+  restart: "Restart PC",
+  shutdown: "Shut down PC",
   awake: "Keep awake",
   diagnostics: "View diagnostics",
 };
-const remote = new Set(["input", "apps", "launch", "presentation", "volume", "lock", "blackout"]);
+const remote = new Set([
+  "input",
+  "apps",
+  "launch",
+  "presentation",
+  "volume",
+  "lock",
+  "blackout",
+  "saver",
+]);
 export const features = [
   {
     id: "screen",
+    demoStart: 0,
+    keywords:
+      "movie, watch PC, stream video, screen mirroring, remote desktop, remote PC screen, PC audio, Cloud Relay, away from home, check progress",
     title: "View PC screen",
     icon: "monitor-play",
     goals: ["screen", "control"],
-    summary: "See a Windows display live, with touch control and optional PC sound.",
+    summary: "Watch a video with PC sound or check a running job on your phone.",
     permissions: ["screen"],
-    optional: { input: "To move, click, scroll and type" },
+    optional: {
+      input: "To move, click, scroll, type or send fullscreen shortcuts",
+      volume: "To change the PC volume while watching",
+    },
     capabilities: [
-      "Choose one connected Windows display; switch while viewing.",
+      "Choose a Windows display and switch while viewing. Playback continues on the PC.",
+      "In fullscreen, use Enter, Copy or Paste on the PC. Copy and Paste use the Windows clipboard.",
       "On touch devices, move the pointer with one finger. Pinch and pan locally up to 10×, or switch two fingers to PC scrolling.",
       "Turn on Sound to hear PC system audio. Every new connection starts muted.",
     ],
@@ -130,7 +150,8 @@ export const features = [
     ],
     steps: [
       "On the controller, open Menu → View PC screen and choose a display.",
-      "Use Sound to unmute. Use Zoom / Scroll to choose what two-finger gestures do.",
+      "Tap Sound to hear PC audio on your device. The volume buttons adjust the PC itself.",
+      "Use Zoom / Scroll to choose what two-finger gestures do.",
     ],
     source: "live-screen-mirror",
     media: true,
@@ -224,7 +245,7 @@ export const features = [
     ],
     steps: [
       "Start View PC screen, then tap its camera icon.",
-      "When the image is ready, choose Save to Files / Share or the browser download option.",
+      "When the image is ready, choose Save / Share. Check Downloads if the browser saves it there.",
     ],
     source: "live-screen-mirror",
     media: true,
@@ -251,7 +272,7 @@ export const features = [
     ],
     steps: [
       "Start View PC screen and decide whether Sound should be on.",
-      "Choose Record, then Stop when done. Save / Share before leaving the workspace.",
+      "Choose Record PC video, then Stop recording. Choose Save / Share before leaving the workspace.",
     ],
     source: "live-screen-mirror",
     media: true,
@@ -274,7 +295,7 @@ export const features = [
       "This does not browse folders on your phone and is not file synchronization.",
     ],
     steps: [
-      "Open Menu → Files. Choose a drive or a known folder.",
+      "Open Menu → Files on PC. Choose a drive or a known folder.",
       "Select a file, then Open to launch it on the PC, or View to continue into screen viewing.",
     ],
     source: "files",
@@ -288,7 +309,7 @@ export const features = [
     permissions: ["browse", "change"],
     capabilities: [
       "Use Copy / Move between two panels, or Windows clipboard Cut / Copy / Paste.",
-      "Review progress, conflicts and pending operations in the Operation Center.",
+      "Review progress, conflicts and pending operations in File operations.",
       "Delete asks for confirmation and uses the Recycle Bin.",
     ],
     limits: [
@@ -296,13 +317,15 @@ export const features = [
       "A host restart does not automatically resume interrupted operations.",
     ],
     steps: [
-      "Open Files and select the items. Set the destination in the other panel when using two panels.",
+      "Open Files on PC and select the items. Set the destination in the other panel when using two panels.",
       "Choose the action and review any confirmation or conflict choices.",
     ],
     source: "files",
   },
   {
     id: "download",
+    keywords:
+      "file transfer, file sharing, PC to phone, transfer files to phone, computer to phone",
     title: "Save a PC file to your device",
     icon: "download",
     goals: ["files"],
@@ -320,7 +343,7 @@ export const features = [
       "A retry starts from zero. Save before navigating away or disconnecting.",
     ],
     steps: [
-      "In Files, select one file → Transfer → Save to this device.",
+      "Open Files on PC and select one file. Choose Transfer → Save to this device.",
       "After transfer completes, choose Save to Files / Share.",
     ],
     source: "files",
@@ -328,6 +351,8 @@ export const features = [
   },
   {
     id: "upload",
+    keywords:
+      "file transfer, file sharing, transfer files to PC, phone to PC, send photos, iPhone to Windows, Android to Windows",
     title: "Send a file to the PC",
     icon: "upload",
     goals: ["files", "work"],
@@ -342,7 +367,7 @@ export const features = [
       "The PC folder must be writable and have enough space. Uploading does not require device-side OPFS storage.",
     ],
     steps: [
-      "Open Files and navigate to the destination folder on the PC.",
+      "Open Files on PC and navigate to the destination folder.",
       "Choose Transfer → Choose file from this device and select a file.",
     ],
     source: "files",
@@ -350,10 +375,13 @@ export const features = [
   },
   {
     id: "photo",
+    demoStart: 9,
+    keywords:
+      "transfer photo, send photos, phone to PC, camera to PC, iPhone to Windows, Android to Windows, receipt",
     title: "Take a photo → save to PC",
     icon: "image-plus",
     goals: ["files", "camera"],
-    summary: "Capture a photo and upload the original image into your PC folder.",
+    summary: "Choose a folder on your PC, then take a photo on your phone to save it there.",
     permissions: ["browse", "change", "transfer"],
     capabilities: [
       "Use the browser’s native photo capture or image picker.",
@@ -364,14 +392,17 @@ export const features = [
       "One image at a time. No image processing or synchronization. This native picker flow also works without Enhanced Direct.",
     ],
     steps: [
-      "Open Files and choose the destination folder.",
-      "Choose Transfer → Take photo, take or select an image, then confirm the upload.",
+      "Open Menu → Files on PC and choose the folder where you want the photo.",
+      "Choose Transfer → Take photo. Take or pick one image. Upload starts when the camera or picker returns the image.",
     ],
     source: "files",
     media: true,
   },
   {
     id: "webcam",
+    demoStart: 18,
+    keywords:
+      "phone as webcam, phone as a webcam, video calls, camera for PC, virtual camera, video conferencing",
     title: "Use phone as webcam",
     icon: "camera",
     goals: ["camera"],
@@ -393,8 +424,8 @@ export const features = [
     ],
     steps: [
       "On the PC, check Phone webcam reports that the component is ready.",
-      "On the controller, open Menu → Phone webcam. Allow camera access, select a camera and Start webcam.",
-      "In the Windows app, select Voltura Air Webcam as the camera.",
+      "Open Menu → Phone webcam. Choose Allow camera access, select a camera and tap Start.",
+      "In the Windows app, select Voltura Air Webcam as the camera. Tap Stop on your phone when finished.",
     ],
     source: "phone-webcam",
     media: true,
@@ -420,7 +451,7 @@ export const features = [
     ],
     steps: [
       "Install the Phone Webcam component and VB-CABLE on the PC.",
-      "In the controller’s Phone webcam tool, enable Use microphone and allow access. Start webcam.",
+      "On your phone, open Phone webcam. Enable Use microphone, allow access and tap Start.",
       "Select Voltura Air Webcam for video and CABLE Output for microphone input in the Windows app.",
     ],
     source: "phone-webcam",
@@ -448,24 +479,27 @@ export const features = [
   },
   {
     id: "text",
+    keywords: "speech to text, voice typing, speech recognition, send text to PC",
     title: "Dictate & send text",
     icon: "text-cursor-input",
     goals: ["work"],
-    summary: "Send editable text or dictated words to a PC app, document or draft.",
+    summary: "Dictate live into a PC app or review a message before sending it.",
     permissions: ["input"],
     browser:
       "Browser speech recognition varies. If unavailable, use the device keyboard’s dictation in the text field.",
     capabilities: [
-      "Send text to the focused app, PC clipboard or configured document/email destinations.",
+      "Dictation delivers each final phrase to the focused PC app as you speak.",
+      "Send text to PC lets you review text and choose the focused app, clipboard, document or email destination.",
       "Keep up to 20 browser-local snippets and reuse them without sending automatically.",
     ],
     limits: [
-      "Up to 4,096 characters per text. Sending 2,000 or more asks for confirmation.",
+      "Pause stops delivery. Dictation and AI Assistant share a speech session and the browser may keep listening.",
+      "Send text to PC accepts up to 4,096 characters and asks for confirmation at 2,000 or more.",
       "Speech recognition support is browser-dependent; this explorer does not test the selected device’s microphone.",
     ],
     steps: [
-      "Open Menu → Dictation or Send text.",
-      "Type or dictate, review the text and destination, then send it.",
+      "For live dictation, focus the PC app, open Menu → Dictation and tap Listen. Tap Pause to stop sending words.",
+      "To review first, open Menu → Send text to PC. Type or use your keyboard’s dictation, then check the text and destination before sending.",
     ],
     source: "dictation-and-text-transfer",
   },
@@ -486,7 +520,7 @@ export const features = [
       "Direct device clipboard access needs HTTPS and browser support. The visible-box action remains useful on Standard Local.",
     ],
     steps: [
-      "Open Menu → Get text. Choose Get PC clipboard text into this box.",
+      "Open Menu → Get text from PC. Choose Get PC clipboard text into this box.",
       "On HTTPS, use the direct device-clipboard option if the browser supports it.",
     ],
     source: "dictation-and-text-transfer",
@@ -520,38 +554,50 @@ export const features = [
   },
   {
     id: "presentation",
+    demoStart: 26,
+    keywords:
+      "PowerPoint remote, clicker, slide control, slideshow, presentation history, break time, talk timer, laser pointer, gyro mouse",
     title: "Presentation controls",
     icon: "presentation",
     goals: ["present"],
-    summary: "Advance slides, use the laser pointer, and track your presentation time.",
+    summary:
+      "Run PowerPoint from your phone, aim the laser pointer and review talk time and breaks.",
     permissions: ["presentation"],
-    optional: { input: "To use the embedded trackpad" },
+    optional: {
+      input: "For the embedded trackpad and Gyro mouse",
+      volume: "To adjust PC volume",
+    },
     capabilities: [
       "Control PowerPoint or use supported Google Slides and PDF/browser presentation controls.",
-      "Use a laser pointer, timing and PC-saved presentation reports.",
-      "Choose an available PowerPoint presentation and explicitly start it.",
+      "Choose an open PowerPoint deck or reopen one linked to a saved report when the file is still on the PC.",
+      "Review presentation time, slide ranges and individual breaks in saved reports on Windows.",
     ],
     limits: [
       "The deck or presentation application lives on the PC. Available controls depend on the presentation type.",
       "Gyro steering needs HTTPS, sensors and Pointer and keyboard permission separately.",
     ],
     steps: [
-      "Open the presentation on the PC.",
-      "Open Presentation on the controller, choose the presentation when asked and start it.",
+      "Open Presentation → PowerPoint on your phone. Select the open deck or choose a saved presentation and use Open and present.",
+      "Start the slideshow, use Previous or Next, and tap Laser pointer. To aim by tilting, open Trackpad → Gyro and hold the surface.",
+      "Use Start break and Resume presentation to time each pause. Choose Save, then open Presentations on the PC to review the report.",
     ],
     source: "presentation",
   },
   {
     id: "media",
+    keywords: "music, movie remote, media remote, play and pause",
     title: "Media & volume remote",
     icon: "play",
     goals: ["present", "control"],
     summary: "Control playback, PC volume, browser navigation and approved apps.",
     permissions: ["input", "volume"],
-    optional: { launch: "To launch applications configured on the PC" },
+    optional: {
+      launch: "For approved app buttons in Standard and YouTube",
+      web: "For Fn → Open URL",
+    },
     capabilities: [
       "Use media keys, volume and mute, plus browser and window shortcuts.",
-      "Use the Kodi remote or configured app shortcuts from Remote.",
+      "Control YouTube or Kodi. Choose Fn for browser shortcuts and Open URL. The Kodi layout omits app launch buttons.",
     ],
     limits: [
       "Playback commands depend on the focused application and its support for the relevant keys. App launch buttons must be configured on the PC.",
@@ -564,24 +610,28 @@ export const features = [
   },
   {
     id: "custom",
+    demoStart: 41,
+    keywords:
+      "custom screens, community library, visual editor, WYSIWYG, Blender Numpad, number pad, macro pad, shortcut panel, share controls",
     title: "Custom control screens",
     icon: "layout-dashboard",
     goals: ["control", "present"],
-    summary: "Use a personal mix of buttons, shortcuts, trackpads and navigation controls.",
+    summary:
+      "Build your own remote in a visual editor or import a layout from the community library.",
     permissions: [],
     customActions: true,
     capabilities: [
       "Design and assign responsive screens in the PC’s Custom screens editor.",
       "Combine shortcuts, approved apps, panels, trackpads, navigation rings and D-pads.",
-      "Import or export .volturascreen packages and browse the community screen library.",
+      "Import or export a .volturascreen package. Sign in to the community library to submit your design for review.",
     ],
     limits: [
       "Each control keeps its own underlying permission. A Custom screen does not grant extra access.",
       "Screens are designed and assigned on the PC, then used from the paired device.",
     ],
     steps: [
-      "On the PC, open Custom screens. Create or import a screen, preview it, and assign it.",
-      "Open the assigned screen from the controller’s selector.",
+      "On the PC, open Custom screens. Design your own layout or choose Browse library, review a screen and import it.",
+      "Preview your controls in the editor, save the layout and assign it to your device. Open it from the controller’s selector.",
     ],
     source: "custom-screens",
   },
@@ -602,7 +652,7 @@ export const features = [
     ],
     steps: [
       "Allow Terminal only for a trusted personal device. A current PC identity pairing is required; scan a fresh QR if asked.",
-      "Open Menu → Terminal and start the session.",
+      "Open Menu → Terminal on PC and start the session.",
     ],
     source: "terminal",
     media: true,
@@ -638,7 +688,14 @@ export const features = [
     icon: "power",
     goals: ["system", "control"],
     permissions: ["lock", "blackout"],
-    optional: { sleep: "For Sleep", restart: "For Restart", shutdown: "For Shut down" },
+    optional: {
+      sleep: "For Sleep",
+      displays: "To turn off displays",
+      saver: "To start the screen saver",
+      signout: "To sign out of Windows",
+      restart: "For Restart",
+      shutdown: "For Shut down",
+    },
     summary: "Lock the PC, cover its displays or use permitted power actions.",
     capabilities: [
       "Lock the PC or use Blackout to cover connected monitors without changing power state.",
@@ -649,34 +706,38 @@ export const features = [
       "Blackout ends on local or remote input. Power actions are separately permission-controlled.",
     ],
     steps: [
-      "Open Remote and its power controls.",
+      "Open Remote → Power to find Power & session.",
       "Choose the intended action and read any confirmation before proceeding.",
     ],
     source: "input-and-windows-actions",
   },
   {
     id: "awake",
+    keywords: "prevent sleep, keep PC awake, stay awake",
     title: "Keep the PC awake",
     icon: "sun",
     goals: ["system"],
-    summary: "Prevent sleep for a duration, until a chosen time, or indefinitely.",
+    summary: "Toggle sleep prevention from your phone or set a timer in Windows.",
     permissions: ["awake"],
     capabilities: [
-      "Choose a timed, date/time or indefinite Keep awake mode.",
-      "Optionally keep the screen on without changing the Windows power plan.",
+      "Use your phone to keep the PC awake indefinitely or turn Keep awake off. Set a duration or end time on the PC.",
+      "On Windows you can also keep the screen on without changing the power plan.",
     ],
     limits: [
       "The PC must already be running. Keep awake does not power on or wake the computer.",
       "The separate Simulate activity option is host-only. It does not move or click the pointer.",
     ],
     steps: [
-      "While connected, open the Keep awake controls and choose a duration.",
-      "Use Off when the PC should return to normal power behavior.",
+      "On your phone, open Remote → Power and toggle Keep awake. Switch it off to restore normal power behavior.",
+      "For a timer or to keep the display on, open Preferences → Keep awake on the Windows PC.",
     ],
     source: "input-and-windows-actions",
   },
   {
     id: "diagnostics",
+    demoStart: 46,
+    keywords:
+      "quick start, Show me, pairing, connection modes, Cloud Relay, Enhanced Direct, Standard Local",
     title: "Connection diagnostics",
     icon: "activity",
     goals: ["system"],
@@ -691,8 +752,8 @@ export const features = [
       "Optional usage statistics and application logging are controlled separately on the PC.",
     ],
     steps: [
-      "On the controller, open Menu → Diagnostics if permitted.",
-      "If the connection cannot start, use the PC’s Connect, Connection and Diagnostics pages.",
+      "On the controller, open Menu → Diagnostics if permitted. The Show me tour in the introduction explains where to find tools.",
+      "On the PC, open Connection → How connections work → Play flow to see the route. Use Diagnostics for connection details.",
     ],
     source: "diagnostics",
   },
@@ -759,7 +820,7 @@ export function permissionState(key, profile) {
       ? "Allowed"
       : "Blocked";
 }
-const normalizeSearch = (value) => value.normalize().toLowerCase();
+const normalizeSearch = (value) => value.normalize().toLowerCase().replace(/\s+/g, " ");
 const featureSearchText = new Map(
   features.map((feature) => [
     feature,
@@ -767,6 +828,8 @@ const featureSearchText = new Map(
       [
         feature.title,
         feature.summary,
+        ...feature.steps,
+        feature.keywords ?? "",
         ...feature.capabilities,
         ...feature.limits,
         ...feature.permissions.map((key) => permissions[key]),
@@ -818,7 +881,7 @@ export function setupSteps(feature, state) {
           : "Open Devices → this device and review the permissions for the actions you intend to use.",
     },
     ...feature.steps.map((text, i) => ({
-      title: i === 0 ? "Open the feature" : "Continue on your device",
+      title: i === 0 ? "Open the feature" : "Next step",
       text,
     })),
   ];

@@ -180,3 +180,69 @@ test("closing a deep-linked feature stays on the explorer and keeps changed setu
   assert.equal(dialog.open, false);
   assert.equal(history.length, 1);
 });
+
+test("Find the right guide by task, menu label or common name", () => {
+  for (const [q, id] of [
+    ["movie", "screen"],
+    ["screen mirroring", "screen"],
+    ["cloud relay", "screen"],
+    ["Transfer   photo", "photo"],
+    ["take photo", "photo"],
+    ["PC to phone", "download"],
+    ["file sharing", "upload"],
+    ["phone as a webcam", "webcam"],
+    ["PowerPoint remote", "presentation"],
+    ["breaks", "presentation"],
+    ["clicker", "presentation"],
+    ["YouTube", "media"],
+    ["Blender Numpad", "custom"],
+    ["WYSIWYG", "custom"],
+    ["Play flow", "diagnostics"],
+    ["keep PC awake", "awake"],
+  ]) {
+    assert.ok(getFeatures(state(), q).includes(feature(id)), q);
+  }
+  assert.equal(getFeatures(state({ goal: "files" }), "PowerPoint remote").length, 0);
+});
+
+test("Match separately gated controls and the names in Windows Devices", () => {
+  assert.equal(permissions.webcam, "Use phone as webcam");
+  assert.equal(permissions.presentation, "Presentation control");
+  assert.equal(permissions.volume, "Volume control");
+  assert.ok(feature("screen").optional.volume);
+  assert.ok(feature("media").optional.web);
+  assert.ok(feature("power").optional.saver);
+  assert.equal(permissionState("saver", "remote"), "Allowed");
+  for (const key of ["web", "signout", "displays"]) {
+    assert.equal(permissionState(key, "remote"), "Blocked");
+    assert.equal(permissionState(key, "custom"), "Check on PC");
+  }
+});
+
+test("Guides distinguish live dictation, phone toggles and Windows reports", () => {
+  const steps = (id) =>
+    setupSteps(feature(id), state())
+      .map((s) => s.text)
+      .join(" ");
+  assert.match(steps("text"), /Listen.*Pause.*Send text to PC/u);
+  assert.match(steps("awake"), /Remote → Power.*Preferences → Keep awake/u);
+  assert.match(steps("photo"), /Files on PC.*Transfer → Take photo/u);
+  assert.match(steps("presentation"), /Start break.*Resume presentation.*Presentations/u);
+  assert.match(steps("custom"), /Browse library.*import.*assign/u);
+});
+
+test("Direct links offer the corresponding video segment and community library", (t) => {
+  for (const [id, seconds] of Object.entries({
+    screen: 0,
+    photo: 9,
+    webcam: 18,
+    presentation: 26,
+    custom: 41,
+    diagnostics: 46,
+  })) {
+    const { document } = loadExplorer(t, "?feature=" + id);
+    const links = [...document.querySelectorAll(".guide-actions a")].map((a) => a.href);
+    assert.ok(links.includes("https://youtu.be/J4OQqpruCrg?t=" + seconds), id);
+    assert.equal(links.includes("https://voltura.se/air/screens/"), id === "custom");
+  }
+});

@@ -173,8 +173,30 @@
                       Header="Application"
                       IsExpanded="False"
                       Style="{DynamicResource PreferencesAccordionStyle}">
-                <ui:SpacingStackPanel x:Name="ApplicationContent"
-                                      Spacing="{DynamicResource SpaceMd}" />
+                <ui:SpacingStackPanel Spacing="{DynamicResource SpaceMd}">
+                    <ui:SpacingStackPanel x:Name="ApplicationContent"
+                                          Spacing="{DynamicResource SpaceMd}" />
+                    <Border Height="1" Background="{DynamicResource BorderBrush}" />
+                    <Grid x:Name="VersionRow">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Voltura Air" FontWeight="SemiBold" />
+                            <TextBlock x:Name="VersionText" Foreground="{DynamicResource MutedTextBrush}" />
+                        </StackPanel>
+                        <Button x:Name="CopyVersion"
+                                Grid.Column="1"
+                                Style="{DynamicResource CompactIconButtonStyle}"
+                                ToolTip="Copy version"
+                                automation:AutomationProperties.Name="Copy version">
+                            <Path Data="M 4,11 H 2 Q 1,11 1,10 V 2 Q 1,1 2,1 H 10 Q 11,1 11,2 V 4 M 6,5 H 14 Q 15,5 15,6 V 14 Q 15,15 14,15 H 6 Q 5,15 5,14 V 6 Q 5,5 6,5 Z"
+                                  Stroke="{DynamicResource TextBrush}"
+                                  StrokeThickness="1.5" />
+                        </Button>
+                    </Grid>
+                </ui:SpacingStackPanel>
             </Expander>
             <Expander x:Name="AppearanceSection"
                       Header="Appearance"

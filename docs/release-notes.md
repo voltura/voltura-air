@@ -6,6 +6,11 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.5
+
+- **Windows Preferences** now shows the running version under **Application**.
+  Search for **version** or **about** and use the copy icon to copy the number.
+
 ## v1.7.4
 
 - **Phone webcam** restores the Windows preview when you stop and restart

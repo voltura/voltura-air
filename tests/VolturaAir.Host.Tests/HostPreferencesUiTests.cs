@@ -414,6 +414,54 @@ public sealed partial class HostUiLayoutTests
     }
 
     [Fact]
+    public void PreferencesFindsAndCopiesTheRunningVersion()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            using var store = new TempPairingStore();
+            using var injector = new SendInputInjector();
+            var manager = new PairingManager(store.Store);
+            var webHost = new WebHostService(manager, new InputDispatcher(injector), isolatedTestMode: true);
+            var clipboard = new RecordingClipboardTextWriter();
+            var window = new MainWindow(manager, webHost, clientUrl: null, clipboardTextWriter: clipboard);
+            try
+            {
+                window.Show();
+                window.ShowPage(HostPage.Preferences);
+                window.UpdateLayout();
+                var view = Assert.Single(FindWpfDescendants<PreferencesPageView>(window));
+
+                var version = Assert.Single(Search(view, "version"));
+                Assert.Equal("Application", version.Breadcrumb);
+                Assert.Contains(Search(view, "ABOUT"), result => result.Entry == version.Entry);
+                view.ActivateSearchResult(version);
+                WaitForWpf(() => view.PendingSearchActivation.IsCompleted, "version search activation");
+                view.PendingSearchActivation.GetAwaiter().GetResult();
+                window.UpdateLayout();
+                Assert.True(view.ApplicationSection.IsExpanded);
+                AssertTargetIsVisible(view, view.VersionRow);
+                Assert.True(HasFocus(view.CopyVersion));
+                Assert.Equal($"Version {AppVersion.Display}", view.VersionText.Text);
+                Assert.Equal("Copy version", AutomationProperties.GetName(view.CopyVersion));
+                view.CopyVersion.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.Equal(1, clipboard.WriteCount);
+                Assert.Equal(AppVersion.Display, clipboard.Text);
+            }
+            finally
+            {
+                window.Close();
+                DisposeWebHost(webHost);
+            }
+        });
+    }
+
+    [Fact]
     public void PreferencesSearchOpensRevealsAndFocusesTheSelectedSetting()
     {
         if (!OperatingSystem.IsWindows())

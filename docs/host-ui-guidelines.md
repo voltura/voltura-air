@@ -124,6 +124,10 @@ No inner scroller, repeated explanatory footer, or second media path is used.
 
 ## Preferences
 
+Application ends with the running Voltura Air version and a copy button for
+the version number. Searching for “version” or “about” reveals this row and
+focuses the copy button when selected.
+
 Search stays fixed above the Preferences scroller. It matches section,
 nested-disclosure, checkbox, and field labels as the user types; help text,
 current values, option values, and action captions are not results. Selecting a

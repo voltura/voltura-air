@@ -63,7 +63,7 @@ internal sealed class PreferencesSearchRegistry
         return expanders;
     }
 
-    private void Register(
+    public void Register(
         string label,
         FrameworkElement revealTarget,
         FrameworkElement focusTarget,

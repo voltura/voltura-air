@@ -14,6 +14,7 @@ internal sealed class PreferencesPageController
     private readonly PreferencesVisualFactory _preferenceVisuals;
     private readonly ScreenViewSettingsSection _screenView;
     private readonly HostToastPresenter _toasts;
+    private readonly HostClipboardFeedback _clipboard;
     private readonly Action _requestRefresh;
     private readonly Action<string?> _titleChanged;
     private readonly AwakeSettingsSection _awake;
@@ -41,6 +42,7 @@ internal sealed class PreferencesPageController
         IAppLaunchService appLaunchService,
         HostVisualFactory visuals,
         HostToastPresenter toasts,
+        HostClipboardFeedback clipboard,
         Action requestRefresh,
         Action<string?> titleChanged,
         Action? showIntroduction = null)
@@ -49,6 +51,7 @@ internal sealed class PreferencesPageController
         _searchRegistry = new PreferencesSearchRegistry();
         _preferenceVisuals = new PreferencesVisualFactory(visuals, _searchRegistry);
         _toasts = toasts;
+        _clipboard = clipboard;
         _requestRefresh = requestRefresh;
         _titleChanged = titleChanged;
         _awake = new AwakeSettingsSection(
@@ -83,6 +86,9 @@ internal sealed class PreferencesPageController
         _currentView = root;
         _searchRegistry.RegisterSection(root.ApplicationSection);
         _application.AddTo(root.ApplicationContent);
+        root.VersionText.Text = $"Version {AppVersion.Display}";
+        root.CopyVersion.Click += (_, _) => _clipboard.Copy(AppVersion.Display, "Version copied");
+        _searchRegistry.Register("About Voltura Air – Version", root.VersionRow, root.CopyVersion);
         _searchRegistry.RegisterSection(root.AppearanceSection);
         AddAppearanceSettings(root.AppearanceContent);
         _searchRegistry.RegisterSection(root.TrackpadSection);

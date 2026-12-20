@@ -155,6 +155,7 @@ public partial class MainWindow : Window
             webHost.AppLaunchService,
             _visuals,
             _toasts,
+            clipboard,
             () => SelectPage(HostPage.Preferences),
             SetPreferencesTitle,
             () => { _introduction.Replay(); SelectPage(HostPage.Connect); });

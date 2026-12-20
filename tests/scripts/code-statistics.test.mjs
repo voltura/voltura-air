@@ -200,3 +200,15 @@ test("HTML statistics report uses the comprehensive public source inventory", as
   assert.match(testRanking, /tests\/VolturaAir\.Host\.Tests\/HostTests\.cs/u);
   assert.doesNotMatch(testRanking, /apps\/mobile-web\/src\/App\.tsx/u);
 });
+
+test("standard statistics cache declarations without running repository tests", async () => {
+  const root = await createStatisticsFixture();
+  const file = path.join(root, "tests/scripts/publish-site.test.mjs");
+  const count = () => execFileSync(process.execPath, [scriptPath], {
+    cwd: root, encoding: "utf8", env: { ...process.env, VOLTURA_AIR_RELEASE_MODE: "standard" },
+  });
+  await writeFile(file, "throw Error('must never run');\ntest('one', () => {});\n");
+  assert.match(count(), /Repository automation\s+1 files\s+1 cases/u);
+  await writeFile(file, "test('two', () => {});\ntest('three', () => {});\n");
+  assert.match(count(), /Repository automation\s+1 files\s+2 cases/u);
+});

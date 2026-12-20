@@ -120,17 +120,17 @@ try {
         throw "The Phone webcam component revision could not be computed."
     }
     $revisionFile = Join-Path $setupIntermediate "ComponentRevision.generated.txt"
-    [System.IO.File]::WriteAllText(
-        $revisionFile,
-        $componentRevision,
-        [System.Text.UTF8Encoding]::new($false))
+    # Keep MSBuild's resource and linker caches valid when native inputs are unchanged.
+    if (-not [IO.File]::Exists($revisionFile) -or [IO.File]::ReadAllText($revisionFile) -cne $componentRevision) {
+        [IO.File]::WriteAllText($revisionFile, $componentRevision, [Text.UTF8Encoding]::new($false))
+    }
     $resourceFile = Join-Path $setupIntermediate "EmbeddedMediaSource.generated.rc"
     $resourceLiteral = $mediaSourcePath.Replace("\", "/")
     $revisionLiteral = $revisionFile.Replace("\", "/")
-    [System.IO.File]::WriteAllText(
-        $resourceFile,
-        "#define IDR_MEDIA_SOURCE 101`r`n#define IDR_COMPONENT_REVISION 102`r`nIDR_MEDIA_SOURCE RCDATA `"$resourceLiteral`"`r`nIDR_COMPONENT_REVISION RCDATA `"$revisionLiteral`"`r`n",
-        [System.Text.UTF8Encoding]::new($false))
+    $resourceText = "#define IDR_MEDIA_SOURCE 101`r`n#define IDR_COMPONENT_REVISION 102`r`nIDR_MEDIA_SOURCE RCDATA `"$resourceLiteral`"`r`nIDR_COMPONENT_REVISION RCDATA `"$revisionLiteral`"`r`n"
+    if (-not [IO.File]::Exists($resourceFile) -or [IO.File]::ReadAllText($resourceFile) -cne $resourceText) {
+        [IO.File]::WriteAllText($resourceFile, $resourceText, [Text.UTF8Encoding]::new($false))
+    }
     & $msbuildPath $setupProject @common "/p:OutDir=$setupOutput\" "/p:IntDir=$setupIntermediate\" "/p:PhoneWebcamResourceFile=$resourceFile"
     if ($LASTEXITCODE -ne 0) { throw "Phone webcam setup helper build failed with exit code $LASTEXITCODE." }
 

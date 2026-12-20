@@ -1,9 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = process.cwd();
+const incremental = process.env.VOLTURA_AIR_RELEASE_MODE === "standard";
 const repositoryToolRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const arguments_ = process.argv.slice(2);
 const reportMode = arguments_.includes("--report") || process.env.npm_config_report === "true";
@@ -399,13 +401,36 @@ function stripJavaScriptCommentsAndLiterals(contents) {
 }
 
 async function countJavaScriptTestCases(files) {
+  if (incremental) {
+    // Declarations depend only on this counter and the test source, never runtime inputs.
+    const cache = path.join(root, "artifacts", "statistics", "declarations.json");
+    let previous = {};
+    try {
+      previous = JSON.parse(await readFile(cache, "utf8"));
+    } catch { /* Missing or interrupted cache. */ }
+    const next = {};
+    const counter = stripJavaScriptCommentsAndLiterals.toString() + countJavaScriptTestCases.toString();
+    const counts = await Promise.all(files.map(async file => {
+      const text = await readFile(file, "utf8");
+      const key = createHash("sha256").update(counter).update(text).digest("hex");
+      const saved = previous?.[key];
+      const count = Number.isSafeInteger(saved) && saved >= 0 ? saved : declaredCases(text);
+      next[key] = count;
+      return count;
+    }));
+    await mkdir(path.dirname(cache), { recursive: true });
+    await writeFile(cache, JSON.stringify(next));
+    return counts.reduce((sum, count) => sum + count, 0);
+  }
+  function declaredCases(text) {
+    return [...stripJavaScriptCommentsAndLiterals(text).matchAll(/\btest(?:\.(?:each|only|skip|todo))*\s*\(/g)].length;
+  }
   const selfTestFiles = files.filter((file) => path.basename(file) === "code-statistics.test.mjs");
   const runnableFiles = files.filter((file) => !selfTestFiles.includes(file));
   const countDeclaredCases = async (declaredFiles) =>
     Promise.all(
       declaredFiles.map(async (file) => {
-        const contents = stripJavaScriptCommentsAndLiterals(await readFile(file, "utf8"));
-        return [...contents.matchAll(/\btest(?:\.(?:each|only|skip|todo))*\s*\(/g)].length;
+        return declaredCases(await readFile(file, "utf8"));
       }),
     ).then((counts) => counts.reduce((sum, count) => sum + count, 0));
   const selfTestCount = await countDeclaredCases(selfTestFiles);
@@ -563,7 +588,7 @@ function printAssetsReport({ total, counts }) {
 }
 
 function printTestsReport(tests) {
-  writeLine("Tests (discovered cases; parameterized cases are expanded)");
+  writeLine(incremental ? "Tests (repository automation counts declarations)" : "Tests (discovered cases; parameterized cases are expanded)");
   for (const { title, files, cases } of tests) {
     writeLine(`  ${title.padEnd(15)} ${formatNumber(files)} files  ${formatNumber(cases)} cases`);
   }
@@ -876,7 +901,7 @@ function createHtmlReport({
 </head>
 <body>
   <main>
-    <header><div><a class="back" href="./">&larr; Voltura Air home</a><h1>Code statistics</h1><p>Voltura Air repository overview</p></div><div class="meta">Source snapshot ${escapeHtml(generatedAt)}<br>Physical lines include blank lines; discovered test cases expand parameterized data</div></header>
+    <header><div><a class="back" href="./">&larr; Voltura Air home</a><h1>Code statistics</h1><p>Voltura Air repository overview</p></div><div class="meta">Source snapshot ${escapeHtml(generatedAt)}<br>Physical lines include blank lines; ${incremental ? "repository automation counts test declarations" : "discovered test cases expand parameterized data"}</div></header>
     <section class="summary" aria-label="Repository summary">
       <dl class="metric"><dt>Source files</dt><dd>${formatNumber(grandTotal.files)}<span>${formatNumber(grandTotal.lines)} total lines</span></dd></dl>
       <dl class="metric"><dt>Test cases</dt><dd>${formatNumber(totalTestCases)}<span>${formatNumber(totalTestFiles)} test files</span></dd></dl>

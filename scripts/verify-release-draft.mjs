@@ -139,9 +139,6 @@ export async function verifyPreparedReleaseDraft(
     const taggedCommit = checked("git", ["rev-parse", "FETCH_HEAD^{commit}"]);
     const latest = JSON.parse(checked("gh", ["api", `repos/${repository}/releases/latest`]));
     assertPreparedPublishedRelease({ ...common, latest, taggedCommit });
-    if (removeCheckpoint) {
-      await rm(getReleaseCheckpointPath(repositoryRoot, version), { force: true });
-    }
     console.log(`Verified GitHub Latest v${version} and its packaged artifacts at ${commit}.`);
   } else if (publishAuditedDraft) {
     publishPreparedReleaseDraft(common);
@@ -170,6 +167,9 @@ export async function verifyPreparedReleaseDraft(
     assertPreparedReleaseDraft(common);
     console.log(`Verified audited GitHub draft v${version} at ${commit}.`);
   }
+  if (removeCheckpoint && (publishedLatest || publishAuditedDraft)) {
+    await rm(getReleaseCheckpointPath(repositoryRoot, version), { force: true });
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -177,13 +177,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const publishedLatest = cliArgs[0] === "--published-latest";
   const publishAuditedDraft = cliArgs[0] === "--publish-audited-draft";
   const modeArgs = publishedLatest || publishAuditedDraft ? cliArgs.slice(1) : cliArgs;
-  const publishedArgs = publishedLatest ? modeArgs : [];
+  const publishedArgs = publishedLatest || publishAuditedDraft ? modeArgs : [];
   const removeCheckpoint = publishedArgs[0] === "--remove-checkpoint";
-  const releaseArgs = publishedLatest
-    ? removeCheckpoint
-      ? publishedArgs.slice(1)
-      : publishedArgs
-    : modeArgs;
+  const releaseArgs = removeCheckpoint ? modeArgs.slice(1) : modeArgs;
   verifyPreparedReleaseDraft(releaseArgs, {
     publishedLatest,
     removeCheckpoint,

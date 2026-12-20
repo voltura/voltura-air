@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -42,12 +43,21 @@ function runCommand(command, args = [], { captureOutput = false, allowFailure = 
     executableArgs = [process.env.npm_execpath, ...args];
   }
 
+  const start = performance.now();
   const result = spawnSync(executable, executableArgs, {
     cwd: repositoryRoot,
     encoding: "utf8",
     stdio: captureOutput ? ["ignore", "pipe", "pipe"] : "inherit",
     windowsHide: true,
   });
+  if (process.env.VOLTURA_AIR_TIMING_DIR) {
+    const label = command === "npm" ? args[1] : command === "node" ? path.basename(args[0]) :
+      command === "pwsh" ? "installer signature" : command + " " + args[0];
+    const record = { step: label, ms: Math.round(performance.now() - start), ok: result.status === 0 };
+    try {
+      writeFileSync(path.join(process.env.VOLTURA_AIR_TIMING_DIR, crypto.randomUUID() + ".json"), JSON.stringify(record));
+    } catch (error) { console.warn("Timing unavailable", error.message); }
+  }
   if (result.error) {
     throw result.error;
   }
@@ -393,7 +403,9 @@ async function runLocalReleaseUnlocked(
           "-ValidateOnly",
         ]);
       }
-      preflightPublishRestores();
+      if (!["quick", "standard"].includes(process.env.VOLTURA_AIR_RELEASE_MODE)) {
+        preflightPublishRestores();
+      }
       const initialStatus = checked("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
         captureOutput: true,
       });
@@ -582,9 +594,13 @@ async function runLocalReleaseUnlocked(
         }
         checked("npm", ["run", "size:check"]);
         prepareReleaseUnlocked(releaseContext.targetVersion);
-        checked("npm", ["run", "site:preview:build"]);
+        if (process.env.VOLTURA_AIR_SITE_SCOPE !== "channels") {
+          checked("npm", ["run", "site:preview:build"]);
+        }
         checked("npm", ["run", "site:hosted:build"]);
-        checked("npm", ["run", "code:statistics", "--", "--report", "--no-open", "--quiet"]);
+        if (process.env.VOLTURA_AIR_RELEASE_MODE !== "quick") {
+          checked("npm", ["run", "code:statistics", "--", "--report", "--no-open", "--quiet"]);
+        }
       },
     );
 

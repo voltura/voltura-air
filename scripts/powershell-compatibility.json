@@ -18,6 +18,7 @@
     "host-preflight.ps1",
     "measure-host-resources.ps1",
     "package-win.ps1",
+    "package-workers.ps1",
     "prepare-release.ps1",
     "sign-installer.ps1",
     "verify-installer-signature.ps1",

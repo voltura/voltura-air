@@ -43,11 +43,24 @@ Run the full build and aggregate test gate when product changes are made, before
 pushing `main`. Release commands package and publish that already validated code;
 they do not rerun the development test suite or recapture screenshots.
 
-The catalog preview, hosted PWA, and statistics page are generated before the release
-commit so private production operations can upload that exact reviewed snapshot.
-A successful public release leaves the Git working tree clean.
+Standalone releases regenerate the catalog preview, hosted PWA and statistics
+before committing. The private production commands also support scoped releases.
+Quick retains the last statistics snapshot. Standard counts repository automation
+test declarations without executing those tests for statistics and caches counts
+by source and counter content under `artifacts/statistics`. Both modes rely on
+the locked restores in each publish. A channels-only upload omits the unchanged
+catalog preview. The private release guide owns mode selection and deployment.
 
-Fast tool, publish-lock, GitHub/push, and NSIS
+Packaging runs the mobile and native builds together, then publishes the two
+Windows variants with separate NuGet assets, intermediates and assembly outputs.
+The native component revision and embedded resources retain their timestamps
+when unchanged. The native verification still runs. Both LZMA installers and
+the portable ZIP compress concurrently. Each group waits for every worker and
+fails before signing if any worker fails. Partial files belong to the package
+output directory and are rebuilt on retry. Only a verified release checkpoint
+permits reuse. A successful release leaves the Git working tree clean.
+
+Standalone tool, publish-lock, GitHub/push, and NSIS
 preflights run before source generation. If a later step
 fails, the command restores tracked release changes and records an ignored local
 checkpoint tied to the exact release commit. Rerun the same command: it reuses

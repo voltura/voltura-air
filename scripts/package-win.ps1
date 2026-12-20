@@ -20,16 +20,7 @@ if ($SigningConfig) {
     & (Join-Path $PSScriptRoot 'sign-installer.ps1') -SigningConfig $SigningConfig -Path 'preflight.exe' -ValidateOnly
 }
 
-function Assert-LastExitCode {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Description
-    )
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Description failed with exit code $LASTEXITCODE."
-    }
-}
+. (Join-Path $PSScriptRoot 'package-workers.ps1')
 
 function Assert-ScreenWebRtcPayload {
     param(
@@ -143,6 +134,10 @@ if ($OutputDirectory) {
     Assert-SetupPlainDirectory $candidate
     $publishRoot = $candidate
 }
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $Version = (Get-Content $packageJsonPath -Raw | ConvertFrom-Json).version
+}
+
 $publishDir = Join-Path $publishRoot "VolturaAir-$Runtime"
 $frameworkDependentPublishDir = Join-Path $publishRoot "VolturaAir-$Runtime-framework-dependent"
 $zipPath = Join-Path $publishRoot "VolturaAir-$Version-$Runtime.zip"
@@ -156,18 +151,6 @@ if ($NoInstallerCompression) {
     $testOutputRoot = Join-Path $repoRoot "artifacts\test"
     $installerPath = Join-Path $testOutputRoot "VolturaAir-Setup-$Version-$Runtime-full-test-uncompressed.exe"
     $frameworkDependentInstallerPath = Join-Path $testOutputRoot "VolturaAir-Setup-$Version-$Runtime-test-uncompressed.exe"
-}
-
-if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = (Get-Content $packageJsonPath -Raw | ConvertFrom-Json).version
-    $zipPath = Join-Path $publishRoot "VolturaAir-$Version-$Runtime.zip"
-    $installerPath = Join-Path $publishRoot "VolturaAir-Setup-$Version-$Runtime-full.exe"
-    $frameworkDependentInstallerPath = Join-Path $publishRoot "VolturaAir-Setup-$Version-$Runtime.exe"
-    if ($NoInstallerCompression) {
-        $testOutputRoot = Join-Path $repoRoot "artifacts\test"
-        $installerPath = Join-Path $testOutputRoot "VolturaAir-Setup-$Version-$Runtime-full-test-uncompressed.exe"
-        $frameworkDependentInstallerPath = Join-Path $testOutputRoot "VolturaAir-Setup-$Version-$Runtime-test-uncompressed.exe"
-    }
 }
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -222,46 +205,77 @@ if (-not $SkipBuild) {
 
     Push-Location $repoRoot
     try {
-        npm run build --workspace apps/mobile-web
-        Assert-LastExitCode "Mobile web build"
-
-        # RID-specific publishes already include the native WebView2 loader beside the host.
-        # Keep the WPF runtime there too so new versions do not unpack DLLs on first launch.
-        if (-not $FrameworkDependentOnly) {
-            dotnet publish apps/windows-host/VolturaAir.Host.csproj `
-                -c Release `
-                -r $Runtime `
-                -p:RestoreLockedMode=true `
-                -p:NuGetLockFilePath=packages.self-contained.lock.json `
-                --self-contained true `
-                -p:PublishSingleFile=true `
-                -p:IncludeNativeLibrariesForSelfExtract=false `
-                -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
-                -o $publishDir
-            Assert-LastExitCode "Self-contained host publish"
-
-            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File scripts/build-cursor-watchdog.ps1 `
-                -OutputPath (Join-Path $publishDir "VolturaAir.CursorWatchdog.exe")
-            Assert-LastExitCode "Self-contained cursor watchdog build"
-            Copy-DotNetRuntimeNotices -PublishDirectory $publishDir
+        $inputs = @{ Root = $repoRoot.Path; Native = $phoneWebcamNativeOutput; Runtime = $Runtime
+                     Full = $publishDir; Small = $frameworkDependentPublishDir }
+        Invoke-PackageGroup -Inputs $inputs -Tasks @{
+            mobile = {
+                param($paths)
+                Set-Location $paths.Root
+                npm run build --workspace apps/mobile-web
+                Assert-LastExitCode "Mobile web build"
+            }
+            native = {
+                param($paths)
+                $repoRoot = $paths.Root
+                $phoneWebcamNativeOutput = $paths.Native
+                & (Join-Path $repoRoot "scripts\build-phone-webcam-native.ps1") -OutputDirectory $phoneWebcamNativeOutput
+                Assert-LastExitCode "Phone webcam native build"
+            }
         }
 
-        dotnet publish apps/windows-host/VolturaAir.Host.csproj `
-            -c Release `
-            -r $Runtime `
-            -p:RestoreLockedMode=true `
-            -p:NuGetLockFilePath=packages.framework-dependent.lock.json `
-            --self-contained false `
-            -p:PublishSingleFile=false `
-            -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
-            -o $frameworkDependentPublishDir
-        Assert-LastExitCode "Framework-dependent host publish"
+        # Separate NuGet assets, WPF intermediates and assembly outputs for each RID publish.
+        $publishes = @{
+            framework = {
+                param($paths)
+                Set-Location $paths.Root
+                $Runtime = $paths.Runtime
+                $frameworkDependentPublishDir = $paths.Small
+                dotnet publish apps/windows-host/VolturaAir.Host.csproj `
+                    -c Release `
+                    -p:BaseIntermediateOutputPath=obj/pkg-framework/ `
+                    -p:OutputPath=bin/pkg-framework/ `
+                    -r $Runtime `
+                    -p:RestoreLockedMode=true `
+                    -p:NuGetLockFilePath=packages.framework-dependent.lock.json `
+                    --self-contained false `
+                    -p:PublishSingleFile=false `
+                    -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
+                    -o $frameworkDependentPublishDir
+                Assert-LastExitCode "Framework-dependent host publish"
+            }
+        }
+        if (-not $FrameworkDependentOnly) {
+            $publishes.full = {
+                param($paths)
+                Set-Location $paths.Root
+                $Runtime = $paths.Runtime
+                $publishDir = $paths.Full
+                dotnet publish apps/windows-host/VolturaAir.Host.csproj `
+                    -c Release `
+                    -r $Runtime `
+                    -p:RestoreLockedMode=true `
+                    -p:NuGetLockFilePath=packages.self-contained.lock.json `
+                    --self-contained true `
+                    -p:PublishSingleFile=true `
+                    -p:IncludeNativeLibrariesForSelfExtract=false `
+                    -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
+                    -o $publishDir
+                Assert-LastExitCode "Self-contained host publish"
+            }
+        }
+        Invoke-PackageGroup -Inputs $inputs -Tasks $publishes
+        if (-not $FrameworkDependentOnly) {
+            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File scripts/build-cursor-watchdog.ps1 `
+                -OutputPath (Join-Path $publishDir "VolturaAir.CursorWatchdog.exe")
+            if ($LASTEXITCODE -ne 0) { throw "Self-contained cursor watchdog build failed with exit code $LASTEXITCODE." }
+            Copy-DotNetRuntimeNotices -PublishDirectory $publishDir
+        }
 
         $frameworkDependentWatchdogPath = Join-Path $frameworkDependentPublishDir "VolturaAir.CursorWatchdog.exe"
         if ($FrameworkDependentOnly) {
             & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File scripts/build-cursor-watchdog.ps1 `
                 -OutputPath $frameworkDependentWatchdogPath
-            Assert-LastExitCode "Framework-dependent cursor watchdog build"
+            if ($LASTEXITCODE -ne 0) { throw "Framework-dependent cursor watchdog build failed with exit code $LASTEXITCODE." }
         }
         else {
             Copy-Item `
@@ -270,8 +284,6 @@ if (-not $SkipBuild) {
                 -Force
         }
 
-        & (Join-Path $repoRoot "scripts\build-phone-webcam-native.ps1") -OutputDirectory $phoneWebcamNativeOutput
-        Assert-LastExitCode "Phone webcam native build"
         Copy-PhoneWebcamPayload `
             -NativeOutputDirectory $phoneWebcamNativeOutput `
             -PublishDirectory $frameworkDependentPublishDir
@@ -332,50 +344,70 @@ if (Test-Path $frameworkDependentInstallerPath) {
     Remove-Item $frameworkDependentInstallerPath -Force
 }
 
+$compressionInputs = @{
+    Compiler = $makensisPath; Version = $Version; Quad = $appVersionQuad; Runtime = $Runtime
+    Script = $nsisScript; Options = $nsisCompressionArguments; Full = $publishDir; Zip = $zipPath
+    Small = $frameworkDependentPublishDir; SmallSize = $frameworkDependentInstalledSizeKb
+    SmallInstaller = $frameworkDependentInstallerPath; FullInstaller = $installerPath
+}
+$compression = @{}
 if (-not $FrameworkDependentOnly) {
+    $compressionInputs.FullSize = $installedSizeKb
     if (-not $NoInstallerCompression) {
-        Compress-Archive -Path (Join-Path $publishDir "*") -DestinationPath $zipPath -Force
+        $compression.zip = {
+            param($paths)
+            Compress-Archive -Path (Join-Path $paths.Full "*") -DestinationPath $paths.Zip -Force
+        }
     }
+    $compression.fullInstaller = {
+        param($paths)
+        $makensisPath = $paths.Compiler
+        $nsisCompressionArguments = $paths.Options
+        & $makensisPath `
+            "/WX" `
+            "/DAPP_VERSION=$($paths.Version)" `
+            "/DAPP_VERSION_QUAD=$($paths.Quad)" `
+            "/DAPP_ESTIMATED_SIZE_KB=$($paths.FullSize)" `
+            "/DRUNTIME=$($paths.Runtime)" `
+            "/DPUBLISH_DIR=$($paths.Full)" `
+            "/DOUTPUT_FILE=$($paths.FullInstaller)" `
+            @nsisCompressionArguments `
+            $paths.Script
 
+        if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE."
+        }
+
+        if (-not (Test-Path $paths.FullInstaller)) {
+            throw "Expected installer was not created: $paths.FullInstaller"
+        }
+    }
+}
+$compression.smallInstaller = {
+    param($paths)
+    $makensisPath = $paths.Compiler
+    $nsisCompressionArguments = $paths.Options
     & $makensisPath `
         "/WX" `
-        "/DAPP_VERSION=$Version" `
-        "/DAPP_VERSION_QUAD=$appVersionQuad" `
-        "/DAPP_ESTIMATED_SIZE_KB=$installedSizeKb" `
-        "/DRUNTIME=$Runtime" `
-        "/DPUBLISH_DIR=$publishDir" `
-        "/DOUTPUT_FILE=$installerPath" `
+        "/DAPP_VERSION=$($paths.Version)" `
+        "/DAPP_VERSION_QUAD=$($paths.Quad)" `
+        "/DAPP_ESTIMATED_SIZE_KB=$($paths.SmallSize)" `
+        "/DRUNTIME=$($paths.Runtime)" `
+        "/DPUBLISH_DIR=$($paths.Small)" `
+        "/DOUTPUT_FILE=$($paths.SmallInstaller)" `
+        "/DFRAMEWORK_DEPENDENT" `
         @nsisCompressionArguments `
-        $nsisScript
+        $paths.Script
 
     if ($LASTEXITCODE -ne 0) {
-        throw "makensis failed with exit code $LASTEXITCODE."
+        throw "Framework-dependent installer compilation failed with exit code $LASTEXITCODE."
     }
 
-    if (-not (Test-Path $installerPath)) {
-        throw "Expected installer was not created: $installerPath"
+    if (-not (Test-Path $paths.SmallInstaller)) {
+        throw "Expected framework-dependent installer was not created: $paths.SmallInstaller"
     }
 }
-
-& $makensisPath `
-    "/WX" `
-    "/DAPP_VERSION=$Version" `
-    "/DAPP_VERSION_QUAD=$appVersionQuad" `
-    "/DAPP_ESTIMATED_SIZE_KB=$frameworkDependentInstalledSizeKb" `
-    "/DRUNTIME=$Runtime" `
-    "/DPUBLISH_DIR=$frameworkDependentPublishDir" `
-    "/DOUTPUT_FILE=$frameworkDependentInstallerPath" `
-    "/DFRAMEWORK_DEPENDENT" `
-    @nsisCompressionArguments `
-    $nsisScript
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Framework-dependent installer compilation failed with exit code $LASTEXITCODE."
-}
-
-if (-not (Test-Path $frameworkDependentInstallerPath)) {
-    throw "Expected framework-dependent installer was not created: $frameworkDependentInstallerPath"
-}
+Invoke-PackageGroup -Inputs $compressionInputs -Tasks $compression
 
 $verifyVersionScript = Join-Path $repoRoot "scripts\verify-windows-version.ps1"
 if ($SigningConfig) {

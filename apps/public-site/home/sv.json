@@ -1,0 +1,392 @@
+{
+  "meta": {
+    "title": "Voltura Air | Styr din Windows 11-dator från mobilen",
+    "description": "Se datorskärmen med ljud, överför foton och filer, styr PowerPoint eller använd mobilen som webbkamera. Gratis för Windows 11. Ingen mobilapp eller inloggning behövs.",
+    "imageAlt": "Samma solnedgång visas på datorn och mobilen med Voltura Air",
+    "videoName": "5 sätt att använda mobilen med Windows 11 | Voltura Air på 60 sekunder",
+    "videoDescription": "Se datorskärmen med ljud, skicka ett foto till en mapp i Windows, använd mobilen som webbkamera, styr en presentation och bygg en egen fjärrkontroll."
+  },
+  "nav": {
+    "skip": "Hoppa till innehållet",
+    "top": "Voltura Air, startsida",
+    "menu": "Meny",
+    "label": "Sidans avsnitt",
+    "watch": "Se demo",
+    "features": "Funktioner",
+    "screens": "Skärmbilder",
+    "setup": "Kom igång",
+    "more": "Mer",
+    "explore": "Utforska funktioner",
+    "compare": "Jämför",
+    "library": "Egna skärmar",
+    "privacy": "Integritet",
+    "faq": "Vanliga frågor",
+    "source": "Utveckla",
+    "support": "Stöd projektet",
+    "download": "Ladda ner",
+    "theme": "Mörkt läge"
+  },
+  "hero": {
+    "a": "Din dator.",
+    "b": "I mobilen",
+    "lede": "Se datorskärmen med ljud, skicka foton direkt till en mapp på datorn, styr PowerPoint eller använd mobilen som webbkamera.",
+    "download": "Ladda ner för Windows",
+    "demo": "Se demo på 60 sekunder",
+    "explore": "Utforska funktioner",
+    "screens": "Se skärmbilder"
+  },
+  "promise": {
+    "phone": {
+      "title": "Ingen mobilapp behövs",
+      "detail": "Använd webbläsaren i mobilen utan konto."
+    },
+    "windows": {
+      "title": "Byggt för Windows 11",
+      "detail": "Installera på datorn och skanna QR-koden."
+    },
+    "code": {
+      "title": "Gratis med öppen källkod",
+      "detail": "Inga abonnemang eller låsta funktioner."
+    }
+  },
+  "watch": {
+    "title": "Se hur Voltura Air fungerar",
+    "lead": "Fem sätt att använda mobilen med Windows 11 på en minut",
+    "youtube": "Se på YouTube",
+    "mp4": "Öppna MP4-filen",
+    "guides": "Se guider på YouTube",
+    "description": "Steg för steg om hur du kommer igång, använder Cloud relay och ser datorskärmen på distans.",
+    "play": "Spela upp demon av Voltura Air"
+  },
+  "featureTitle": "Vad kan du göra med mobilen?",
+  "featureLead": "Välj vad du vill göra eller utforska alla 25 guider utifrån enhet och anslutning.",
+  "features": {
+    "screen": {
+      "title": "Se datorskärmen med ljud",
+      "body": "Låt videon spela på datorn och tryck på Sound för att höra ljudet i mobilen. Du kan zooma, rulla, ta en skärmbild eller spela in upp till fem minuter på enheter som stöds. En del innehåll är skyddat mot inspelning.",
+      "link": "Visa datorskärmen"
+    },
+    "photo": {
+      "title": "Skicka foton och filer åt båda håll",
+      "body": "Öppna Files on PC i mobilen, välj en mapp på datorn och tryck på Transfer → Take photo. Du kan också ladda upp en fil eller spara en fil från datorn till mobilen med en webbläsare som stöder säker lagring. Överför en fil i taget.",
+      "link": "Ta ett foto via wifi",
+      "back": "Spara en fil i mobilen"
+    },
+    "webcam": {
+      "title": "Använd mobilen som webbkamera",
+      "body": "Visa vad du har på skrivbordet under ett videosamtal. Välj tillägget Phone Webcam när du installerar på Windows. Anslut med Enhanced Direct eller Cloud relay. Mikrofonen är avstängd från början och kräver VB-CABLE, ett separat program från VB-Audio som finansieras med frivilliga bidrag.",
+      "link": "Kom igång med webbkameran"
+    },
+    "presentation": {
+      "title": "Styr PowerPoint från mobilen",
+      "body": "Byt bild och styr laserpekaren med styrplattan eller Gyro. Öppna en tidigare presentation och se hur lång tid den tog, vilka bildintervall du visade och hur långa pauserna var. Styr Google Presentationer och PDF-filer med kortkommandon.",
+      "link": "Styr en presentation"
+    },
+    "custom": {
+      "title": "Bygg en egen fjärrkontroll",
+      "body": "Placera knappar, genvägar, styrplattor och paneler i den visuella redigeraren i Windows. Förhandsgranska och tilldela skärmen till en enhet. Exportera en .volturascreen-fil eller importera en skärm från det gemensamma biblioteket.",
+      "link": "Dela en egen skärm",
+      "library": "Bläddra i biblioteket"
+    },
+    "relay": {
+      "title": "Titta till datorn när du är borta",
+      "body": "Välj Cloud relay innan du går och låt datorn vara vaken. Båda enheterna ansluter utåt via internet. Ljud och bild via relät delar på en gemensam månadskvot.",
+      "link": "Anslut på distans"
+    },
+    "trackpad": {
+      "title": "Styrplatta och tangentbord",
+      "body": "Flytta pekaren, klicka, rulla, zooma, skriv och använd kortkommandon. Med HTTPS och rörelsesensorer kan du hålla in Gyro och luta mobilen eller surfplattan för att flytta pekaren."
+    },
+    "desktop": {
+      "title": "Styr från en annan dator",
+      "body": "Välj en skärm i Windows och se den direkt i webbläsaren. Arbeta på fjärrdatorn med mus, styrplatta och tangentbord. I helskärmsläge finns även pekknappar för Enter, kopiera och klistra in. Ljudet är avstängt vid varje ny anslutning."
+    },
+    "apps": {
+      "title": "Växla mellan öppna appar",
+      "body": "Svep mellan förhandsvisningar av öppna fönster. Tryck på kortet i mitten för att återställa eller aktivera fönstret. Svep uppåt för att stänga det på vanligt sätt eller starta en app som lagts till på datorn."
+    },
+    "shell": {
+      "title": "Använd Windows PowerShell på distans",
+      "body": "Öppna en interaktiv terminal på en parkopplad mobil, surfplatta eller dator. Både Direct LAN och krypterad Cloud relay stöder pekgenvägar, markering, kopiering, rullning i två led och autentiserad återanslutning."
+    },
+    "assistant": {
+      "title": "Fråga AI-assistenten",
+      "body": "Få hjälp med Voltura Air eller hitta möjliga dokumentnamn på datorn. För att använda tillvalet behöver du installera Codex separat och logga in. Bara parkopplade webbläsare med profilen My device har åtkomst."
+    },
+    "text": {
+      "title": "Text och diktering",
+      "body": "Diktering skickar varje färdig fras till den aktiva appen på datorn. Pause stoppar överföringen, men mikrofonen kan fortfarande vara på. Med Send text to PC kan du granska texten eller återanvända en sparad fras innan du skickar.",
+      "link": "Utforska textverktygen"
+    },
+    "media": {
+      "title": "Styr från soffan",
+      "body": "Styr uppspelning, volym, YouTube, Kodi, flikar i webbläsaren, fönster och godkända appar på datorn."
+    },
+    "actions": {
+      "title": "Datoråtgärder",
+      "body": "Med rätt behörighet kan du hålla datorn vaken, låsa den, släcka skärmarna, starta om eller stänga av."
+    },
+    "tablet": {
+      "title": "Delad vy på surfplattan",
+      "body": "Vrid surfplattan till liggande läge för att få ett rymligt tangentbord och en styrplatta bredvid varandra."
+    }
+  },
+  "assistant": {
+    "title": "Fråga med egna ord",
+    "body": "Öppna AI Assistant i menyn och fråga hur Voltura Air fungerar eller vad du kan prova härnäst. Korta uppdateringar visar vad assistenten undersöker medan du väntar.",
+    "note": "För betrodda enheter med profilen My device när Codex är installerat och du är inloggad. Assistenten kan söka efter filnamn, sökvägar och metadata. Den kan inte läsa dokumentens innehåll, köra kommandon eller ändra filer.",
+    "example": "Exempel på samtal",
+    "you": "Du",
+    "name": "Assistent",
+    "question": "Hur testar jag Phone Webcam inför ett samtal?",
+    "start": "Jag tittar i guiderna för installation och felsökning av Phone Webcam.",
+    "busy": "Söker…",
+    "reply": "Öppna Phone Webcam på datorn, kontrollera att tillägget är installerat och anslut sedan mobilkameran. Använd hörlurar och Test audio för att kontrollera att mikrofonljudet når VB-CABLE utan rundgång."
+  },
+  "screens": {
+    "title": "Mobil, surfplatta och Windows-dator",
+    "label": "Skärmbilder från Voltura Air",
+    "host": {
+      "caption": "Windows-appen",
+      "alt": "Anslutningsvyn i Voltura Air för Windows"
+    },
+    "screen": {
+      "caption": "Visa datorskärmen på iPhone",
+      "alt": "Ett exempel på ett Windows 11-skrivbord på en iPhone i liggande läge"
+    },
+    "custom": {
+      "caption": "Redigeraren för egna skärmar",
+      "alt": "Den visuella redigeraren för egna skärmar i Voltura Air"
+    },
+    "phone": {
+      "caption": "Styrplatta på mobilen",
+      "alt": "Styrplattan i Voltura Air på en mobil"
+    },
+    "couch": {
+      "caption": "Fjärrkontroll från soffan",
+      "alt": "Fjärrkontrollen för Kodi i mobilen"
+    },
+    "tablet": {
+      "caption": "Delad vy på surfplatta",
+      "alt": "Tangentbord och styrplatta bredvid varandra på en liggande surfplatta"
+    },
+    "files": {
+      "caption": "Filhanteraren med två paneler",
+      "alt": "Två filpaneler med exempelmappar på en surfplatta"
+    },
+    "close": "Stäng bilden",
+    "expand": "Förstora"
+  },
+  "setup": {
+    "title": "Parkoppla och börja styra",
+    "install": "Installera och starta Voltura Air på den Windows 11-dator du vill styra.",
+    "scan": "Skanna QR-koden för att parkoppla. Med Direct använder du samma wifi eller lokala nätverk. Enhanced Direct kräver också internet för säker anslutning. Med Cloud relay gör båda enheterna en utgående anslutning.",
+    "tour": "Tryck på Show me i mobilen för en rundtur eller sök efter verktyget i menyn. Öppna Connection → How connections work → Play flow i Windows för att se en animering av varje anslutningssätt.",
+    "save": "Lägg till sidan på hemskärmen för att komma åt den snabbare nästa gång."
+  },
+  "trust": {
+    "title": "Du väljer hur du ansluter",
+    "body": "Direct LAN är förvalt. Enhanced Direct använder en säker webbtjänst för att upprätta anslutningen. Därefter stannar styrningen i ditt privata nätverk. Cloud relay kräver inget undantag för inkommande trafik i datorns brandvägg. Kommandon och skärmdelning krypteras från ände till ände. Du behöver inget Voltura-konto för att parkoppla.",
+    "remove": "Se parkopplade enheter och ta bort deras åtkomst när du vill.",
+    "choose": "Bestäm vad varje parkopplad enhet får göra.",
+    "local": "Parkopplingar, behörigheter, inställningar och sparade rapporter finns kvar på dina enheter.",
+    "policy": "Läs integritetspolicyn"
+  },
+  "faqTitle": "Vanliga frågor",
+  "faq": {
+    "install": {
+      "q": "Måste jag installera en app på mobilen?",
+      "a": "Nej. Installera Voltura Air i Windows. Använd webbläsaren på mobilen, surfplattan eller datorn. Du kan lägga till sidan på hemskärmen utan att ladda ner en mobilapp eller skapa ett Voltura-konto."
+    },
+    "pair": {
+      "q": "Hur parkopplar jag en enhet?",
+      "a": "Starta Voltura Air, öppna Connect och skanna QR-koden innan den går ut. Direct använder samma wifi eller lokala nätverk. Med Cloud relay ansluter båda enheterna utåt."
+    },
+    "multiple": {
+      "q": "Kan jag parkoppla flera enheter?",
+      "a": "Ja. Varje enhet har en egen parkoppling och egna behörigheter. Du kan när som helst ta bort en enhet i Windows-appen."
+    },
+    "outside": {
+      "q": "Kan jag använda Voltura Air utanför hemnätverket?",
+      "a": "Ja. Välj Cloud relay på datorn och parkoppla innan du går. Låt datorn vara vaken, inloggad och ansluten till internet. Ljud och bild via relät delar på en gemensam månadskvot."
+    },
+    "network": {
+      "q": "Lämnar mina data nätverket?",
+      "a": "Standard Local använder ingen molntjänst. Enhanced Direct använder voltura.se för att upprätta anslutningen, sedan stannar styrningen i det privata nätverket. Med Cloud relay skickas kommandon och skärmdelning över internet med kryptering från ände till ände."
+    },
+    "again": {
+      "q": "Måste jag parkoppla varje gång?",
+      "a": "Nej. En parkopplad webbläsare kan återansluta tills du tar bort enheten eller rensar webbläsardata."
+    },
+    "os": {
+      "q": "Vilka operativsystem stöds?",
+      "a": "Värddatorn behöver Windows 11. Du kan styra den från en mobil, surfplatta eller dator med webbläsare. Vissa funktioner kräver HTTPS."
+    },
+    "free": {
+      "q": "Är Voltura Air gratis och har det öppen källkod?",
+      "a": "Ja. Voltura Air är gratis och ges ut med MIT-licens. Du behöver inget konto för att parkoppla. För att dela eller betygsätta en skärm i biblioteket behöver du ett separat bibliotekskonto."
+    },
+    "wake": {
+      "q": "Kan Voltura Air väcka en dator i strömsparläge?",
+      "a": "Nej. Voltura Air kan inte styra eller väcka en dator som är i strömsparläge, är avstängd eller inte kan nås."
+    }
+  },
+  "source": {
+    "title": "Bygg, lär dig och bidra",
+    "body": "Berätta vad du ville göra med mobilen och var du fastnade. Vi tar gärna emot funktionsförslag och kodändringar via pull requests. Du kan också dela en egen skärm utan att skriva kod.",
+    "dev": "Börja utveckla",
+    "repo": "Visa källkoden",
+    "request": "Föreslå en funktion",
+    "contribute": "Bidra",
+    "stats": "Kodstatistik",
+    "share": "Bibliotek för egna skärmar"
+  },
+  "support": {
+    "title": "Gratis med öppen källkod",
+    "body": "Windows-appen och kontrollerna i webbläsaren är gratis. Frivilliga bidrag hjälper oss att fortsätta utveckla Voltura Air.",
+    "kofi": "Stöd via Ko-fi",
+    "paypal": "Stöd via PayPal"
+  },
+  "download": {
+    "title": "Hämta Voltura Air",
+    "system": "för Windows 11",
+    "choice": "Välj standardinstallation, fullständig installation eller en portabel ZIP-fil.",
+    "dotnet": "Standardinstallationen laddar ner de .NET-komponenter som saknas. Internetanslutning eller godkännande av en administratör kan behövas. Den fullständiga installationen innehåller komponenterna.",
+    "signing": "Voltura AB signerar och tidsstämplar installationsfilerna med ett självsignerat certifikat. Windows kan därför visa en varning från SmartScreen eller ange okänd utgivare. Ladda bara ner från den här sidan eller det officiella projektet på GitHub.",
+    "cta": "Ladda ner senaste versionen",
+    "badges": "Utmärkelser från SourceForge"
+  },
+  "footer": {
+    "voltura": "Voltura AB:s hemsida",
+    "sitemap": "Webbplatskarta",
+    "license": "MIT-licens",
+    "third": "Tredjepartslicenser"
+  },
+  "compare": {
+    "title": "Jämför Voltura Air",
+    "intro": "Styr Windows från webbläsaren, hantera parkoppling och behörigheter på datorn och välj mellan direktanslutning och ett krypterat relä med utgående anslutningar. Andra verktyg erbjuder stöd för fler operativsystem eller särskilda spelkontroller.",
+    "hint": "Rulla i sidled för att jämföra alla produkter.",
+    "label": "Rullbar produktjämförelse",
+    "caption": "Voltura Air, Remote Mouse och Monect PC Remote",
+    "capability": "Funktion",
+    "note": "Jämförelsen bygger på uppgifter om andra produkter från den 27 augusti 2026 och funktioner i Voltura Air som granskades den 30 augusti 2026. Funktioner, tillgänglighet och priser kan ändras.",
+    "sources": "Källor till jämförelsen",
+    "air": "Funktioner i Voltura Air",
+    "remoteStore": "Remote Mouse på App Store",
+    "premium": "Jämförelse för Monect Premium",
+    "monectStore": "Monect PC Remote på App Store",
+    "rows": [
+      [
+        "På mobilen",
+        "Webbläsare eller installerbar webbapp. Ingen appbutik behövs.",
+        "App för Android eller iOS krävs",
+        "App för Android eller iOS krävs"
+      ],
+      [
+        "Pris",
+        "Gratis, utan provperiod, abonnemang, registrering eller låsta funktioner",
+        "Gratis app med reklam, abonnemang och köp av enskilda funktioner",
+        "Gratis app med reklam, abonnemang och köp i appen"
+      ],
+      ["Värddator", "Windows 11", "Windows, macOS och Linux", "Windows"],
+      [
+        "Anslutningar",
+        "Direkt eller via Cloud relay. Båda behåller parkopplingen och varje enhets behörigheter.",
+        "Wifi eller Bluetooth",
+        "Lokala och fjärranslutna wifi-nät anges"
+      ],
+      [
+        "Inkommande trafik i brandväggen",
+        "Cloud relay kräver ingen inkommande regel. Båda enheterna ansluter utåt.",
+        "Inget motsvarande relä med utgående trafik dokumenterat",
+        "Inget motsvarande relä med utgående trafik dokumenterat"
+      ],
+      [
+        "Styrplatta och tangentbord",
+        "Styrplatta, gyromus på kompatibla enheter via HTTPS, gester, rullning i två led, nypzoom, Unicode, specialtangenter och kortkommandon",
+        "Mus, gyromus, tangentbord, styrplatta, flerfingergester, röstinmatning och kortkommandon",
+        "Mus, tangentbord, egna kontroller och sensorer"
+      ],
+      [
+        "Medier",
+        "Uppspelning, volym, webbläsare, YouTube, Kodi, fönster, skrivbord och godkända appar",
+        "Medier, webb, appväxling, volym och strömfunktioner",
+        "Egna layouter. Specifika medieintegrationer är inte dokumenterade."
+      ],
+      [
+        "Presentationer",
+        "PowerPoint, Google Presentationer, PDF och presentationer i webbläsaren. Laserpekare, timer, statistik och valfria rapporter.",
+        "Presentationskontroller anges",
+        "Inget särskilt presentationsläge dokumenterat"
+      ],
+      [
+        "Textverktyg",
+        "Diktering, textredigering, sparade fraser, granskade mål och behörighetsstyrd åtkomst till urklipp i webbläsare med HTTPS-stöd",
+        "Röstinmatning och delat urklipp för text och bilder",
+        "Tangentbord. Motsvarande textverktyg är inte dokumenterade."
+      ],
+      [
+        "Egna skärmar",
+        "Visuell redigerare för knappar, paneler, styrplattor, navigeringsringar och olika skärmlägen. Förhandsgranska, tilldela, importera, exportera och dela granskade paket.",
+        "Utseendeinställningar. Ingen motsvarande redigerare för kontroller dokumenterad.",
+        "Egna spelkontroller och layouter med knappar och sensorer"
+      ],
+      [
+        "Behörigheter per enhet",
+        "Behörigheter och inställningar för varje parkopplad enhet i datorn",
+        "Ej dokumenterat",
+        "Ej dokumenterat"
+      ],
+      [
+        "Växla och starta appar",
+        "Växla mellan fönster med förhandsvisningar. Sökvägar och argument för startknapparna sparas på datorn.",
+        "Växla mellan och starta appar",
+        "Egna kontroller och spellayouter"
+      ],
+      [
+        "Ström och session",
+        "Håll vaken, lås, dölj eller släck skärmbilder, starta skärmsläckare, logga ut, starta om eller stäng av med rätt behörighet",
+        "Strömsparläge, omstart, avstängning och utloggning",
+        "Datorstyrning anges. Enskilda strömfunktioner är inte dokumenterade."
+      ],
+      [
+        "Skärmdelning och styrning",
+        "En vald skärm och en behörig tittare. Krypterad, anpassad strömning via LAN eller Cloud relay, datorljud med tre kvalitetsnivåer som startar avstängt, skärmbilder, inspelningar på fem minuter, mus och tangentbord.",
+        "Ej dokumenterat som huvudfunktion",
+        "Skärmdelning i realtid och fjärrvisning"
+      ],
+      [
+        "Fjärrterminal",
+        "Interaktiv Windows PowerShell med den inloggade användarens behörigheter via LAN eller Cloud relay. Enhetsbehörighet, pekgenvägar, markering, kopiering, rullning och autentiserad återanslutning.",
+        "Ej dokumenterat",
+        "Ej dokumenterat"
+      ],
+      [
+        "AI-hjälp",
+        "Skrivskyddad hjälp via lokalt installerat Codex för betrodda enheter med profilen My device via LAN eller Cloud relay",
+        "Ej dokumenterat",
+        "Ej dokumenterat"
+      ],
+      [
+        "Mobilen som webbkamera",
+        "Webbkamera för Windows med valfritt ljud, avstängt från början. Välj kamera, styr mikrofonen från mobilen och testa ljudet via VB-CABLE på datorn.",
+        "Ej dokumenterat",
+        "Egna namn för virtuella kameror och högupplöst strömning anges som Premium-funktioner"
+      ],
+      [
+        "Filer och överföringar",
+        "En eller två paneler, lokala enheter och nätverksenheter, urklipp i Windows, kopiering, flytt och bakgrundsjobb. Separat behörighet för att överföra en fil i taget åt båda håll.",
+        "Urklipp för text och bilder. Allmän filöverföring är inte dokumenterad.",
+        "Filutforskare och filöverföring anges"
+      ],
+      [
+        "Spel",
+        "Gyromus. Inga virtuella handkontroller.",
+        "Gyromus. Ingen särskild virtuell handkontroll dokumenterad.",
+        "Spellayouter, egna knappar och sensorer"
+      ],
+      ["Konto", "Inget konto behövs för vanlig användning", "Ej dokumenterat", "Ej dokumenterat"],
+      ["Källkod", "Öppen källkod med MIT-licens", "Sluten källkod", "Sluten källkod"]
+    ]
+  }
+}

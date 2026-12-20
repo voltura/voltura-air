@@ -1,0 +1,392 @@
+{
+  "meta": {
+    "title": "Voltura Air | Control your Windows 11 PC from your phone",
+    "description": "Watch your PC screen with sound, transfer photos and files, run PowerPoint or use your phone as a webcam. Free for Windows 11. No phone app or account needed.",
+    "imageAlt": "The same sunset playing on a PC and a phone with Voltura Air",
+    "videoName": "5 ways to use your phone with Windows 11 | Voltura Air in 60 seconds",
+    "videoDescription": "Watch a PC screen with sound, send a photo to a Windows folder, use a phone as a webcam, present slides and build a custom remote."
+  },
+  "nav": {
+    "skip": "Skip to content",
+    "top": "Voltura Air home",
+    "menu": "Menu",
+    "label": "Page sections",
+    "watch": "Watch",
+    "features": "Features",
+    "screens": "Screenshots",
+    "setup": "Setup",
+    "more": "More",
+    "explore": "Feature explorer",
+    "compare": "Compare",
+    "library": "Custom screens",
+    "privacy": "Privacy",
+    "faq": "FAQ",
+    "source": "Develop",
+    "support": "Support the project",
+    "download": "Download",
+    "theme": "Dark mode"
+  },
+  "hero": {
+    "a": "Your PC.",
+    "b": "On your phone",
+    "lede": "Watch with sound, send photos straight to a PC folder, run PowerPoint or use your phone as a webcam.",
+    "download": "Download for Windows",
+    "demo": "Watch 60-second demo",
+    "explore": "Explore features",
+    "screens": "See screenshots"
+  },
+  "promise": {
+    "phone": {
+      "title": "No phone app to install",
+      "detail": "Use your phone’s browser. No account needed."
+    },
+    "windows": {
+      "title": "Built for Windows 11",
+      "detail": "Install on your PC, then scan the QR code."
+    },
+    "code": {
+      "title": "Free and open source",
+      "detail": "No subscriptions or locked features."
+    }
+  },
+  "watch": {
+    "title": "See Voltura Air in action",
+    "lead": "Five ways to use your phone with Windows 11 in one minute",
+    "youtube": "Watch on YouTube",
+    "mp4": "Open the MP4",
+    "guides": "Watch guides on YouTube",
+    "description": "Step-by-step guides to getting started, Cloud relay and viewing your PC screen away from home.",
+    "play": "Play the Voltura Air demo"
+  },
+  "featureTitle": "What can your phone do?",
+  "featureLead": "Choose a task to see how it works, or explore all 25 guides by device and connection.",
+  "features": {
+    "screen": {
+      "title": "Watch your PC screen with sound",
+      "body": "Keep a video playing on the PC and tap Sound to hear it on your phone. You can zoom, scroll, take a screenshot or record up to five minutes on supported devices. Some content blocks capture.",
+      "link": "Set up screen viewing"
+    },
+    "photo": {
+      "title": "Send photos and files both ways",
+      "body": "Open Files on PC from your phone, choose a Windows folder and tap Transfer → Take photo. Upload an existing file or save a PC file to your phone in a compatible secure browser. Transfers handle one file at a time.",
+      "link": "Try a photo over Wi-Fi",
+      "back": "Save a file to your phone"
+    },
+    "webcam": {
+      "title": "Use your phone as a webcam",
+      "body": "Show your desk during a call. Select the optional Phone Webcam component during Windows installation, then use Enhanced Direct or Cloud relay. Microphone audio starts off and requires VB-CABLE, separate donationware from VB-Audio.",
+      "link": "Set up the webcam"
+    },
+    "presentation": {
+      "title": "Run PowerPoint from your phone",
+      "body": "Change slides and aim a laser pointer with the trackpad or Gyro. Reopen a previous deck and review presentation time, slide ranges and breaks. Control Google Slides and PDFs with shortcuts.",
+      "link": "Try the presentation remote"
+    },
+    "custom": {
+      "title": "Build your own remote",
+      "body": "Arrange buttons, shortcuts, trackpads and panels in the visual Windows editor. Preview and assign your layout, export a .volturascreen file or import a design from the community library.",
+      "link": "Share a layout",
+      "library": "Browse the community library"
+    },
+    "relay": {
+      "title": "Check your PC away from home",
+      "body": "Choose Cloud relay before you leave and keep the PC awake. Both devices connect outward over the internet. Relay media uses a shared monthly allowance.",
+      "link": "See the remote setup"
+    },
+    "trackpad": {
+      "title": "Trackpad and keyboard",
+      "body": "Move the pointer, click, scroll, zoom, type and use shortcuts. With HTTPS and motion sensors, hold the Gyro button and tilt your phone or tablet to move the pointer."
+    },
+    "desktop": {
+      "title": "Control from another computer",
+      "body": "Choose a Windows display to watch live in a browser. Use your mouse, trackpad and keyboard to work on the remote PC. Fullscreen adds touch controls for Enter, Copy and Paste. Sound starts muted each time."
+    },
+    "apps": {
+      "title": "Switch between open apps",
+      "body": "Swipe through previews of open windows. Tap the center card to restore or focus it, swipe up to close it normally, or launch apps configured on the PC."
+    },
+    "shell": {
+      "title": "Use Windows PowerShell remotely",
+      "body": "Open an interactive terminal on a paired phone, tablet or computer. Direct LAN and encrypted Cloud relay support touch shortcuts, selectable output, copying, two-axis scrolling and authenticated reconnect."
+    },
+    "assistant": {
+      "title": "Ask the AI Assistant",
+      "body": "Get help with Voltura Air or find likely document names on your PC. This optional tool requires a separate Codex installation and sign-in. Only paired browsers with the My device profile can access it."
+    },
+    "text": {
+      "title": "Text and dictation",
+      "body": "Dictation sends each finished phrase to the active PC app. Pause stops sending while your microphone may remain active. Choose Send text to PC to review a message or reuse a snippet before sending.",
+      "link": "See text options"
+    },
+    "media": {
+      "title": "Couch remote",
+      "body": "Control playback, volume, YouTube, Kodi, browser tabs, windows and approved PC apps."
+    },
+    "actions": {
+      "title": "PC actions",
+      "body": "Keep the PC awake, lock it, blank the displays, restart or shut it down when permitted."
+    },
+    "tablet": {
+      "title": "Tablet split mode",
+      "body": "Turn a tablet sideways for a roomy keyboard and trackpad side by side."
+    }
+  },
+  "assistant": {
+    "title": "Ask in plain language",
+    "body": "Open AI Assistant from the menu and ask how Voltura Air works or what to try next. Short updates show what the assistant is looking into while you wait.",
+    "note": "For trusted My device pairings with Codex installed and signed in. The assistant can look up filenames, paths and metadata. It cannot read your document contents, run commands or change files.",
+    "example": "Example conversation",
+    "you": "You",
+    "name": "Assistant",
+    "question": "How do I test Phone Webcam before a call?",
+    "start": "I’ll check the setup and troubleshooting guides for Phone Webcam.",
+    "busy": "Looking it up…",
+    "reply": "Open Phone Webcam on the PC, check that the component is installed, then connect the phone camera. To test the microphone, use Test audio with headphones to check that the sound reaches VB-CABLE without feedback."
+  },
+  "screens": {
+    "title": "Phone, tablet and Windows host",
+    "label": "Voltura Air screenshots",
+    "host": {
+      "caption": "Windows host",
+      "alt": "Connect screen in the Voltura Air Windows host"
+    },
+    "screen": {
+      "caption": "View PC screen on iPhone",
+      "alt": "A sample Windows 11 desktop viewed on an iPhone in landscape"
+    },
+    "custom": {
+      "caption": "Responsive custom screen editor",
+      "alt": "Visual editor for custom layouts in Voltura Air"
+    },
+    "phone": {
+      "caption": "Phone trackpad",
+      "alt": "Voltura Air trackpad on a phone"
+    },
+    "couch": {
+      "caption": "Couch remote",
+      "alt": "Voltura Air Kodi remote on a phone"
+    },
+    "tablet": {
+      "caption": "Tablet split mode",
+      "alt": "Keyboard and trackpad side by side on a landscape tablet"
+    },
+    "files": {
+      "caption": "Two-panel Files on PC",
+      "alt": "Two file panels showing example folders on a tablet"
+    },
+    "close": "Close image",
+    "expand": "Enlarge"
+  },
+  "setup": {
+    "title": "Pair and start controlling",
+    "install": "Install and start Voltura Air on the Windows 11 PC you want to control.",
+    "scan": "Scan the pairing QR code. Direct uses the same Wi-Fi or LAN. Enhanced Direct also needs internet for secure setup. With Cloud relay, both devices make an outbound connection.",
+    "tour": "Tap Show me on your phone for a tour or search the menu for the tool you need. On Windows, open Connection → How connections work → Play flow to see an animation of each connection.",
+    "save": "Add the page to your home screen for quicker access next time."
+  },
+  "trust": {
+    "title": "You choose the connection",
+    "body": "Direct LAN is the default. Enhanced Direct uses secure hosted setup and keeps established controls on your private network. Cloud relay needs no inbound firewall exception on your PC. It uses end-to-end encryption for commands and screen media. Pairing needs no Voltura account.",
+    "remove": "Review paired devices and remove access at any time.",
+    "choose": "Choose what each paired device is allowed to do.",
+    "local": "Keep pairing, permissions, settings and saved reports on your devices.",
+    "policy": "Read the privacy policy"
+  },
+  "faqTitle": "Frequently asked questions",
+  "faq": {
+    "install": {
+      "q": "Do I need to install an app on my phone?",
+      "a": "No. Install Voltura Air on Windows. Use the browser on your phone, tablet or computer. You can add the page to your home screen without downloading a phone app or creating a Voltura account."
+    },
+    "pair": {
+      "q": "How do I pair a device?",
+      "a": "Start Voltura Air, open Connect and scan the short-lived QR code. Direct uses the same Wi-Fi or LAN. With optional Cloud relay, both devices connect outward."
+    },
+    "multiple": {
+      "q": "Can I pair more than one device?",
+      "a": "Yes. Each device has its own pairing and permissions. You can remove a device at any time in the Windows app."
+    },
+    "outside": {
+      "q": "Can I use Voltura Air outside my home network?",
+      "a": "Yes. Select Cloud relay on the PC and pair before you leave. Keep the PC awake, signed in and connected to the internet. Relay media shares a monthly service allowance."
+    },
+    "network": {
+      "q": "Does my data leave my network?",
+      "a": "Standard Local uses no cloud service. Enhanced Direct uses voltura.se for setup, then controls stay on your chosen private network. Cloud relay carries end-to-end encrypted commands and screen media over the internet."
+    },
+    "again": {
+      "q": "Do I have to pair again every time?",
+      "a": "No. A paired browser can reconnect until the device is removed or you clear its browser data."
+    },
+    "os": {
+      "q": "Which operating systems are supported?",
+      "a": "The host requires Windows 11. Use a phone, tablet or computer with a browser to control it. Some features require HTTPS."
+    },
+    "free": {
+      "q": "Is Voltura Air free and open source?",
+      "a": "Yes. Voltura Air is free under the MIT License. Pairing needs no account. Sharing or rating a layout in the separate community library requires a library account."
+    },
+    "wake": {
+      "q": "Can Voltura Air wake a sleeping PC?",
+      "a": "No. Voltura Air cannot control or wake a PC that is asleep, shut down or unreachable."
+    }
+  },
+  "source": {
+    "title": "Build, learn or contribute",
+    "body": "Tell us what you wanted to do with your phone and where you got stuck. We welcome feature requests and pull requests. You can also share a layout without writing code.",
+    "dev": "Start developing",
+    "repo": "View source",
+    "request": "Request a feature",
+    "contribute": "Contribute",
+    "stats": "Code statistics",
+    "share": "Custom screen library"
+  },
+  "support": {
+    "title": "Free and open source",
+    "body": "The Windows app and browser controls are free. Optional donations support continued development.",
+    "kofi": "Support on Ko-fi",
+    "paypal": "Support with PayPal"
+  },
+  "download": {
+    "title": "Get Voltura Air",
+    "system": "for Windows 11",
+    "choice": "Choose the standard installer, full installer or portable ZIP.",
+    "dotnet": "The standard installer downloads missing .NET components and may need internet access or administrator approval. The full installer includes the components.",
+    "signing": "Voltura AB signs and timestamps its installers using a self-signed certificate. Windows may still show an unknown publisher or SmartScreen warning. Download only from this page or the official GitHub repository.",
+    "cta": "Download latest release",
+    "badges": "SourceForge recognition"
+  },
+  "footer": {
+    "voltura": "Voltura AB home",
+    "sitemap": "Sitemap",
+    "license": "MIT License",
+    "third": "Third-party notices"
+  },
+  "compare": {
+    "title": "How Voltura Air compares",
+    "intro": "Control Windows with a browser, manage pairing and permissions on your PC, and choose a direct connection or an encrypted outbound relay. Other tools offer different operating systems or gaming controls.",
+    "hint": "Scroll sideways to compare all products.",
+    "label": "Scrollable product comparison",
+    "caption": "Voltura Air, Remote Mouse and Monect PC Remote",
+    "capability": "Capability",
+    "note": "Comparison based on competitor information checked on 27 August 2026 and Voltura Air capabilities reviewed on 30 August 2026. Features, availability and pricing may change.",
+    "sources": "Comparison sources",
+    "air": "Voltura Air features",
+    "remoteStore": "Remote Mouse on the App Store",
+    "premium": "Monect Premium comparison",
+    "monectStore": "Monect PC Remote on the App Store",
+    "rows": [
+      [
+        "Mobile setup",
+        "Browser or installable PWA. No app store needed.",
+        "Native Android or iOS app required",
+        "Native Android or iOS app required"
+      ],
+      [
+        "Cost",
+        "Free, with no trial, subscription, registration or locked features",
+        "Free app with advertising, subscriptions and individual feature purchases",
+        "Free app with advertising, subscriptions and in-app purchases"
+      ],
+      ["Host computer", "Windows 11", "Windows, macOS and Linux", "Windows"],
+      [
+        "Connections",
+        "Direct or optional Cloud relay. Both retain pairing and per-device permissions.",
+        "Wi-Fi or Bluetooth",
+        "Local and remote Wi-Fi connections are listed"
+      ],
+      [
+        "Incoming firewall access",
+        "Cloud relay needs no inbound rule. Both devices connect outward.",
+        "No equivalent outbound relay documented",
+        "No equivalent outbound relay documented"
+      ],
+      [
+        "Trackpad and keyboard",
+        "Trackpad, gyro mouse on compatible devices over HTTPS, gestures, two-axis scrolling, pinch zoom, Unicode, special keys and shortcuts",
+        "Mouse, gyro mouse, keyboard, touchpad, multitouch gestures, voice typing and shortcuts",
+        "Mouse, keyboard, custom controls and sensor input"
+      ],
+      [
+        "Media controls",
+        "Playback, volume, browser, YouTube, Kodi, windows, desktop and approved apps",
+        "Media and web remotes, app switcher, volume and power controls",
+        "Custom layouts. Specific media integrations are undocumented."
+      ],
+      [
+        "Presentations",
+        "PowerPoint, Google Slides, PDF and browser presentations. Laser pointer, timer, statistics and optional reports.",
+        "Presentation controls are listed",
+        "No dedicated presentation workflow documented"
+      ],
+      [
+        "Text tools",
+        "Dictation, text editor, saved snippets, reviewed destinations and permission-based clipboard access in supported HTTPS browsers",
+        "Voice typing and shared text and image clipboard",
+        "Keyboard input. A similar text workflow is undocumented."
+      ],
+      [
+        "Custom layouts",
+        "Visual editor for buttons, panels, trackpads, navigation rings and orientation layouts. Preview, assign, import, export and share reviewed packages.",
+        "Appearance settings. No equivalent action layout editor documented.",
+        "Custom gaming and control layouts using buttons and device sensors"
+      ],
+      [
+        "Per-device permissions",
+        "Permissions and settings for each paired device on the PC",
+        "Not documented",
+        "Not documented"
+      ],
+      [
+        "Switch and launch apps",
+        "Window switcher with previews. Launch buttons keep paths and arguments on the PC.",
+        "App switcher and launcher",
+        "Custom controls and gaming layouts"
+      ],
+      [
+        "Power and session",
+        "Keep awake, lock, blank displays, start the screen saver, turn displays off, sign out, restart or shut down with permission",
+        "Sleep, restart, shut down and sign out",
+        "PC control is listed. Specific power actions are undocumented."
+      ],
+      [
+        "Screen viewing and control",
+        "One selected display and one authorized viewer. Encrypted adaptive streaming over LAN or Cloud relay, PC audio with three quality levels and mute on connection, screenshots, five-minute recordings, mouse and keyboard.",
+        "Not documented as a core feature",
+        "Live screen sharing and remote viewing"
+      ],
+      [
+        "Remote terminal",
+        "Interactive Windows PowerShell with the signed-in user’s access over LAN or Cloud relay. Device permission, touch shortcuts, selection, copying, scrolling and authenticated reconnect.",
+        "Not documented",
+        "Not documented"
+      ],
+      [
+        "AI help",
+        "Read-only help through local Codex for trusted My device pairings on LAN or Cloud relay",
+        "Not documented",
+        "Not documented"
+      ],
+      [
+        "Phone as webcam",
+        "Windows webcam with optional audio, off by default. Choose a camera, toggle the microphone on your phone and test sound via VB-CABLE on the PC.",
+        "Not documented",
+        "Custom virtual camera names and high-resolution streaming are listed as Premium features"
+      ],
+      [
+        "File access and transfers",
+        "One or two panels, local and mapped drives, Windows clipboard, copy, move and background jobs. Separate permission to transfer one file at a time in either direction.",
+        "Clipboard for text and images. General file transfer is undocumented.",
+        "File explorer and transfers are listed"
+      ],
+      [
+        "Gaming",
+        "Gyro mouse. No virtual gamepads.",
+        "Gyro mouse. No dedicated virtual gamepad documented.",
+        "Gaming layouts, custom buttons and sensors"
+      ],
+      ["Account", "No account needed for normal use", "Not documented", "Not documented"],
+      ["Source code", "Open source under the MIT License", "Proprietary", "Proprietary"]
+    ]
+  }
+}

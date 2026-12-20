@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+
+const site = new URL("../../apps/public-site/", import.meta.url);
+function renderHome(query = "") {
+  const result = spawnSync(
+    "php",
+    [
+      "-d",
+      "display_errors=1",
+      "-d",
+      "error_reporting=-1",
+      "-r",
+      'parse_str($argv[1], $_GET); require "index.php";',
+      "--",
+      query,
+    ],
+    { cwd: site, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.match(result.stdout, /^<!doctype html>/u);
+  return result.stdout;
+}
 
 const expectedScreenshots = [
   "voltura-air-host-custom-screens-dark.png",
@@ -27,15 +51,77 @@ function extractScreenshots(contents) {
   return [...new Set(contents.match(screenshotPattern) ?? [])].sort();
 }
 
-test("the public demo serves its English caption track as WebVTT", async () => {
-  const site = new URL("../../apps/public-site/", import.meta.url);
+test("the public demo has matching timed English and Swedish WebVTT tracks", async () => {
   const rules = await readFile(new URL(".htaccess", site), "utf8");
   assert.match(rules, /^AddType\s+text\/vtt\s+\.vtt\s*$/mu);
-  const page = await readFile(new URL("index.php", site), "utf8");
-  const track = page.match(/<track\b[^>]*src="([^"]+\.vtt(?:\?[^"]*)?)"[^>]*srclang="en"/u);
-  assert.ok(track);
-  const captions = await readFile(new URL(track[1], site), "utf8");
-  assert.match(captions, /^WEBVTT\r?\n\r?\n.* --> /u);
+  const doc = new JSDOM(renderHome()).window.document;
+  const tracks = [...doc.querySelectorAll('video track[kind="captions"]')];
+  assert.deepEqual(
+    tracks.map((track) => track.srclang),
+    ["en", "sv"],
+  );
+  const cues = await Promise.all(
+    tracks.map(async (track) => {
+      const body = await readFile(new URL(track.getAttribute("src"), site), "utf8");
+      const [header, ...blocks] = body.trim().split(/\r?\n\r?\n/u);
+      assert.equal(header, "WEBVTT");
+      assert.equal(blocks.length, 20);
+      return blocks.map((block) => {
+        const [timing, ...caption] = block.split(/\r?\n/u);
+        assert.match(timing, /^\d\d:\d\d\.\d{3} --> \d\d:\d\d\.\d{3}$/u);
+        assert.ok(caption.join("").trim());
+        return timing;
+      });
+    }),
+  );
+  assert.deepEqual(cues[0], cues[1]);
+});
+
+test("both language pages expose the same links, artwork and video controls", async () => {
+  const sitemap = await readFile(new URL("sitemap.xml", site), "utf8");
+  const destinations = [];
+  for (const lang of ["en", "sv"]) {
+    const html = renderHome("lang=" + lang);
+    const doc = new JSDOM(html).window.document;
+    const canonical = "https://voltura.se/air/" + (lang === "sv" ? "?lang=sv" : "");
+    assert.equal(doc.documentElement.lang, lang);
+    assert.ok(sitemap.includes("<loc>" + canonical + "</loc>"));
+    assert.equal(doc.querySelector('link[rel="canonical"]').href, canonical);
+    assert.equal(doc.querySelector('meta[property="og:url"]').content, canonical);
+    assert.equal(doc.querySelector(".language").hreflang, lang === "en" ? "sv" : "en");
+    assert.match(
+      doc.querySelector("h1").textContent,
+      lang === "en" ? /Your PC\./u : /Din dator\./u,
+    );
+    assert.equal(doc.querySelectorAll("#features details").length, 15);
+    assert.equal(doc.querySelectorAll("#faq details").length, 9);
+    assert.equal(doc.querySelectorAll("#compare tbody tr").length, 21);
+    assert.equal(doc.querySelectorAll(".screen-grid figure.screen-card").length, 7);
+    assert.equal(doc.querySelectorAll(".screen-grid picture source").length, 4);
+    assert.deepEqual(extractScreenshots(html), expectedScreenshots);
+    assert.equal(doc.querySelector("video").preload, "none");
+    assert.equal(doc.querySelector("video").hasAttribute("autoplay"), false);
+    assert.equal(doc.querySelector("track[default]")?.srclang, lang === "sv" ? "sv" : undefined);
+    const ld = JSON.parse(doc.querySelector('script[type="application/ld+json"]').textContent);
+    assert.equal(ld.contentUrl, new URL(doc.querySelector("video source").src, canonical).href);
+    assert.equal(ld.thumbnailUrl, new URL(doc.querySelector("video").poster, canonical).href);
+    for (const anchor of doc.querySelectorAll('a[href^="#"]')) {
+      assert.ok(doc.getElementById(anchor.getAttribute("href").slice(1)), anchor.href);
+    }
+    const urls = [...doc.querySelectorAll("a[href]:not(.language)")].map((a) =>
+      a.getAttribute("href"),
+    );
+    assert.ok(urls.includes("https://github.com/voltura/voltura-air/releases/latest"));
+    assert.ok(urls.includes("./screens/"));
+    destinations.push(urls);
+  }
+  assert.deepEqual(...destinations);
+});
+
+test("unrecognized language input falls back to English without reflecting it", () => {
+  const english = renderHome();
+  assert.equal(renderHome("lang=../../other"), english);
+  assert.equal(renderHome("lang[]=sv"), english);
 });
 
 test("public screenshot inventory stays curated and aligned", async () => {
@@ -56,7 +142,7 @@ test("public screenshot inventory stays curated and aligned", async () => {
     readFile(new URL("../../apps/windows-host/WpfPngRenderer.cs", import.meta.url), "utf8"),
     readFile(new URL("../../docs/screenshots.md", import.meta.url), "utf8"),
     readFile(new URL("../../README.md", import.meta.url), "utf8"),
-    readFile(new URL("../../apps/public-site/index.php", import.meta.url), "utf8"),
+    renderHome(),
     readFile(new URL("../../assets/ui-tokens.json", import.meta.url), "utf8"),
     readdir(new URL("../../apps/public-site/assets/", import.meta.url)),
   ]);

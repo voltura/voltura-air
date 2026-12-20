@@ -41,6 +41,7 @@
           <p>Learn about the Windows 11 remote, its features, setup, privacy, and downloads.</p>
           <ul>
             <li><a href="./">Product overview</a></li>
+            <li><a href="./?lang=sv" hreflang="sv" lang="sv">Produktöversikt på svenska</a></li>
             <li><a href="./#features">Feature overview</a></li>
             <li><a href="./feature-explorer/">Interactive feature explorer</a></li>
             <li><a href="./#compare">Product comparison</a></li>

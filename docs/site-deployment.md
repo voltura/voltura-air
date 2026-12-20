@@ -25,9 +25,27 @@ development app remains a lightweight test-only publication. If an open client
 requests a removed Vite chunk, it performs one guarded fresh-app refresh and
 reconnects normally from the current build.
 
-The home page video includes an English caption track. The site root
-`.htaccess` serves `.vtt` files as `text/vtt`. After changing the video or track,
-verify the response type and cue playback on the published site.
+## Product home page
+
+`index.php` renders English at `/air/` and Swedish at `/air/?lang=sv` from
+`home/en.json` and `home/sv.json`. Both versions use the same links, feature
+guides, comparison, screenshots and download choices. The two language URLs
+are listed in the sitemap. The language switch keeps the selected section.
+This choice applies to the home page. Linked tools have their own interfaces.
+
+`home/home.css` and `home/home.js` own the product layout, navigation, player
+and screenshot viewer. They share the `voltura-site-theme` preference with the
+Voltura AB website on the same origin. The local Instrument Sans font and its
+SIL Open Font License, two wave textures and pointer spring come from that
+site. The waves and fine-pointer light stay active with reduced motion enabled.
+The catalog, telemetry and sitemap continue to use `styles.css`.
+
+The demo has English audio and timed English and Swedish captions. Swedish
+captions are selected by default on the Swedish page. The site root
+`.htaccess` serves `.vtt` files as `text/vtt`. After changes, check both pages,
+the caption response types and cue playback, and verify that the gallery
+switches with the theme. Run `node --test tests/scripts/public-screenshots.test.mjs`,
+`npm run docs:check`, `npm run size:check` and `npm run site:check`.
 
 ## Feature explorer
 

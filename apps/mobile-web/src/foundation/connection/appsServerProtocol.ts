@@ -1,16 +1,20 @@
+import { decodeServerFrame, type ServerFrame } from "./serverFrame";
 import type { AppsServerMessage } from "../protocol/messages";
 
 const opaqueIdPattern = /^[a-f0-9]{32}$/u;
 
 export function parseAppsServerMessage(data: unknown): AppsServerMessage | null {
-  if (typeof data !== "string" || data.length > 96 * 1024) {
-    return null;
-  }
+  const frame = decodeServerFrame(data, maximumLength);
+  return frame ? validateAppsServerMessage(frame) : null;
+}
 
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
+const maximumLength = 96 * 1024;
+
+export function validateAppsServerMessage({
+  value,
+  length,
+}: ServerFrame): AppsServerMessage | null {
+  if (length > maximumLength) {
     return null;
   }
   if (!record(value) || typeof value.type !== "string") {

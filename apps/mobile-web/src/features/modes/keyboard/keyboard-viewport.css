@@ -26,10 +26,6 @@
     "input input input";
 }
 
-.live-typing-toggle {
-  min-width: 0;
-}
-
 .keyboard-input-mode-buttons {
   display: grid;
   width: 152px;

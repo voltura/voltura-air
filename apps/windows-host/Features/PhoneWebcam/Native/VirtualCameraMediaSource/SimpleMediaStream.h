@@ -7,7 +7,6 @@
 
 #include "SimpleMediaSource.h"
 #include "VirtualCameraMediaSource.h"
-#include <condition_variable>
 
 namespace winrt::WindowsSample::implementation
 {
@@ -54,7 +53,9 @@ namespace winrt::WindowsSample::implementation
 
         winrt::slim_mutex  m_Lock;
         winrt::slim_mutex m_sampleRequestLock;
-        std::condition_variable_any m_sampleStateChanged;
+        // One request can wait at a time. Both handles outlive in-flight requests.
+        winrt::handle m_sampleStateChanged;
+        winrt::handle m_sampleTimer;
 
         wil::com_ptr_nothrow<IMFMediaSource> m_parent;
         wil::com_ptr_nothrow<IMFMediaEventQueue> m_spEventQueue;

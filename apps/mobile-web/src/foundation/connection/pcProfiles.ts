@@ -166,10 +166,6 @@ export function getEffectiveStoredActivePcId(
   return profiles.find((profile) => profile.id !== addressPcId)?.id ?? storedActivePcId;
 }
 
-export function addPcProfile(profiles: PcProfile[], pcUrl: string): PcProfile[] {
-  return upsertPcProfile(profiles, createPcProfile(pcUrl));
-}
-
 export function upsertPcProfile(profiles: PcProfile[], profile: PcProfile): PcProfile[] {
   const existing = profiles.find((pc) => pc.id === profile.id);
   if (!existing) {

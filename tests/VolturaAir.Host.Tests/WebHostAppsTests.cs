@@ -78,6 +78,25 @@ public sealed partial class WebHostAppsTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public async Task EscapedWindowTitlesFitOneTransportFrameAndRetainAllCards()
+    {
+        var adapter = new FakeAppsWindowAdapter
+        {
+            WindowCount = AppsProtocol.MaximumWindows,
+            Title = new string('界', AppsProtocol.MaximumWindowTitleLength),
+            ApplicationName = new string('界', AppsProtocol.MaximumApplicationNameLength)
+        };
+        await using var fixture = await WebHostFixture.StartAsync(appsWindowAdapter: adapter);
+        const string clientId = "apps-large-list";
+        using var socket = await PairAsync(fixture, clientId);
+        Assert.True(fixture.Manager.SetDeviceAccessProfile(clientId, DeviceAccessProfile.RemoteControls));
+        _ = await ReceiveTextAsync(socket);
+        var list = await SendAndReceiveAsync(socket, new { type = "apps.list", operationId = "apps-large" });
+        Assert.Equal(AppsProtocol.MaximumWindows, list.GetProperty("windows").GetArrayLength());
+        Assert.True(Encoding.UTF8.GetByteCount(list.GetRawText()) <= WebSocketTransport.MaxMessageBytes);
+    }
+
+    [Fact]
     public async Task BlockedListDoesNotEnumerateWindows()
     {
         var adapter = new FakeAppsWindowAdapter();
@@ -501,6 +520,7 @@ public sealed partial class WebHostAppsTests : WebHostServiceTestBase
         public int DiscoveryCount { get; private set; }
         public string Title { get; set; } = "Draft";
         public int WindowCount { get; init; } = 1;
+        public string ApplicationName { get; init; } = "Notepad";
         public bool IsVolturaAir { get; init; }
         public Action? OnDiscover { get; set; }
         public Action? OnCapture { get; set; }
@@ -523,7 +543,7 @@ public sealed partial class WebHostAppsTests : WebHostServiceTestBase
                     42,
                     new nint(43 + index),
                     Title,
-                    "Notepad",
+                    ApplicationName,
                     index == 0,
                     false,
                     true,

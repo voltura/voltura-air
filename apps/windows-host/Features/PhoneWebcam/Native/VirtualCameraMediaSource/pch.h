@@ -37,7 +37,6 @@
 #include <wil\result.h>
 #include <wil\com.h>
 
-#include "EventHandler.h"
 #include "SimpleFrameGenerator.h"
 #include "SimpleMediaSource.h"
 #include "SimpleMediaStream.h"
@@ -52,24 +51,6 @@
 #pragma comment(lib, "mfplat")
 #pragma comment(lib, "Mfsensorgroup")
 
-inline void DebugPrint(LPCWSTR szFormat, ...)
-{
-    WCHAR szBuffer[MAX_PATH] = { 0 };
-
-    va_list pArgs;
-    va_start(pArgs, szFormat);
-    StringCbVPrintf(szBuffer, sizeof(szBuffer), szFormat, pArgs);
-    va_end(pArgs);
-    OutputDebugStringW(szBuffer);
-}
-
-#define DEBUG_MSG(msg,...) \
-{\
-    DebugPrint(L"[%s@%d] ", TEXT(__FUNCTION__), __LINE__);\
-    DebugPrint(msg, __VA_ARGS__);\
-    DebugPrint(L"\n");\
-}\
-
 namespace winrt
 {
     template<> bool is_guid_of<IMFMediaSourceEx>(guid const& id) noexcept;
@@ -78,6 +59,3 @@ namespace winrt
 
     template<> bool is_guid_of<IMFActivate>(guid const& id) noexcept;
 };
-
-#define CHECKHR_GOTO( _hr, _lbl ) { hr = _hr; if( FAILED( hr ) ){ DEBUG_MSG(L"hr=0x%08x", _hr); goto _lbl; } }
-#define CHECKNULL_GOTO( _ptr, _hr, _lbl ) { if(_ptr == nullptr) {hr = _hr; if( FAILED( hr ) ){ DEBUG_MSG(L"hr=0x%08x", _hr); goto _lbl; } } }

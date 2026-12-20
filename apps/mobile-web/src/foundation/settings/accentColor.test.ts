@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { themeSurfaceColors } from "./themeColors.g";
-import {
-  applyAccentColor,
-  applyCachedAccentColor,
-  loadCachedAccentColor,
-  normalizeAccentColor,
-} from "./accentColor";
+import { applyAccentColor, applyCachedAccentColor, normalizeAccentColor } from "./accentColor";
 import { contrastRatio, createAccentPalette } from "./accentPalette";
 
 describe("accent color", () => {
@@ -40,17 +35,17 @@ describe("accent color", () => {
   it("persists the effective palette and removes it on reset", async () => {
     await applyAccentColor("#5FC8B4", "dark");
 
-    expect(loadCachedAccentColor()).toBe("#5FC8B4");
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("#5FC8B4");
+    expect(applyCachedAccentColor("dark")).toBe("#5FC8B4");
 
     await applyAccentColor(null, "dark");
-    expect(loadCachedAccentColor()).toBeNull();
+    expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("");
   });
 
   it("drops malformed cached palettes", () => {
     window.localStorage.setItem("voltura-air.accentPalette.v1", "{not-json");
-    expect(loadCachedAccentColor()).toBeNull();
+    expect(applyCachedAccentColor("dark")).toBeNull();
     expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
   });
 
@@ -59,7 +54,7 @@ describe("accent color", () => {
     applyCachedAccentColor("dark");
     await pending;
 
-    expect(loadCachedAccentColor()).toBeNull();
+    expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("");
   });
 
@@ -97,7 +92,7 @@ describe("accent color", () => {
     controller.abort();
     await pending;
 
-    expect(loadCachedAccentColor()).toBeNull();
+    expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
   });
 });

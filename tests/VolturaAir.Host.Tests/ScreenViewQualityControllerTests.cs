@@ -57,6 +57,17 @@ public sealed class ScreenViewQualityControllerTests
     }
 
     [Fact]
+    public void DirectFullResolutionSpendsMoreOnDetailAtThirtyFpsOnly()
+    {
+        var controller = new ScreenViewQualityController(Source(1920, 1080), DirectScreenQualityMode.Quality);
+        Assert.Equal(10_000_000, controller.Current.TargetBitrate);
+        var now = DateTimeOffset.UtcNow;
+        controller.ReportReceiverQuality(Healthy, now);
+        Assert.True(controller.ReportReceiverQuality(Healthy, now.AddSeconds(6)));
+        Assert.Equal(16_000_000, controller.Current.TargetBitrate);
+    }
+
+    [Fact]
     public void QualityKeepsTheReadableResolutionWhileAdaptingFrameRate()
     {
         List<ScreenViewQualityProfile> profiles = ScreenViewQualityController.CreateProfiles(
@@ -82,6 +93,29 @@ public sealed class ScreenViewQualityControllerTests
         Assert.Equal(3840, controller.Current.Width);
         Assert.True(controller.Current.RequiredBitrate <= 8_000_000);
         Assert.True(controller.Current.TargetBitrate <= 8_000_000);
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 144, 8_000_000, 30)]
+    [InlineData(1920, 1080, 144, 4_000_000, 15)]
+    [InlineData(3840, 2160, 96, 8_000_000, 7)]
+    public void RelayUsesNativeProfileWithoutSpendingTheAudioReserve(int width, int height, int dpi, int ceiling, int fps)
+    {
+        var controller = new ScreenViewQualityController(Source(width, height, dpi), DirectScreenQualityMode.Automatic,
+            ceiling, ScreenViewSystemAudioCapture.TransportAllowance);
+        Assert.Equal(new ScreenViewCaptureProfile(width, height, fps), controller.Current.CaptureProfile);
+        Assert.True(controller.Current.TargetBitrate <= ceiling - ScreenViewSystemAudioCapture.TransportAllowance);
+    }
+
+    [Fact]
+    public void DirectProbesSixtyFpsAfterSixSecondsOfHealthyDecoding()
+    {
+        var controller = new ScreenViewQualityController(Source(1920, 1080), DirectScreenQualityMode.Automatic);
+        var now = DateTimeOffset.UtcNow;
+        Assert.False(controller.ReportReceiverQuality(Healthy, now));
+        Assert.False(controller.ReportReceiverQuality(Healthy, now.AddSeconds(4)));
+        Assert.True(controller.ReportReceiverQuality(Healthy, now.AddSeconds(6)));
+        Assert.Equal(60, controller.Current.FramesPerSecond);
     }
 
     [Fact]
@@ -126,6 +160,8 @@ public sealed class ScreenViewQualityControllerTests
         List<ScreenViewQualityProfile> profiles = ScreenViewQualityController.CreateProfiles(
             Source(1080, 1920), DirectScreenQualityMode.DataSaver, 4_000_000);
 
+        var controller = new ScreenViewQualityController(Source(1080, 1920), DirectScreenQualityMode.DataSaver);
+        Assert.Equal(new ScreenViewCaptureProfile(1080, 1920, 30), controller.Current.CaptureProfile);
         Assert.All(profiles, profile => Assert.Equal(9d / 16d, (double)profile.Width / profile.Height, 2));
     }
 

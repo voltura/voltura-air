@@ -352,6 +352,16 @@ test("release packaging stops immediately when a build command fails", () => {
 test("release packaging requires all runtime notices and the native Screen WebRTC source record", () => {
   assert.match(packageWindowsScript, /function Assert-ScreenWebRtcPayload/u);
   assert.match(packageWindowsScript, /datachannel\.dll/u);
+  assert.match(packageWindowsScript, /opus\.dll/u);
+  assert.match(packageWindowsScript, /WebView2Loader\.dll/u);
+  assert.match(packageWindowsScript, /wpfgfx_cor3\.dll/u);
+  assert.match(packageWindowsScript, /PresentationNative_cor3\.dll/u);
+  assert.match(packageWindowsScript, /-p:IncludeNativeLibrariesForSelfExtract=false/u);
+  assert.equal(
+    packageWindowsScript.match(/-p:WebView2NeverCopyLoaderDllToOutputDirectory=true/gu)?.length,
+    2,
+  );
+  assert.match(packageWindowsScript, /libopus-LICENSE\.txt/u);
   assert.match(packageWindowsScript, /ThirdPartyNotices\\README\.txt/u);
   assert.match(packageWindowsScript, /libdatachannel-LICENSE\.txt/u);
   assert.match(packageWindowsScript, /openssl-LICENSE\.txt/u);

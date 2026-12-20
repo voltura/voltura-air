@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading.Channels;
 
 namespace VolturaAir.Host.Features.PhoneWebcam;
 
@@ -42,6 +43,8 @@ internal sealed class PhoneWebcamFrame(
 
     internal ulong SourceTimestamp90Khz { get; } = sourceTimestamp90Khz;
 
+    internal bool IsRepeatedRecoveryFrame { get; init; }
+
     internal Memory<byte> Payload => (Volatile.Read(ref _owner) ??
         throw new ObjectDisposedException(nameof(PhoneWebcamFrame))).Memory;
 
@@ -51,106 +54,49 @@ internal sealed class PhoneWebcamFrame(
 internal sealed class PhoneWebcamLatestFrameQueue : IDisposable
 {
     private readonly Lock _frameLock = new();
-    private readonly SemaphoreSlim _frameReady = new(0, 1);
-    private readonly CancellationTokenSource _disposedSignal = new();
-    private PhoneWebcamFrame? _latestFrame;
-    private bool _hasLatestRecord;
+    private readonly Channel<PhoneWebcamFrame?> _frames = Channel.CreateBounded<PhoneWebcamFrame?>(
+        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest },
+        static frame => frame?.Dispose());
     private ulong _latestSequence;
     private bool _disposed;
-    private int _activeWaiters;
-    private bool _waitResourcesDisposed;
-    private bool _disposeCancellationCompleted;
 
-    internal void Publish(PhoneWebcamFrame frame)
-    {
-        PhoneWebcamFrame? displaced;
-        lock (_frameLock)
-        {
-            if (_disposed)
-            {
-                frame.Dispose();
-                return;
-            }
+    internal void Publish(PhoneWebcamFrame frame) => Replace(frame);
 
-            if (frame.Sequence == 0 || frame.Sequence <= _latestSequence)
-            {
-                frame.Dispose();
-                throw new InvalidDataException("Phone-webcam frame sequences must be nonzero and strictly monotonic.");
-            }
+    // A clear is an explicit waiting picture and supersedes any queued frame.
+    internal void Clear() => Replace(null);
 
-            bool hadPendingRecord = _hasLatestRecord;
-            displaced = _latestFrame;
-            _latestFrame = frame;
-            _hasLatestRecord = true;
-            _latestSequence = frame.Sequence;
-            if (!hadPendingRecord)
-            {
-                _frameReady.Release();
-            }
-        }
-
-        displaced?.Dispose();
-    }
-
-    internal void Clear()
-    {
-        PhoneWebcamFrame? displaced;
-        lock (_frameLock)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            bool hadPendingRecord = _hasLatestRecord;
-            displaced = _latestFrame;
-            _latestFrame = null;
-            _hasLatestRecord = true;
-            if (!hadPendingRecord)
-            {
-                _frameReady.Release();
-            }
-        }
-
-        displaced?.Dispose();
-    }
-
-    internal async Task<PhoneWebcamFrame?> TakeAsync(CancellationToken cancellationToken)
+    private void Replace(PhoneWebcamFrame? frame)
     {
         lock (_frameLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_frameReady.Wait(0, CancellationToken.None)) return TakeReadyRecord();
-            _activeWaiters += 1;
-        }
-
-        try
-        {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposedSignal.Token);
-            await _frameReady.WaitAsync(wait.Token).ConfigureAwait(false);
-            lock (_frameLock)
+            if (frame is not null && !_disposed)
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return TakeReadyRecord();
+                if (frame.Sequence <= _latestSequence)
+                {
+                    frame.Dispose();
+                    throw new InvalidDataException("Phone-webcam frame sequences must be nonzero and strictly monotonic.");
+                }
+                _latestSequence = frame.Sequence;
             }
+            if (_frames.Writer.TryWrite(frame)) return;
         }
-        finally
-        {
-            ReleaseWaiter();
-        }
+        frame?.Dispose();
     }
 
-    private PhoneWebcamFrame? TakeReadyRecord()
+    internal async ValueTask<PhoneWebcamFrame?> TakeAsync(CancellationToken cancellationToken)
     {
-        if (!_hasLatestRecord)
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Keep replacing the pending frame until the consumer actually reads it.
+        PhoneWebcamFrame? frame;
+        while (!_frames.Reader.TryRead(out frame))
         {
-            throw new InvalidOperationException("The latest-record signal had no record.");
+            if (!await _frames.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new OperationCanceledException("The phone-webcam frame queue has closed.");
+            }
         }
 
-        PhoneWebcamFrame? frame = _latestFrame;
-        _latestFrame = null;
-        _hasLatestRecord = false;
         return frame;
     }
 
@@ -159,54 +105,12 @@ internal sealed class PhoneWebcamLatestFrameQueue : IDisposable
         PhoneWebcamFrame? pending;
         lock (_frameLock)
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            pending = _latestFrame;
-            _latestFrame = null;
-            _hasLatestRecord = false;
+            if (_disposed) return;
+            Volatile.Write(ref _disposed, true);
+            _frames.Reader.TryRead(out pending);
+            _frames.Writer.TryComplete();
         }
-
-        try
-        {
-            pending?.Dispose();
-        }
-        finally
-        {
-            try { _disposedSignal.Cancel(); }
-            finally
-            {
-                lock (_frameLock) _disposeCancellationCompleted = true;
-                DisposeWaitResourcesIfIdle();
-            }
-        }
-    }
-
-    private void ReleaseWaiter()
-    {
-        lock (_frameLock)
-        {
-            _activeWaiters -= 1;
-        }
-        DisposeWaitResourcesIfIdle();
-    }
-
-    private void DisposeWaitResourcesIfIdle()
-    {
-        lock (_frameLock)
-        {
-            if (!_disposed || !_disposeCancellationCompleted || _activeWaiters != 0 || _waitResourcesDisposed)
-            {
-                return;
-            }
-            _waitResourcesDisposed = true;
-        }
-
-        _frameReady.Dispose();
-        _disposedSignal.Dispose();
+        pending?.Dispose();
     }
 }
 

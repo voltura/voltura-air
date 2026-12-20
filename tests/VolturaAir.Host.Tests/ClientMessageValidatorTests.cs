@@ -6,6 +6,21 @@ namespace VolturaAir.Host.Tests;
 public sealed class ClientMessageValidatorTests
 {
     [Theory]
+    [InlineData("""{"type":"pointer.move","d\u0078":1,"dy":2,"inputContext":"tr\u0061ckpad"}""", true)]
+    [InlineData("""{"t\u0079pe":"pointer\u002emove","dx":1,"dy":2}""", true)]
+    [InlineData("""{"type":"pointer.move","dx":1,"dy":2,"d\u0078":3}""", false)]
+    [InlineData("""{"t\u0079pe":"pointer.move","type":"pointer.move","dx":1,"dy":2}""", false)]
+    [InlineData("""{"type":"pointer.move","dx":1,"dy":2,"DX":3}""", false)]
+    [InlineData("""{"type":"pointer.move","dx":1,"dy":2,"\u0065xtra":3}""", false)]
+    public void InputAllowlistMatchesDecodedNamesAndRejectsDuplicateSpellings(string json, bool valid)
+    {
+        using var document = JsonDocument.Parse(json);
+        Assert.True(ClientMessageValidator.TryReadType(document.RootElement, out var type));
+        Assert.Equal("pointer.move", type);
+        Assert.Equal(valid, ClientMessageValidator.TryDecodeInputMessage(document.RootElement, type!, out _));
+    }
+
+    [Theory]
     [InlineData("apps.list", """{ "type": "apps.list", "operationId": "apps-1" }""", true)]
     [InlineData("apps.activate", """{ "type": "apps.activate", "operationId": "apps-2", "revision": "0123456789abcdef0123456789abcdef", "windowId": "fedcba9876543210fedcba9876543210" }""", true)]
     [InlineData("apps.close", """{ "type": "apps.close", "operationId": "apps-3", "revision": "0123456789abcdef0123456789abcdef", "windowId": "42" }""", false)]
@@ -42,6 +57,9 @@ public sealed class ClientMessageValidatorTests
     [InlineData("file.sort", """{ "type": "file.sort", "operationId": "files-3", "sessionId": "session", "panel": "right", "sortBy": "modified", "descending": true }""", true)]
     [InlineData("file.sort", """{ "type": "file.sort", "operationId": "files-3", "sessionId": "session", "panel": "right", "sortBy": "path", "descending": true }""", false)]
     [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "destinationRevision": "destination-revision", "selectionAll": true, "entryIds": [], "excludedEntryIds": ["entry-a"] }""", true)]
+    [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "destinationRevision": "destination-revision", "selectionAll": true, "entryIds": [], "excludedEntryIds": ["entry-a", "entry-a"] }""", false)]
+    [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "destinationRevision": "destination-revision", "selectionAll": true, "entryIds": [], "excludedEntryIds": [null] }""", false)]
+    [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "destinationRevision": "destination-revision", "selectionAll": true, "entryIds": ["entry-b"], "excludedEntryIds": ["entry-a"] }""", false)]
     [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "selectionAll": true, "entryIds": [], "excludedEntryIds": [] }""", false)]
     [InlineData("file.job.create", """{ "type": "file.job.create", "operationId": "files-4", "sessionId": "session", "panel": "left", "revision": "revision", "operation": "copy", "destinationPanel": "right", "destinationRevision": "destination-revision", "selectionAll": true, "entryIds": [], "excludedEntryIds": [], "sourcePath": "C:\\Users" }""", false)]
     [InlineData("file.job.control", """{ "type": "file.job.control", "operationId": "files-5", "jobId": "job-a", "action": "dismiss" }""", true)]
@@ -66,6 +84,32 @@ public sealed class ClientMessageValidatorTests
         using var document = JsonDocument.Parse(json);
 
         Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(document.RootElement, type));
+    }
+
+    [Theory]
+    [InlineData(false, 0, false)]
+    [InlineData(false, FileManagerProtocol.MaxSelectionItems, true)]
+    [InlineData(false, FileManagerProtocol.MaxSelectionItems + 1, false)]
+    [InlineData(true, 0, true)]
+    [InlineData(true, FileManagerProtocol.MaxSelectionItems, true)]
+    [InlineData(true, FileManagerProtocol.MaxSelectionItems + 1, false)]
+    public void BoundsFileSelectionsBeforeEnumeratingIds(bool selectAll, int count, bool expected)
+    {
+        string[] ids = Enumerable.Range(0, count).Select(i => $"entry-{i}").ToArray();
+        var message = JsonSerializer.SerializeToElement(new
+        {
+            type = "file.clipboard.set",
+            operationId = "copy-1",
+            sessionId = "session",
+            panel = "left",
+            revision = "revision",
+            effect = "copy",
+            selectionAll = selectAll,
+            entryIds = selectAll ? [] : ids,
+            excludedEntryIds = selectAll ? ids : []
+        });
+
+        Assert.Equal(expected, ClientMessageValidator.IsValidAuthenticatedMessage(message, "file.clipboard.set"));
     }
 
     [Theory]
@@ -426,6 +470,8 @@ public sealed class ClientMessageValidatorTests
     [InlineData("""{ "type": "pointer.move", "dx": 5001, "dy": 1 }""", "pointer.move")]
     [InlineData("""{ "type": "pointer.button", "button": "middle", "action": "click" }""", "pointer.button")]
     [InlineData("""{ "type": "keyboard.special", "key": "Enter", "modifiers": [1] }""", "keyboard.special")]
+    [InlineData("""{ "type": "keyboard.special", "key": "D", "modifiers": [] }""", "keyboard.special")]
+    [InlineData("""{ "type": "keyboard.special", "key": "Enter", "modifiers": ["a","b","c","d","e","f","g","h","i"] }""", "keyboard.special")]
     public void RejectsInvalidInputWithoutProducingACommand(string json, string type)
     {
         using var document = JsonDocument.Parse(json);

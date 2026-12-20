@@ -13,7 +13,6 @@ internal sealed class HostStatusBroadcaster : IAsyncDisposable
     private readonly HostStatusPayloadFactory _statusFactory;
     private readonly CustomScreenService _customScreens;
     private readonly PhoneWebcamFeature? _phoneWebcam;
-    private readonly IAppLogWriter _appLog;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private readonly CancellationToken _lifetimeToken;
     private readonly Channel<bool> _requests = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
@@ -47,7 +46,6 @@ internal sealed class HostStatusBroadcaster : IAsyncDisposable
         _statusFactory = statusFactory;
         _customScreens = customScreens;
         _phoneWebcam = phoneWebcam;
-        _appLog = appLog;
         _lifetimeToken = _lifetimeCancellation.Token;
 
         _pairingManager.PairingRevoked += OnPairingRevoked;
@@ -71,7 +69,8 @@ internal sealed class HostStatusBroadcaster : IAsyncDisposable
         presentationBlankOverlay.StateChanged += OnStatusChanged;
         _presentationBlankOverlay = presentationBlankOverlay;
         _phoneWebcam?.StatusChanged += OnStatusChanged;
-        _worker = Task.Run(ProcessAsync);
+        _worker = Task.Run(() => ProcessAsync(
+            _requests.Reader, _transport, _statusFactory.CreateConnectedStatus, appLog, _lifetimeToken));
     }
 
     private readonly PresentationLaserPointerController _presentationLaserPointer;
@@ -190,48 +189,89 @@ internal sealed class HostStatusBroadcaster : IAsyncDisposable
         Queue();
     }
 
-    private async Task ProcessAsync()
+    internal static async Task ProcessAsync(
+        ChannelReader<bool> requests,
+        WebSocketTransport transport,
+        Func<string, object> createStatus,
+        IAppLogWriter appLog,
+        CancellationToken cancellationToken)
     {
+        var gate = new Lock();
+        var active = new Dictionary<WebSocket, Delivery>();
         try
         {
-            while (await _requests.Reader.WaitToReadAsync(_lifetimeToken).ConfigureAwait(false))
+            while (await requests.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                while (_requests.Reader.TryRead(out _))
+                while (requests.TryRead(out _)) { }
+                foreach (var target in transport.Snapshot())
                 {
+                    Delivery delivery;
+                    lock (gate)
+                    {
+                        if (active.TryGetValue(target.Socket, out var current))
+                        {
+                            current.Refresh = true;
+                            continue;
+                        }
+                        delivery = new Delivery();
+                        active.Add(target.Socket, delivery);
+                    }
+                    // Only this reader starts sends or collects them at shutdown.
+                    delivery.Work = SendLatestAsync(target, delivery);
                 }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            Task[] pending;
+            lock (gate) pending = [.. active.Values.Select(item => item.Work)];
+            await Task.WhenAll(pending).ConfigureAwait(false);
+        }
 
+        async Task SendLatestAsync((string ClientId, WebSocket Socket) target, Delivery delivery)
+        {
+            while (true)
+            {
                 try
                 {
-                    await BroadcastAsync(_lifetimeToken).ConfigureAwait(false);
+                    // Resolve the latest settings outside either gate. Revocation is
+                    // checked by the transport after admission, just before writing.
+                    await transport.SendAsync(target.Socket, createStatus(target.ClientId), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+                {
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    _appLog.Write(new AppLogEntry(
+                    appLog.Write(new AppLogEntry(
                         Event: "host_lifecycle",
                         Source: "websocket",
                         Action: "broadcast_status",
                         Outcome: "failed",
                         Detail: ex.Message));
                 }
+
+                lock (gate)
+                {
+                    if (!delivery.Refresh || cancellationToken.IsCancellationRequested)
+                    {
+                        active.Remove(target.Socket);
+                        return;
+                    }
+                    delivery.Refresh = false;
+                }
             }
-        }
-        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
-        {
         }
     }
 
-    private async Task BroadcastAsync(CancellationToken cancellationToken)
+    private sealed class Delivery
     {
-        foreach (var (clientId, socket) in _transport.Snapshot())
-        {
-            try
-            {
-                await _transport.SendAsync(socket, _statusFactory.CreateConnectedStatus(clientId), cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
-            {
-            }
-        }
+        public bool Refresh { get; set; }
+        public Task Work { get; set; } = Task.CompletedTask;
     }
 
     private static async Task CloseSocketsAsync(IEnumerable<WebSocket> sockets, CancellationToken cancellationToken)

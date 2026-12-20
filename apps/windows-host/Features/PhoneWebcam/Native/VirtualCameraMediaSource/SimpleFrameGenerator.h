@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include "CameraFrameCadence.h"
 
 class SimpleFrameGenerator
 {
@@ -15,6 +16,7 @@ public:
 
     static HRESULT ValidateMediaType(_In_ IMFMediaType* mediaType);
     HRESULT Start();
+    LONGLONG NextSampleInterval(bool restart);
     HRESULT WriteSample(_In_ IMF2DBuffer2& buffer);
 
 private:
@@ -38,4 +40,5 @@ private:
     std::unique_ptr<BYTE[]> m_readFrame;
     bool m_hasFrame = false;
     uint64_t m_latestSequence = 0;
+    CameraFrameCadence m_cadence;
 };

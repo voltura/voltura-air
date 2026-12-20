@@ -11,11 +11,13 @@ internal interface IScreenViewWebRtcPeer : IDisposable
     Task Connected { get; }
     bool TransportStopped => false;
     bool AudioTrackStopped => false;
+    int TakeReceiverBitrate() => 0;
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
     void ApplyAnswer(string answerSdp);
     bool TryAddRemoteCandidate(string candidate, string mid) => false;
-    bool TrySendH264(byte[] accessUnit, int framesPerSecond);
-    bool TrySendOpus(byte[] packet, uint rtpTimestamp);
+    void ObserveVideoIdle() { }
+    bool TrySendH264(ReadOnlySpan<byte> accessUnit, int framesPerSecond);
+    bool TrySendOpus(ReadOnlySpan<byte> packet, uint rtpTimestamp);
     bool TrySendEvent(byte[] eventBytes);
 }
 
@@ -27,18 +29,33 @@ internal interface IScreenViewWebRtcPeerFactory
 
 internal sealed record ScreenViewPeerConfiguration(IReadOnlyList<string> IceServerUris, bool RelayOnly);
 
-internal readonly record struct ScreenViewVideoRtpTime(uint Timestamp, long? SentAt = null)
+internal readonly record struct ScreenViewVideoRtpTime(uint Timestamp, long? SentAt = null, double Remainder = 0)
 {
     internal const uint ClockRate = 90_000;
+
+    // While DXGI keeps returning an unchanged desktop, audio continues playing.
+    // Bank elapsed video time without transmitting duplicate pictures. Leave
+    // room for the minimum step if a present immediately follows this poll.
+    public ScreenViewVideoRtpTime ForIdle(long now)
+    {
+        if (SentAt is not { } previous) return this;
+        long frequency = TimeProvider.System.TimestampFrequency;
+        long elapsed = now - previous;
+        return elapsed >= frequency / 2 && elapsed <= frequency
+            ? ForFrame(now - frequency / 4)
+            : this;
+    }
 
     public ScreenViewVideoRtpTime ForFrame(long now)
     {
         if (SentAt is not { } previous) return new(Timestamp, now);
 
-        double elapsedSeconds = TimeProvider.System.GetElapsedTime(previous, now).TotalSeconds;
-        uint increment = (uint)Math.Clamp(
-            (long)Math.Round(elapsedSeconds * ClockRate), ClockRate / 60, ClockRate);
-        return new(unchecked(Timestamp + increment), now);
+        // A late frame is often followed by a short interval. Carry the minimum
+        // step's advance into the next interval instead of drifting ahead of audio.
+        const int minimumStep = (int)ClockRate / 60;
+        double ticks = Math.Min(ClockRate, TimeProvider.System.GetElapsedTime(previous, now).TotalSeconds * ClockRate + Remainder);
+        uint increment = (uint)Math.Max(minimumStep, Math.Round(ticks));
+        return new(unchecked(Timestamp + increment), now, Math.Max(-minimumStep, ticks - increment));
     }
 }
 
@@ -72,8 +89,8 @@ internal sealed class IsolatedScreenViewWebRtcPeerFactory : IScreenViewWebRtcPee
             if (string.IsNullOrWhiteSpace(answerSdp)) throw new ScreenViewWebRtcException("The isolated answer was empty.");
             _connected.TrySetResult();
         }
-        public bool TrySendH264(byte[] accessUnit, int framesPerSecond) => !_disposed && accessUnit.Length > 0 && framesPerSecond > 0;
-        public bool TrySendOpus(byte[] packet, uint rtpTimestamp) => !_disposed && packet.Length > 0;
+        public bool TrySendH264(ReadOnlySpan<byte> accessUnit, int framesPerSecond) => !_disposed && accessUnit.Length > 0 && framesPerSecond > 0;
+        public bool TrySendOpus(ReadOnlySpan<byte> packet, uint rtpTimestamp) => !_disposed && packet.Length > 0;
         public bool TrySendEvent(byte[] eventBytes) => !_disposed && eventBytes.Length > 0;
         public void Dispose()
         {
@@ -94,7 +111,9 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     private const int OpusPayloadType = 111;
     internal const string H264FormatParameters = "profile-level-id=42e034;packetization-mode=1;level-asymmetry-allowed=1";
     private const uint OpusClockRate = 48_000;
-    private const uint MaximumStoredRtpPackets = 256;
+    // Keep a large recovery picture available until the browser's first NACK.
+    // 1080p60 keyframes alone can span over 900 of the 1200-byte fragments.
+    private const uint MaximumStoredRtpPackets = 1024;
     private static readonly TimeSpan OfferTimeout = TimeSpan.FromSeconds(10);
     private readonly Lock _gate = new();
     private readonly TaskCompletionSource _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -107,6 +126,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     private readonly LibDataChannelNative.ClosedCallback _closedCallback;
     private readonly LibDataChannelNative.ErrorCallback _errorCallback;
     private readonly LibDataChannelNative.PliCallback _pliCallback;
+    private static readonly LibDataChannelNative.RembCallback ReceiverBitrateCallback = OnReceiverBitrate;
+    private int _receiverBitrate;
     private readonly List<ITurnTlsBridge> _turnTlsBridges = [];
     private int _peer;
     private int _track;
@@ -212,6 +233,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
             EnsureSuccess(LibDataChannelNative.rtcChainRtcpSrReporter(_track), "configure WebRTC sender reports");
             EnsureSuccess(LibDataChannelNative.rtcChainRtcpNackResponder(_track, MaximumStoredRtpPackets), "configure WebRTC retransmission");
             EnsureSuccess(LibDataChannelNative.rtcChainPliHandler(_track, _pliCallback), "listen for keyframe requests");
+            // Optional. The command channel still carries decoder health without REMB.
+            _ = LibDataChannelNative.rtcChainRembHandler(_track, ReceiverBitrateCallback);
 
             using var audioMid = new Utf8String("1");
             using var audioName = new Utf8String("screen-audio");
@@ -295,9 +318,16 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply the WebRTC answer");
     }
 
-    public bool TrySendH264(byte[] accessUnit, int framesPerSecond)
+    public void ObserveVideoIdle()
     {
-        ArgumentNullException.ThrowIfNull(accessUnit);
+        lock (_gate)
+        {
+            _videoRtpTime = _videoRtpTime.ForIdle(TimeProvider.System.GetTimestamp());
+        }
+    }
+
+    public bool TrySendH264(ReadOnlySpan<byte> accessUnit, int framesPerSecond)
+    {
         if (accessUnit.Length == 0 || framesPerSecond is < 1 or > 60) return false;
         lock (_gate)
         {
@@ -334,9 +364,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         }
     }
 
-    public bool TrySendOpus(byte[] packet, uint rtpTimestamp)
+    public bool TrySendOpus(ReadOnlySpan<byte> packet, uint rtpTimestamp)
     {
-        ArgumentNullException.ThrowIfNull(packet);
         if (packet.Length == 0 || packet.Length > 1275) return false;
         lock (_gate)
         {
@@ -516,6 +545,14 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         Stopped?.Invoke(this, EventArgs.Empty);
     }
 
+    public int TakeReceiverBitrate() => Interlocked.Exchange(ref _receiverBitrate, 0);
+
+    private static void OnReceiverBitrate(int track, uint bitrate, nint pointer)
+    {
+        if (From(pointer) is { } owner && track == Volatile.Read(ref owner._track))
+            Volatile.Write(ref owner._receiverBitrate, (int)Math.Min(int.MaxValue, bitrate));
+    }
+
     private static void OnPictureLoss(int track, nint pointer)
     {
         ScreenViewDevelopmentTrace.PictureLoss();
@@ -523,7 +560,6 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         ScreenViewWebRtcPeer? owner = From(pointer);
         owner?.KeyFrameRequested?.Invoke(owner, EventArgs.Empty);
     }
-
 
     private static int EnsureCreated(int result, string operation)
     {

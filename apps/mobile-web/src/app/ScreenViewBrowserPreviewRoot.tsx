@@ -1,7 +1,7 @@
-import ScreenViewWorkspace from "./ScreenViewWorkspace";
-import { defaultTrackpadSettings } from "../../foundation/input/gestures";
-import type { ClientMessage } from "../../foundation/protocol/messages";
-import { publishScreenViewResult } from "../../foundation/connection/screenViewResultBus";
+import ScreenViewWorkspace from "../features/screen-view";
+import { defaultTrackpadSettings } from "../foundation/input/gestures";
+import type { ClientMessage } from "../foundation/protocol/messages";
+import { publishScreenViewResult } from "../foundation/connection/screenViewResultBus";
 
 export default function ScreenViewBrowserPreviewRoot() {
   const requestedState = new URL(window.location.href).searchParams.get("mouseState");

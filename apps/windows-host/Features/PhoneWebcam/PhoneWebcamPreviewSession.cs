@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.Intrinsics;
+using System.Numerics;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 using static Vortice.MediaFoundation.MediaFactory;
@@ -43,8 +43,8 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
     private const int SourceWidth = 1920;
     private const int SourceHeight = 1080;
     private const int SourceBytes = SourceWidth * SourceHeight * 3 / 2;
-    internal const int PreviewWidth = 640;
-    internal const int PreviewHeight = 360;
+    internal const int PreviewWidth = SourceWidth / 2;
+    internal const int PreviewHeight = SourceHeight / 2;
     internal const int PreviewStride = PreviewWidth * 4;
     private const int PreviewBytes = PreviewStride * PreviewHeight;
 
@@ -166,7 +166,6 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
 
     private void CaptureFrames(IMFSourceReader reader, CancellationToken cancellationToken)
     {
-        bool skipNextSample = false;
         long lastSampleAt = Stopwatch.GetTimestamp();
         while (true)
         {
@@ -192,12 +191,6 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
                 continue;
             }
             lastSampleAt = Stopwatch.GetTimestamp();
-            if (skipNextSample)
-            {
-                skipNextSample = false;
-                continue;
-            }
-            skipNextSample = true;
 
             using IMFMediaBuffer buffer = sample.ConvertToContiguousBuffer();
             byte[]? preview = null;
@@ -308,49 +301,41 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
     {
         ArgumentOutOfRangeException.ThrowIfZero(sourcePointer);
         if (target.Length < PreviewBytes) throw new ArgumentException("The preview buffer is too small.", nameof(target));
-        // A shuffle index of 255 zeroes the upper bytes of each 32-bit sample.
-        var yIndices = SampleIndices(0, 3, 6, 9);
-        var uIndices = SampleIndices(0, 2, 6, 8);
-        var vIndices = SampleIndices(1, 3, 7, 9);
+        // A preview pixel covers exactly one NV12 chroma pair and four luma samples.
         byte* source = (byte*)sourcePointer;
         fixed (byte* destinationStart = target)
         {
             byte* destination = destinationStart;
-            for (int previewY = 0; previewY < PreviewHeight; previewY += 1)
+            for (int row = 0; row < PreviewHeight; row++)
             {
-                int sourceY = previewY * 3;
-                byte* yRow = source + sourceY * SourceWidth;
-                byte* uvRow = source + SourceWidth * SourceHeight + (sourceY / 2) * SourceWidth;
-                int previewX = 0;
-                if (Vector128.IsHardwareAccelerated)
+                byte* upper = source + 2 * row * SourceWidth;
+                byte* lower = upper + SourceWidth;
+                byte* uv = source + SourceWidth * SourceHeight + row * SourceWidth;
+                int x = 0;
+                if (Vector.IsHardwareAccelerated && BitConverter.IsLittleEndian)
                 {
-                    // Four output pixels sample twelve source pixels. Leave the last group
-                    // to the scalar loop so neither 16-byte load crosses the end of its row.
-                    for (; previewX * 3 <= SourceWidth - Vector128<byte>.Count; previewX += 4)
+                    for (; x <= SourceWidth - Vector<byte>.Count; x += Vector<byte>.Count)
                     {
-                        int x = previewX * 3;
-                        var y = Vector128.Load(yRow + x);
-                        var uv = Vector128.Load(uvRow + x);
-                        var samples = Vector128.Shuffle(y, yIndices).AsInt32();
-                        var luminance = Vector128.Max(samples - Vector128.Create(16), Vector128<int>.Zero);
-                        var u = Vector128.Shuffle(uv, uIndices).AsInt32() - Vector128.Create(128);
-                        var v = Vector128.Shuffle(uv, vIndices).AsInt32() - Vector128.Create(128);
-                        var scaled = luminance * 298 + Vector128.Create(128);
-                        var blue = ClampFour(scaled + u * 516);
-                        var green = ClampFour(scaled - u * 100 - v * 208);
-                        var red = ClampFour(scaled + v * 409);
-                        var bgra = blue | (green << 8) | (red << 16) | Vector128.Create(unchecked((int)0xff000000));
-                        bgra.AsByte().Store(destination);
-                        destination += 16;
+                        var a = Vector.AsVectorUInt16(Vector.Load(upper + x));
+                        var b = Vector.AsVectorUInt16(Vector.Load(lower + x));
+                        var chroma = Vector.AsVectorUInt16(Vector.Load(uv + x));
+                        var mask = new Vector<ushort>(255);
+                        var mean = ((a & mask) + (a >> 8) + (b & mask) + (b >> 8) + new Vector<ushort>(2)) >> 2;
+                        Vector.Widen(Vector.AsVectorInt16(Vector.Max(mean, new Vector<ushort>(16))), out var y0, out var y1);
+                        Vector.Widen(Vector.AsVectorInt16(chroma & mask), out var u0, out var u1);
+                        Vector.Widen(Vector.AsVectorInt16(chroma >> 8), out var v0, out var v1);
+                        ConvertPixels(y0, u0, v0).Store(destination);
+                        destination += Vector<byte>.Count;
+                        ConvertPixels(y1, u1, v1).Store(destination);
+                        destination += Vector<byte>.Count;
                     }
                 }
-                for (; previewX < PreviewWidth; previewX += 1)
+                for (; x < SourceWidth; x += 2)
                 {
-                    int sourceX = previewX * 3;
-                    int luminance = Math.Max(0, yRow[sourceX] - 16);
-                    int chromaOffset = sourceX & ~1;
-                    int blueChroma = uvRow[chromaOffset] - 128;
-                    int redChroma = uvRow[chromaOffset + 1] - 128;
+                    int mean = (upper[x] + upper[x + 1] + lower[x] + lower[x + 1] + 2) >> 2;
+                    int luminance = Math.Max(0, mean - 16);
+                    int blueChroma = uv[x] - 128;
+                    int redChroma = uv[x + 1] - 128;
                     destination[0] = Clamp((298 * luminance + 516 * blueChroma + 128) >> 8);
                     destination[1] = Clamp((298 * luminance - 100 * blueChroma - 208 * redChroma + 128) >> 8);
                     destination[2] = Clamp((298 * luminance + 409 * redChroma + 128) >> 8);
@@ -359,13 +344,21 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
                 }
             }
         }
+
+        static Vector<byte> ConvertPixels(Vector<int> y, Vector<int> u, Vector<int> v)
+        {
+            var scaled = y * 298 + new Vector<int>(128 - 16 * 298);
+            u -= new Vector<int>(128);
+            v -= new Vector<int>(128);
+            var blue = ToByte(scaled + u * 516);
+            var green = ToByte(scaled - u * 100 - v * 208);
+            var red = ToByte(scaled + v * 409);
+            return Vector.AsVectorByte(blue | (green << 8) | (red << 16) | new Vector<int>(unchecked((int)0xff000000)));
+        }
+
+        static Vector<int> ToByte(Vector<int> value) =>
+            Vector.Clamp(value >> 8, Vector<int>.Zero, new Vector<int>(255));
     }
-
-    private static Vector128<byte> SampleIndices(byte a, byte b, byte c, byte d) =>
-        Vector128.Create(a, 255, 255, 255, b, 255, 255, 255, c, 255, 255, 255, d, 255, 255, 255);
-
-    private static Vector128<int> ClampFour(Vector128<int> value) =>
-        Vector128.Clamp(value >> 8, Vector128<int>.Zero, Vector128.Create(255));
 
     private static byte Clamp(int value) => (byte)Math.Clamp(value, byte.MinValue, byte.MaxValue);
 

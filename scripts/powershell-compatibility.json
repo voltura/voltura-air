@@ -10,6 +10,7 @@
   ],
   "powerShell76": [
     "build-libdatachannel.ps1",
+    "build-libopus.ps1",
     "build-phone-webcam-native.ps1",
     "check-powershell.ps1",
     "check-site.ps1",

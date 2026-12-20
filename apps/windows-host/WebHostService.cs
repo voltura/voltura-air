@@ -29,6 +29,7 @@ public sealed class WebHostService : IAsyncDisposable
     private readonly IAppLog _appLog;
     private readonly bool _ownsAppLog;
     private readonly WebSocketTransport _transport = new();
+    private readonly string _staticRoot = WebHostStaticFiles.ResolveStaticRoot();
     private readonly SemaphoreSlim _webSocketSessionSlots = new(MaxConcurrentWebSocketSessions, MaxConcurrentWebSocketSessions);
     private readonly HostStatusBroadcaster _statusBroadcaster;
     private readonly WebSocketSessionHandler _sessionHandler;
@@ -276,7 +277,8 @@ public sealed class WebHostService : IAsyncDisposable
             resolvedAppLaunchService,
             CustomScreenService,
             resolvedTextDestinationService,
-            GetNetworkSnapshot,
+            new HostNetworkSnapshot(SelectedAdapterName, AdvertisedHostAddress, Port, WebSocketUrl,
+                WebHostStaticFiles.ReadWebClientBuildId(_staticRoot)),
             () => IsInputBlockedByElevation,
             () => _presentationLaserPointer.IsEnabled,
             () => _presentationLaserPointer.ActiveColor,
@@ -538,8 +540,8 @@ public sealed class WebHostService : IAsyncDisposable
         _presentationSession.Snapshot;
     public string ServerUrl { get; private set; }
     public string WebSocketUrl => BuildWebSocketUrl(AdvertisedHostAddress, Port);
-    public string AdvertisedHostAddress { get; private set; }
-    public string SelectedAdapterName { get; private set; }
+    public string AdvertisedHostAddress { get; }
+    public string SelectedAdapterName { get; }
     public string? AddressSelectionWarning { get; }
     public string? PortSelectionWarning { get; }
     internal ConnectionTransportMode TransportMode { get; }
@@ -562,8 +564,6 @@ public sealed class WebHostService : IAsyncDisposable
     internal RelayUsageSnapshot? RelayUsage => _relay?.LastUsage;
     internal long? RelayUsageBytes => RelayUsage?.Bytes;
     internal DateTimeOffset? RelayUsageCheckedAt => RelayUsage?.CheckedAt;
-    internal long? RelayUsageWarningBytes => RelayUsage?.WarningBytes;
-    internal long? RelayUsageCutoffBytes => RelayUsage?.CutoffBytes;
     internal bool IsAdapterSelectionAutomatic { get; }
     internal bool IsPortSelectionAutomatic { get; }
     internal string ListenAddress => _listenAddress;
@@ -647,13 +647,6 @@ public sealed class WebHostService : IAsyncDisposable
         _statusBroadcaster.Queue();
     }
 
-    internal void UpdateAdvertisedHostAddress(string hostAddress, LanAddressCandidate? selectedCandidate = null)
-    {
-        AdvertisedHostAddress = hostAddress;
-        SelectedAdapterName = WebHostNetwork.GetSelectedAdapterName(selectedCandidate);
-        ServerUrl = BuildServerUrl(hostAddress, Port);
-    }
-
     public async Task StartAsync()
     {
         var builder = WebApplication.CreateBuilder();
@@ -699,7 +692,7 @@ public sealed class WebHostService : IAsyncDisposable
         });
 
         MapCustomScreenPreview(app);
-        MapStaticFiles(app);
+        MapStaticFiles(app, _staticRoot);
         _app = app;
         await app.StartAsync();
         _relay?.Start();
@@ -839,12 +832,6 @@ public sealed class WebHostService : IAsyncDisposable
             }
         }
     }
-
-    private HostNetworkSnapshot GetNetworkSnapshot() => new(
-        SelectedAdapterName,
-        AdvertisedHostAddress,
-        Port,
-        WebSocketUrl);
 
     private Task HandleRelaySessionAsync(
         WebSocket socket,
@@ -1014,9 +1001,8 @@ public sealed class WebHostService : IAsyncDisposable
         }
     }
 
-    private static void MapStaticFiles(WebApplication app)
+    internal static void MapStaticFiles(WebApplication app, string staticRoot)
     {
-        var staticRoot = WebHostStaticFiles.ResolveStaticRoot();
         if (!Directory.Exists(staticRoot))
         {
             app.MapGet("/", () => Results.Text("Mobile web build missing. Run: npm run build --workspace apps/mobile-web", "text/plain"));
@@ -1027,7 +1013,7 @@ public sealed class WebHostService : IAsyncDisposable
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = fileProvider });
         app.Use(async (context, next) =>
         {
-            if (!await WebHostStaticFiles.TryServeCompressedJavaScriptAsync(context, staticRoot))
+            if (!await WebHostStaticFiles.TryServeCompressedAssetAsync(context, staticRoot))
             {
                 await next();
             }
@@ -1041,9 +1027,11 @@ public sealed class WebHostService : IAsyncDisposable
         });
         app.MapFallback(async context =>
         {
+            // Endpoint routing can select the SPA fallback even for the root URL.
+            if (await WebHostStaticFiles.TryServeCompressedAssetAsync(context, staticRoot, "/index.html")) return;
             WebHostStaticFiles.SetStaticCacheHeaders(context.Response, "index.html");
             context.Response.ContentType = "text/html";
-            await context.Response.SendFileAsync(Path.Combine(staticRoot, "index.html"));
+            await context.Response.SendFileAsync(Path.Combine(staticRoot, "index.html"), context.RequestAborted);
         });
     }
 

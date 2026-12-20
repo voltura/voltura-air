@@ -2,9 +2,12 @@ import { lazy, Suspense, useState, type ComponentProps } from "react";
 import { WorkspaceErrorBoundary } from "../../ui/feedback/WorkspaceErrorBoundary";
 import { DictationMode } from "./dictation/DictationMode";
 import { KeyboardMode } from "./keyboard/KeyboardMode";
-import { PresentationMode } from "./presentation/PresentationMode";
 import { TrackpadMode } from "./trackpad/TrackpadMode";
 import type { AppTab as Tab } from "./modeTypes";
+
+const PresentationMode = lazy(() =>
+  import("./presentation/PresentationMode").then((module) => ({ default: module.PresentationMode })),
+);
 
 const RemoteMode = lazy(() =>
   import("./remote/RemoteMode").then((module) => ({ default: module.RemoteMode })),
@@ -103,20 +106,22 @@ export function AppModeContent({
 
   if (tab === "presentation") {
     return (
-      <PresentationMode
-        {...presentationMode}
-        renderTrackpad={({ isFullscreen, onToggleFullscreen }) => (
-          <TrackpadMode
-            {...trackpadMode}
-            audioState={null}
-            compactModeSelector={undefined}
-            isExpanded={isFullscreen}
-            onToggleExpanded={onToggleFullscreen}
-            showRestoredMouseButtons={false}
-            supportsVolumeControl={false}
-          />
-        )}
-      />
+      <WorkspaceErrorBoundary key="presentation" featureName="Presentation" onBack={onBackToTrackpad}>
+        <PresentationMode
+          {...presentationMode}
+          renderTrackpad={({ isFullscreen, onToggleFullscreen }) => (
+            <TrackpadMode
+              {...trackpadMode}
+              audioState={null}
+              compactModeSelector={undefined}
+              isExpanded={isFullscreen}
+              onToggleExpanded={onToggleFullscreen}
+              showRestoredMouseButtons={false}
+              supportsVolumeControl={false}
+            />
+          )}
+        />
+      </WorkspaceErrorBoundary>
     );
   }
 
@@ -132,24 +137,22 @@ export function AppModeContent({
         onBack={onBackToTrackpad}
         recoveryMessage="Go back to Trackpad. To reopen the editor, use Refresh app in Settings."
       >
-        <Suspense fallback={<div className="workspace-loading">Opening Send text to PC…</div>}>
-          <TextTransferMode {...textTransferMode} />
-        </Suspense>
+        <TextTransferMode {...textTransferMode} />
       </WorkspaceErrorBoundary>
     );
   }
 
   if (tab === "clipboard-read") {
     return (
-      <Suspense fallback={<div className="workspace-loading">Opening Get text from PC…</div>}>
+      <WorkspaceErrorBoundary key="clipboard-read" featureName="Get text from PC" onBack={onBackToTrackpad}>
         <ClipboardReadMode {...clipboardReadMode} />
-      </Suspense>
+      </WorkspaceErrorBoundary>
     );
   }
 
   return supportsGestureDebug ? (
-    <Suspense fallback={<div className="workspace-loading">Opening Gesture debug…</div>}>
+    <WorkspaceErrorBoundary key="debug" featureName="Gesture debug" onBack={onBackToTrackpad}>
       <GestureDebugMode {...gestureDebugMode} />
-    </Suspense>
+    </WorkspaceErrorBoundary>
   ) : null;
 }

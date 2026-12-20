@@ -296,7 +296,6 @@ svg {
 
 .top-bar,
 .tabs,
-.command-row,
 .toggle-row {
   display: flex;
   gap: 8px;

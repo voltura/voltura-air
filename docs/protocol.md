@@ -535,7 +535,8 @@ the authenticated device's override so it inherits the host default. Older
 clients ignore the additive status fields, while a current client treats an
 omitted field as a host without synchronized accent support.
 `health.pong` is liveness only; it contains no metadata/capability/audio state.
-Any valid client message resets the receive timeout.
+Any valid client message resets the receive timeout. A stream of status or
+progress updates from the host does not postpone the phone's next health check.
 
 ## Diagnostics
 
@@ -948,8 +949,12 @@ or TURN. Relay supplies the existing `iceServers`, `turnExpiresAt`, aggregate us
 snapshot, quota-derived quality, and an 8/4/2 Mbps effective ceiling in
 `maximumBitrate`. `relayQuality` remains `Standard` or `DataSaver`; it is omitted
 for High so previously published clients can consume the existing result shape.
-Both peers reject a
-Relay answer containing an empty or non-relay candidate set. Before the 15-minute
+The signed H.264 offer may include an optional `x-google-start-bitrate` estimate
+in kbps at one third of the video ceiling. Offers without it remain valid.
+Browsers can ignore it. It sets no minimum and leaves the negotiated codec,
+sender caps and v2 message fields unchanged. Windows sends receiver bitrate
+feedback only when the answer advertises `goog-remb` on the video section.
+Both peers reject a Relay answer containing an empty or non-relay candidate set. Before the 15-minute
 credential expires, the visible browser stops and disposes the old session, obtains
 fresh credentials, and creates one new signed peer. The old peer is never
 renegotiated or reused.
@@ -1488,7 +1493,7 @@ Clients never send a path. The host issues opaque `sessionId`, drive/shortcut/en
 - `file.properties.get` and `file.open`: `sessionId`, `panel`, `revision`, `entryId`. Properties accepts an opaque listed entry reference or the reserved `current` location reference and returns bounded name/display path, kind, extension, optional size, timestamps, and attributes. Open accepts only a listed entry reference and delegates to the Windows Shell.
 - `file.clipboard.set`: session/panel/revision plus `effect` (`copy|move`), `selectionAll`, at most 512 explicit `entryIds`, and at most 512 `excludedEntryIds`. The host writes a Shell file-drop list and preferred effect to the real Windows clipboard.
 - `file.jobs.get` returns `file.jobs.status`. `file.job.create` adds session/panel/revision, `operation` (`copy|move|paste|rename|delete`), an optional bounded new name, and the selection fields. Direct Copy/Move also binds the destination panel and its rendered revision; the host validates both panel revisions together before queueing. Paste resolves a compatible Explorer/Windows file clipboard on the host; no clipboard paths cross the protocol.
-- `file.job.control` carries `jobId` and `action` (`pause|resume|cancel|dismiss`). Dismiss removes only the originating device's terminal history entry; `file.job.reorder` carries `direction` (`up|down`); `file.job.conflict.resolve` carries `resolution` (`replace|skip|cancel`) and `applyToAll`. Upload conflicts instead accept `replace|keep-both|cancel` with `applyToAll: false`.
+- `file.job.control` carries `jobId` and `action` (`pause|resume|cancel|dismiss`). Dismiss removes only the originating device's terminal history entry; `file.job.reorder` carries `direction` (`up|down`); `file.job.conflict.resolve` carries `resolution` (`replace|skip|cancel`) and `applyToAll`. The first accepted answer to an open conflict sets both the choice and its scope. A second answer to that same pending choice cannot change later items. Upload conflicts instead accept `replace|keep-both|cancel` with `applyToAll: false`.
 
 A panel page contains `panel`, opaque `revision`, display-only `displayPath`, optional opaque parent/drive IDs, `sortBy`, `descending`, complete `totalCount`, up to 100 entries, and optional continuation. Entries contain an opaque ID, name, `file|folder`, extension, optional non-negative size, modified time, and at most eight bounded attributes. Folders remain before files for every sort, and pages are slices of that complete host order.
 

@@ -7,9 +7,12 @@ vi.mock("./FileTransferMenu", () => ({
   FileTransferMenu: ({
     onUploadCompleted,
   }: {
-    onUploadCompleted?: (panel: "left" | "right", fileName: string) => void;
+    onUploadCompleted?: (panel: "left" | "right", fileName: string, revision: string) => void;
   }) => (
-    <button type="button" onClick={() => onUploadCompleted?.("left", "uploaded.txt")}>
+    <button
+      type="button"
+      onClick={() => onUploadCompleted?.("left", "uploaded.txt", "left-revision")}
+    >
       Complete test upload
     </button>
   ),

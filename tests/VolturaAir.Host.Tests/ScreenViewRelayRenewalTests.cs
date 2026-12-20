@@ -454,7 +454,8 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         Assert.All(fixture.Peers.Configurations, configuration => Assert.True(configuration!.RelayOnly));
         Assert.True(fixture.Coordinator.Stop("viewer"));
         await WaitUntilAsync(() => fixture.Peers.Peers.All(peer => peer.Disposed));
-        Assert.Equal(fixture.Capture.SentFrames, fixture.Peers.Peers.Sum(peer => peer.Frames.Count));
+        var delivered = fixture.Peers.Peers.SelectMany(peer => peer.Frames).Select(frame => BitConverter.ToInt32(frame, 1));
+        Assert.Equal(Enumerable.Range(1, fixture.Capture.SentFrames), delivered);
     }
 
     [Fact]
@@ -583,7 +584,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         await WaitUntilAsync(() => original.Disposed && !candidate.Frames.IsEmpty);
         byte[] firstReplacementFrame = candidate.Frames.First();
         Assert.Equal(0x65, firstReplacementFrame[0]);
-        Assert.DoesNotContain(original.Frames, frame => ReferenceEquals(frame, firstReplacementFrame));
+        Assert.DoesNotContain(original.Frames, frame => frame.AsSpan().SequenceEqual(firstReplacementFrame));
         Assert.Equal(0, fixture.Capture.EndCount);
         Assert.Equal(1, fixture.Audio.Created);
     }
@@ -781,8 +782,11 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             forceKeyFrame = forceKeyFrame && !SuppressKeyFrames;
             Profiles.Enqueue((profile, bitrate));
             if (staticDesktop && !forceKeyFrame) return null;
-            Interlocked.Increment(ref SentFrames);
-            return new([(byte)(forceKeyFrame ? 0x65 : 0x41)], profile.MaxWidth, profile.MaxHeight, profile.FramesPerSecond, forceKeyFrame);
+            int sequence = Interlocked.Increment(ref SentFrames);
+            // Real transports copy a borrowed payload. Mark each synthetic frame so a
+            // duplicate send is detected by content even across different buffers.
+            return new([(byte)(forceKeyFrame ? 0x65 : 0x41), .. BitConverter.GetBytes(sequence)],
+                profile.MaxWidth, profile.MaxHeight, profile.FramesPerSecond, forceKeyFrame);
         }
         public void EndCapture() => Interlocked.Increment(ref EndCount);
     }
@@ -850,13 +854,13 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             AudioTrackStopped = true;
             AudioStopped?.Invoke(this, EventArgs.Empty);
         }
-        public bool TrySendH264(byte[] accessUnit, int framesPerSecond)
+        public bool TrySendH264(ReadOnlySpan<byte> accessUnit, int framesPerSecond)
         {
             if (Disposed || AdmitVideo?.Invoke() == false) return false;
-            Frames.Enqueue(accessUnit);
+            Frames.Enqueue(accessUnit.ToArray());
             return true;
         }
-        public bool TrySendOpus(byte[] packet, uint rtpTimestamp) => !Disposed;
+        public bool TrySendOpus(ReadOnlySpan<byte> packet, uint rtpTimestamp) => !Disposed;
         public bool TrySendEvent(byte[] eventBytes)
         {
             if (Disposed) return false;
@@ -881,7 +885,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public Action? OnCanceled { get; set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IScreenViewSystemAudioCapture Create() { Interlocked.Increment(ref Created); return this; }
-        public async Task RunAsync(Func<ScreenViewEncodedAudioFrame, bool> send, Action<ScreenViewAudioAvailability> reportAvailability,
+        public async Task RunAsync(ScreenViewAudioSender send, Action<ScreenViewAudioAvailability> reportAvailability,
             Func<ScreenViewSoundQuality> getSoundQuality, CancellationToken cancellationToken)
         {
             using CancellationTokenRegistration registration = OnCanceled is { } callback ? cancellationToken.Register(callback) : default;

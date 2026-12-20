@@ -973,7 +973,9 @@ describe("PhoneWebcamWorkspace", () => {
     expect(microphone.enabled).toBe(false);
     expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
 
-    const registration = microphone.addEventListener.mock.calls.find(([event]) => event === "ended");
+    const registration = microphone.addEventListener.mock.calls.find(
+      ([event]) => event === "ended",
+    );
     const options = registration?.[2] as AddEventListenerOptions;
     expect(options.signal).toBeInstanceOf(AbortSignal);
     expect(options.signal?.aborted).toBe(false);
@@ -1676,7 +1678,8 @@ describe("PhoneWebcamWorkspace", () => {
         return message;
       });
       const offerSdp =
-        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=recvonly\r\n";
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n" +
+        `a=fmtp:102 profile-level-id=42e028;packetization-mode=1;level-asymmetry-allowed=1;x-google-start-bitrate=${Math.floor(maximumBitrate / 3000)}\r\na=recvonly\r\n`;
       const offerHash = hashSessionDescription(offerSdp);
       const transcript = `VolturaAir phone-webcam:offer:v2:client-test:${start.operationId}:${offerHash}`;
       const hostSignature = signPrivateKeyPayload(
@@ -1844,6 +1847,32 @@ describe("PhoneWebcamWorkspace", () => {
       );
     },
   );
+
+  it("keeps Relay limits when an encoder rejects the optional resolution preference", async () => {
+    const sender = new FakeSender();
+    sender.setParameters.mockRejectedValueOnce(
+      new DOMException("Unsupported preference", "NotSupportedError"),
+    );
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+      .mockResolvedValueOnce(createStream(createTrack("front", 1920, 1080)));
+    await establishStreamingSession(capture, sender, undefined, false, "relay", {
+      relayQuality: "DataSaver",
+      maximumBitrate: 1_500_000,
+    });
+    expect(sender.getParameters).toHaveBeenCalledTimes(2);
+    expect(sender.setParameters).toHaveBeenCalledTimes(2);
+    expect(sender.setParameters.mock.calls[0]?.[0].degradationPreference).toBe(
+      "maintain-resolution",
+    );
+    expect(sender.setParameters.mock.calls[1]?.[0].degradationPreference).toBeUndefined();
+    expect(sender.setParameters.mock.calls[1]?.[0].encodings[0]).toMatchObject({
+      maxBitrate: 1_500_000,
+      maxFramerate: 30,
+    });
+    expect(capture).toHaveBeenCalledTimes(2);
+  });
 
   it("stops a pending replacement camera immediately when the page is hidden", async () => {
     const permissionTrack = createTrack("permission", 640, 480);
@@ -2480,6 +2509,56 @@ describe("PhoneWebcamWorkspace", () => {
     },
   );
 
+  it.each(["frozen", "resumed", "slow", "unknown"] as const)(
+    "checks for resumed motion after a single keyframe on a %s feed",
+    async (feed) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const first = createTrack("front", 1080, 1920);
+      const restored = createTrack("front", 1080, 1920);
+      const sender = new FakeSender();
+      const capture = vi
+        .fn()
+        .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+        .mockResolvedValueOnce(createStream(first))
+        .mockResolvedValueOnce(createStream(restored));
+      let sample = 0;
+      const stats = () => {
+        sample += 1;
+        const frames = (sample >= 4 ? 1 : 0) + (feed === "resumed" ? Math.max(0, sample - 4) : 0);
+        return Promise.resolve(
+          new Map([
+            [
+              "video",
+              {
+                type: "outbound-rtp",
+                kind: "video",
+                bytesSent: 10_000 + frames * 1000,
+                framesEncoded: 300 + frames,
+                keyFramesEncoded:
+                  feed === "unknown" ? undefined : feed === "slow" || sample < 4 ? 1 : 2,
+              },
+            ],
+          ]),
+        );
+      };
+      const { send } = await establishStreamingSession(capture, sender, stats);
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(capture).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      if (feed === "frozen") {
+        expect(sender.replaceTrack).toHaveBeenCalledWith(restored);
+        expect(first.stop).toHaveBeenCalledOnce();
+      } else {
+        expect(capture).toHaveBeenCalledTimes(2);
+        expect(first.stop).not.toHaveBeenCalled();
+      }
+      expect(
+        send.mock.calls.filter(([message]) => message.type === "phone.webcam.start"),
+      ).toHaveLength(1);
+      vi.useRealTimers();
+    },
+  );
+
   it("does not refresh a camera whose encoded frames keep advancing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const permissionTrack = createTrack("permission", 640, 480);
@@ -2639,36 +2718,85 @@ describe("PhoneWebcamWorkspace", () => {
     },
   );
 
-  it("uses the Relay credential lifetime when the phone clock is ahead", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.setSystemTime(new Date("2040-01-01T01:00:00Z"));
-    const first = createTrack("front", 1080, 1920);
-    const resumed = createTrack("front", 1080, 1920);
-    const getUserMedia = vi
-      .fn()
-      .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
-      .mockResolvedValueOnce(createStream(first))
-      .mockResolvedValueOnce(createStream(resumed));
-    const { send } = await establishStreamingSession(
-      getUserMedia,
-      new FakeSender(),
-      undefined,
-      false,
-      "relay",
-      {
-        relayUsageCheckedAt: "2040-01-01T00:00:00Z",
-        turnExpiresAt: "2040-01-01T00:01:15Z",
-      },
-    );
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(first.stop).not.toHaveBeenCalled();
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
-    expect(first.stop).toHaveBeenCalledOnce();
-    await act(() => vi.advanceTimersByTimeAsync(250));
-    await findStart(send, 2);
-    expect(getUserMedia).toHaveBeenCalledTimes(3);
-  });
+  it.each(["stop", "permission-revoked", "pagehide", "timeout"] as const)(
+    "reuses muted audio and video during a Relay renewal until %s even with phone clock skew",
+    async (interruption) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(new Date("2040-01-01T01:00:00Z"));
+      const video = createTrack("front", 1080, 1920);
+      const audio = createAudioTrack();
+      const getUserMedia = vi
+        .fn()
+        .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+        .mockResolvedValueOnce(createAudioStream(createAudioTrack()))
+        .mockResolvedValueOnce(createAvStream(video, audio));
+      const { send, hostPrivateKey, setPeerState } = await establishStreamingSession(
+        getUserMedia,
+        new FakeSender(),
+        undefined,
+        true,
+        "relay",
+        {
+          relayUsageCheckedAt: "2040-01-01T00:00:00Z",
+          turnExpiresAt: "2040-01-01T00:01:15Z",
+        },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+      const initial = await findStart(send, 1);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(send.mock.calls.some(([m]) => m.type === "phone.webcam.stop")).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(video.stop).not.toHaveBeenCalled();
+      expect(audio.stop).not.toHaveBeenCalled();
+      const renewal = await findStart(send, 2);
+      expect(renewal.operationId).not.toBe(initial.operationId);
+      expect(renewal.clientSignature).not.toBe(initial.clientSignature);
+      expect(renewal.useMicrophone).toBe(true);
+      expect(audio.enabled).toBe(false);
+      expect(send.mock.calls.slice(-2).map(([m]) => m.type)).toEqual([
+        "phone.webcam.stop",
+        "phone.webcam.start",
+      ]);
+      if (interruption === "stop") {
+        publishSignedOffer(renewal.operationId, hostPrivateKey, true, relayOffer);
+        await waitFor(() =>
+          expect(send).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: "phone.webcam.answer",
+              operationId: renewal.operationId,
+            }),
+          ),
+        );
+        act(() => setPeerState("connected", 1));
+        expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
+        expect(audio.enabled).toBe(false);
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      } else if (interruption === "pagehide") {
+        act(() => {
+          window.dispatchEvent(new Event("pagehide"));
+        });
+      } else if (interruption === "timeout") {
+        await act(() => vi.advanceTimersByTimeAsync(35_000));
+      } else {
+        act(() =>
+          publishPhoneWebcamResult({
+            type: "phone.webcam.ended",
+            operationId: initial.operationId,
+            reason: interruption,
+            message: "The PC stopped Phone webcam.",
+          }),
+        );
+      }
+      expect(audio.stop).toHaveBeenCalledOnce();
+      expect(video.stop).toHaveBeenCalledOnce();
+      if (interruption !== "timeout") {
+        publishSignedOffer(renewal.operationId, hostPrivateKey, true, relayOffer);
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(getUserMedia).toHaveBeenCalledTimes(3);
+        expect(send.mock.calls.filter(([m]) => m.type === "phone.webcam.start")).toHaveLength(2);
+      }
+    },
+  );
 
   it.each([
     { gathering: "gathering", delay: 10_000, message: "The browser timed out finding a route" },
@@ -2743,6 +2871,68 @@ describe("PhoneWebcamWorkspace", () => {
       send.mock.calls.filter(([message]) => message.type === "phone.webcam.start"),
     ).toHaveLength(1);
   });
+
+  it.each(["resume", "stop", "revoke", "audio failure"] as const)(
+    "handles %s after the host times out while the browser has paused the camera",
+    async (action) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const first = createTrack("front", 1920, 1080);
+      const mic = createAudioTrack();
+      const next = createTrack("front", 1920, 1080);
+      const getUserMedia = vi
+        .fn()
+        .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+        .mockResolvedValueOnce(createAudioStream(createAudioTrack()))
+        .mockResolvedValueOnce(createAvStream(first, mic))
+        .mockResolvedValueOnce(
+          action === "audio failure"
+            ? createStream(next)
+            : createAvStream(next, createAudioTrack()),
+        );
+      const { send } = await establishStreamingSession(
+        getUserMedia,
+        new FakeSender(),
+        undefined,
+        true,
+      );
+      const initial = await findStart(send, 1);
+      act(() => first.setMuted(true));
+      await act(() => vi.advanceTimersByTimeAsync(18_000));
+      const ended = (reason: "decoder-failed" | "permission-revoked" | "audio-failed") =>
+        act(() =>
+          publishPhoneWebcamResult({
+            type: "phone.webcam.ended",
+            operationId: initial.operationId,
+            reason,
+            message: "Camera interrupted.",
+          }),
+        );
+      ended("decoder-failed");
+      expect(mic.stop).toHaveBeenCalledOnce();
+      if (action === "audio failure") {
+        ended("audio-failed");
+      }
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(getUserMedia).toHaveBeenCalledTimes(3);
+      expect(first.stop).not.toHaveBeenCalled();
+      if (action === "stop") {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      } else if (action === "revoke") {
+        ended("permission-revoked");
+      }
+      act(() => first.setMuted(false));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(first.stop).toHaveBeenCalledOnce();
+      if (action === "resume" || action === "audio failure") {
+        const restart = await findStart(send, 2);
+        expect(restart.operationId).not.toBe(initial.operationId);
+        expect(restart.useMicrophone).toBe(action === "resume");
+        expect(getUserMedia).toHaveBeenCalledTimes(4);
+      } else {
+        expect(getUserMedia).toHaveBeenCalledTimes(3);
+      }
+    },
+  );
 
   it("stops retrying after four failed automatic capture attempts", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -3060,6 +3250,60 @@ describe("PhoneWebcamWorkspace", () => {
     vi.useRealTimers();
   });
 
+  it("recovers a frozen track through sender stats when the browser rejects track selection", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = createTrack("front", 1080, 1920);
+    const restored = createTrack("front", 1080, 1920);
+    const getStats = vi
+      .fn()
+      .mockResolvedValue(
+        new Map([
+          ["video", { type: "outbound-rtp", kind: "video", bytesSent: 500, framesEncoded: 30 }],
+        ]),
+      );
+    const sender = Object.assign(new FakeSender(), { getStats });
+    const selectTrack = vi
+      .fn()
+      .mockRejectedValue(new DOMException("Unsupported", "NotSupportedError"));
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+      .mockResolvedValueOnce(createStream(first))
+      .mockResolvedValueOnce(createStream(restored));
+    const { send } = await establishStreamingSession(capture, sender, selectTrack);
+
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(selectTrack).toHaveBeenCalledOnce();
+    expect(getStats).toHaveBeenCalledTimes(4);
+    expect(sender.replaceTrack).toHaveBeenCalledWith(restored);
+    expect(first.stop).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "phone.webcam.stop" }));
+    vi.useRealTimers();
+  });
+
+  it("returns to the peer after both statistics sources reject without overlapping polls", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const track = createTrack("front", 1080, 1920);
+    const getStats = vi.fn().mockRejectedValue(new Error("Sender statistics unavailable"));
+    const sender = Object.assign(new FakeSender(), { getStats });
+    const selectTrack = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Track statistics unavailable"))
+      .mockResolvedValue(new Map());
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
+      .mockResolvedValueOnce(createStream(track));
+    await establishStreamingSession(capture, sender, selectTrack);
+
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(selectTrack).toHaveBeenCalledTimes(3);
+    expect(getStats).toHaveBeenCalledOnce();
+    expect(sender.replaceTrack).toHaveBeenCalledExactlyOnceWith(track);
+    expect(track.stop).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it("continues quality polling after a synchronous browser statistics failure", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const permissionTrack = createTrack("permission", 640, 480);
@@ -3216,15 +3460,25 @@ describe("PhoneWebcamWorkspace", () => {
   it("shows a reported zero encoded frame rate", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await establishStreamingSession(
-      vi.fn()
+      vi
+        .fn()
         .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
         .mockResolvedValueOnce(createStream(createTrack("front", 1920, 1080))),
       new FakeSender(),
-      () => Promise.resolve(new Map([
-        ["video", {
-          type: "outbound-rtp", kind: "video", bytesSent: 100, framesPerSecond: 0,
-        }],
-      ])),
+      () =>
+        Promise.resolve(
+          new Map([
+            [
+              "video",
+              {
+                type: "outbound-rtp",
+                kind: "video",
+                bytesSent: 100,
+                framesPerSecond: 0,
+              },
+            ],
+          ]),
+        ),
     );
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(screen.getByRole("status").textContent).toContain("1920×1080 at 0.0 fps");
@@ -3234,16 +3488,27 @@ describe("PhoneWebcamWorkspace", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const active = createTrack("front", 1920, 1080);
     await establishStreamingSession(
-      vi.fn()
+      vi
+        .fn()
         .mockResolvedValueOnce(createStream(createTrack("permission", 640, 480)))
         .mockResolvedValueOnce(createStream(active)),
       new FakeSender(),
-      () => Promise.resolve(new Map([
-        ["video", {
-          type: "outbound-rtp", kind: "video", bytesSent: 100,
-          frameWidth: 640, frameHeight: 360, framesPerSecond: 24,
-        }],
-      ])),
+      () =>
+        Promise.resolve(
+          new Map([
+            [
+              "video",
+              {
+                type: "outbound-rtp",
+                kind: "video",
+                bytesSent: 100,
+                frameWidth: 640,
+                frameHeight: 360,
+                framesPerSecond: 24,
+              },
+            ],
+          ]),
+        ),
     );
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(screen.getByRole("status").textContent).toContain("640×360 at 24.0 fps");

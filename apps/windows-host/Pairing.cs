@@ -535,6 +535,14 @@ public sealed class PairingManager
         }
     }
 
+    internal ControllerStatusProfile GetControllerProfile(string clientId)
+    {
+        // The record is immutable. Resolve defaults after releasing the input path's lock.
+        PairingRecord? record;
+        lock (_gate) record = _devices.Find(clientId);
+        return PairedDeviceRegistry.CreateControllerProfile(record, _hostIdentity.Fingerprint, AppPermissionSettings.Load());
+    }
+
     internal bool HasCurrentHostIdentity(string clientId)
     {
         lock (_gate)

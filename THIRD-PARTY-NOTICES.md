@@ -13,7 +13,14 @@ is affiliated with Voltura Air or Voltura AB. Third-party software is provided
 under its own license and warranty disclaimer. Voltura AB offers no warranty or
 liability on behalf of a third-party contributor.
 
-## Native WebRTC screen transport
+## Native WebRTC transport and screen audio
+
+Screen audio uses `opus.dll` built from the unmodified
+[libopus 1.6.1 source archive](https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz)
+by [`scripts/build-libopus.ps1`](scripts/build-libopus.ps1). The DLL has SHA-256
+`ba03dbb9dabeb5e944f56b260634e3bd9904c091da1243251b6d8cb8e70059da`.
+The [redistribution terms](apps/windows-host/ThirdPartyNotices/libopus/libopus-LICENSE.txt)
+ship with the Windows host.
 
 The Windows host distributes a Voltura-built `datachannel.dll` for Screen
 viewing. The current binary has SHA-256
@@ -35,6 +42,7 @@ dependency license texts distributed with every Windows artifact are in
 
 | Component | Use | License | Source |
 | --- | --- | --- | --- |
+| libopus 1.6.1 | Low-delay Screen audio encoding | BSD-style Opus licence | [Xiph.Org](https://opus-codec.org/downloads/) |
 | libdatachannel 0.24.5 | Native WebRTC peer, RTP media, DTLS-SRTP, and data channel | MPL 2.0 | [paullouisageneau/libdatachannel](https://github.com/paullouisageneau/libdatachannel/tree/v0.24.5) |
 | libjuice | ICE, STUN, and TURN inside `datachannel.dll` | MPL 2.0 | [paullouisageneau/libjuice](https://github.com/paullouisageneau/libjuice) |
 | libsrtp | SRTP inside `datachannel.dll` | BSD 3-Clause | [cisco/libsrtp](https://github.com/cisco/libsrtp) |
@@ -60,7 +68,7 @@ SDK used for that release.
 | Vortice.Windows | 3.8.3 | Direct3D, DXGI, D3DCompiler, and Media Foundation bindings | [MIT; amerkoleci/Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) |
 | Vortice.Mathematics | 2.1.1 | Pinned Vortice runtime support | [MIT; amerkoleci/Vortice.Mathematics](https://github.com/amerkoleci/Vortice.Mathematics) |
 | SharpGen.Runtime and SharpGen.Runtime.COM | 2.4.2-beta | Transitive native interop support | [MIT; SharpGenTools/SharpGenTools](https://github.com/SharpGenTools/SharpGenTools) |
-| Concentus | 2.2.3 | Managed Opus decoding for optional Phone webcam audio | [BSD-style Opus licence; lostromb/concentus](https://github.com/lostromb/concentus/tree/9edc8dcd3ae9f3fa4793c03ff3caeaec1add42c5) |
+| Concentus | 2.2.3 | Managed Phone webcam audio decoder and Screen audio encoder bindings and fallback | [BSD-style Opus licence; lostromb/concentus](https://github.com/lostromb/concentus/tree/9edc8dcd3ae9f3fa4793c03ff3caeaec1add42c5) |
 | NAudio.Wasapi and NAudio.Core | 3.3.0 | Windows Core Audio endpoint discovery and PCM output | [MIT; naudio/NAudio v3.3.0](https://github.com/naudio/NAudio/tree/v3.3.0) |
 
 ## Mobile web application

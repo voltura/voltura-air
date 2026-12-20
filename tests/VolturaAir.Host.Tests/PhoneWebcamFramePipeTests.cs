@@ -9,6 +9,47 @@ namespace VolturaAir.Host.Tests;
 public sealed class PhoneWebcamFramePipeTests
 {
     [Fact]
+    public async Task DecoderKeepsDeliveringLiveVideoWhenConsumerReopensMidFrame()
+    {
+        string pipeName = $"voltura-air-webcam-test-{Guid.NewGuid():N}";
+        await using var server = CreateServer(pipeName, writeTimeout: TimeSpan.FromSeconds(2));
+        await using var pipeline = new PhoneWebcamVideoPipeline(server.Publish, new PhoneWebcamFrameSequence());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        byte[] key = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        byte[] delta = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-frame-1.h264.b64");
+        pipeline.Start();
+
+        async Task<byte[]> ReceiveAsync(NamedPipeClientStream reader, uint timestamp)
+        {
+            byte[] header = await ReadHeaderAsync(reader, deadline.Token);
+            Assert.True(header.AsSpan(0, 4).SequenceEqual("VAWF"u8));
+            Assert.Equal((ulong)timestamp, BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(16)));
+            byte[] payload = new byte[3_110_400];
+            await reader.ReadExactlyAsync(payload, deadline.Token);
+            Assert.True(payload.AsSpan(0, 1920 * 1080).ContainsAnyExcept((byte)16));
+            return payload;
+        }
+
+        byte[] initial;
+        await using (var first = await ConnectAsync(pipeName, deadline.Token))
+        {
+            pipeline.Submit(key, 3000);
+            initial = await ReceiveAsync(first, 3000);
+            pipeline.Submit(delta, 6000);
+            await ReadHeaderAsync(first, deadline.Token);
+        }
+        await using var next = await ConnectAsync(pipeName, deadline.Token);
+        pipeline.Submit(key, 9000);
+        byte[] resumed = await ReceiveAsync(next, 9000);
+        Assert.True(initial.AsSpan().SequenceEqual(resumed));
+        pipeline.Submit(delta, 12000);
+        byte[] moving = await ReceiveAsync(next, 12000);
+        Assert.False(resumed.AsSpan().SequenceEqual(moving));
+        server.Clear();
+        AssertClear(await ReadHeaderAsync(next, deadline.Token));
+    }
+
+    [Fact]
     public async Task IdleReaderDisconnectReleasesTheConnectionBeforeAnotherFrameArrives()
     {
         string pipeName = $"voltura-air-webcam-test-{Guid.NewGuid():N}";

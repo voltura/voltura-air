@@ -117,6 +117,24 @@ internal static class Nv12FrameComposer
     private static void ScalePlane(ReadOnlySpan<byte> source, int stride, int sourceWidth, int sourceHeight,
         Span<byte> target, int targetStride, int width, int height, int components)
     {
+        if (sourceWidth == 2 * width && sourceHeight == 2 * height)
+        {
+            // Exact half-size (e.g. UHD to Full HD) needs only a rounded 2x2
+            // average. Chroma bytes alternate U and V, so step by components.
+            for (int y = 0; y < height / components; y++)
+            {
+                var upper = source.Slice(2 * y * stride, sourceWidth);
+                var lower = source.Slice((2 * y + 1) * stride, sourceWidth);
+                var output = target.Slice(y * targetStride, width);
+                for (int x = 0; x < width; x++)
+                {
+                    int i = 2 * x - (x & (components - 1));
+                    output[x] = (byte)((upper[i] + upper[i + components] + lower[i] + lower[i + components] + 2) >> 2);
+                }
+            }
+            return;
+        }
+
         // Both planes use the same ratios. Measuring coverage in half-size units
         // keeps 255 * 2048 * 2048 within an int even at the decoder limit.
         int area = (sourceWidth / 2) * (sourceHeight / 2);

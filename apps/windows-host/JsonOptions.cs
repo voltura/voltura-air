@@ -10,5 +10,7 @@ public static class JsonOptions
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = true
     };
+
+    internal static readonly JsonSerializerOptions Wire = new(Default) { WriteIndented = false };
 }
 

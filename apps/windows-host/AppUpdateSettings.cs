@@ -23,14 +23,6 @@ internal static class AppUpdateSettings
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    internal static DateTimeOffset? LastUpdateCheckAttemptUtc()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(HostSettingsRegistry.SettingsKeyPath, writable: false);
-        return key?.GetValue(LastAttemptValue) is string value && DateTimeOffset.TryParse(value, out var parsed)
-            ? parsed.ToUniversalTime()
-            : null;
-    }
-
     internal static void SetLastUpdateCheckAttemptUtc(DateTimeOffset value)
     {
         using var key = Registry.CurrentUser.OpenSubKey(HostSettingsRegistry.SettingsKeyPath, writable: true)

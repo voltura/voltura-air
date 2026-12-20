@@ -6,6 +6,27 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.3
+
+- **Phone Webcam** recovers from more camera interruptions during calls,
+  smooths frame delivery to Windows apps, and keeps more speech intact when
+  audio packets arrive in bursts. Air can recover when a browser resends a
+  frozen picture even if camera statistics stop working. Relay can renew its
+  connection without reopening a healthy camera and microphone.
+- **View PC screen** sharpens fine text when scaling down a large display.
+  Scrolling stays smoother after a pause, and video stays closer to the
+  sound when you resume. Air reacts sooner on slow connections. Full
+  resolution gives detail more bandwidth at 30 fps on Direct connections.
+- The **web app** loads less code on first use, and **Dictation** keeps
+  the first words after a pause.
+- **File Manager** keeps paused copies resumable, honors the first response
+  to a file conflict, and refreshes affected folders after interrupted moves
+  and replacements.
+- The **Windows app** takes less disk space. If you use Phone Webcam,
+  Windows may ask for administrator approval to update its camera component.
+  After installing the update, reopen Air on your phone. You can keep your
+  existing pairing.
+
 ## v1.7.2
 
 - **View PC screen** recovers from interrupted video sends without showing

@@ -17,7 +17,8 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
     private readonly SecureDirectSessions _sessions;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
-    private ClientWebSocket? _socket;
+    private readonly Func<Uri, CancellationToken, Task<WebSocket>> _connectSocket;
+    private volatile WebSocket? _socket;
     private Task? _runTask;
     private int _disposeState;
 
@@ -26,9 +27,11 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
         RelayRoutingIdentity identity,
         IPAddress bindAddress,
         Func<WebSocket, string, Action, CancellationToken, Task> handleSession,
-        IAppLogWriter log)
+        IAppLogWriter log,
+        Func<Uri, CancellationToken, Task<WebSocket>>? connectSocket = null)
     {
         _endpoint = endpoint;
+        _connectSocket = connectSocket ?? RelayHostConnection.ConnectSocketAsync;
         _identity = identity;
         _sessions = new SecureDirectSessions(
             bindAddress,
@@ -46,22 +49,26 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
         int attempt = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
-            using var socket = new ClientWebSocket();
-            socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-            _socket = socket;
+            WebSocket? socket = null;
             try
             {
-                await socket.ConnectAsync(CreateHostUri(), cancellationToken).ConfigureAwait(false);
-                await AuthenticateAsync(socket, cancellationToken).ConfigureAwait(false);
+                socket = await RelayHostConnection.ConnectAsync(_connectSocket, CreateHostUri(), cancellationToken).ConfigureAwait(false);
+                await RelayHostConnection.AuthenticateAsync(socket, _identity, 4096, cancellationToken).ConfigureAwait(false);
+                // Only an authenticated socket may receive session writes.
+                _socket = socket;
                 attempt = 0;
                 await ReceiveLoopAsync(socket, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
             catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested) { break; }
-            catch (Exception exception) when (exception is WebSocketException or HttpRequestException or JsonException or InvalidDataException) { }
+            catch (Exception exception) when (exception is WebSocketException or HttpRequestException or JsonException or InvalidDataException or IOException or OperationCanceledException or InvalidOperationException)
+            {
+                // Transport failures and invalid replies retire this socket and enter the retry delay.
+            }
             finally
             {
                 _socket = null;
+                socket?.Dispose();
                 _sessions.CancelPendingSignaling();
             }
             try { await Task.Delay(RetryDelays[Math.Min(attempt++, RetryDelays.Length - 1)], cancellationToken).ConfigureAwait(false); }
@@ -69,20 +76,7 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
         }
     }
 
-    private async Task AuthenticateAsync(ClientWebSocket socket, CancellationToken cancellationToken)
-    {
-        await SendTextAsync(socket, new { type = "relay.host.hello", routeId = _identity.RouteId, publicKey = _identity.PublicKey }, cancellationToken).ConfigureAwait(false);
-        using var challenge = await ReceiveTextAsync(socket, cancellationToken).ConfigureAwait(false);
-        if (!challenge.RootElement.TryGetProperty("type", out var type) || type.GetString() != "relay.host.challenge" ||
-            !challenge.RootElement.TryGetProperty("challenge", out var value) || value.GetString() is not { Length: 43 } nonce)
-            throw new InvalidDataException("Secure Direct authentication challenge was invalid.");
-        await SendTextAsync(socket, new { type = "relay.host.proof", signature = _identity.SignChallenge(nonce) }, cancellationToken).ConfigureAwait(false);
-        using var accepted = await ReceiveTextAsync(socket, cancellationToken).ConfigureAwait(false);
-        if (!accepted.RootElement.TryGetProperty("type", out type) || type.GetString() != "relay.host.accepted")
-            throw new InvalidDataException("Secure Direct authentication was rejected.");
-    }
-
-    private async Task ReceiveLoopAsync(ClientWebSocket socket, CancellationToken cancellationToken)
+    private async Task ReceiveLoopAsync(WebSocket socket, CancellationToken cancellationToken)
     {
         var buffer = new byte[RelayEnvelope.MaximumEncodedBytes];
         while (socket.State == WebSocketState.Open)
@@ -108,9 +102,20 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
     {
         var socket = _socket;
         if (socket?.State != WebSocketState.Open) throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
-        byte[] bytes = envelope.Encode();
         await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await socket.SendAsync(bytes, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(socket, _socket) || socket.State != WebSocketState.Open)
+                throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
+            // Once admitted, the shared write must outlive a departing device.
+            try { await RelayHostConnection.SendEnvelopeCoreAsync(socket, envelope, _shutdown.Token).ConfigureAwait(false); }
+            catch (Exception exception) when (exception is OperationCanceledException or WebSocketException or ObjectDisposedException)
+            {
+                socket.Abort();
+                throw;
+            }
+        }
         finally { _sendGate.Release(); }
     }
 
@@ -135,23 +140,11 @@ internal sealed class SecureDirectHostConnection : IAsyncDisposable
         Path = $"{_endpoint.WebSocketBase.AbsolutePath.TrimEnd('/')}/v1/secure/host/{_identity.RouteId}"
     }.Uri;
 
-    private static async Task SendTextAsync(ClientWebSocket socket, object payload, CancellationToken cancellationToken) =>
-        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
-
-    private static async Task<JsonDocument> ReceiveTextAsync(ClientWebSocket socket, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[4096];
-        var message = await WebSocketTransport.ReceiveBoundedMessageAsync(socket, buffer, WebSocketMessageType.Text, buffer.Length, cancellationToken).ConfigureAwait(false);
-        if (message is null) throw new InvalidDataException();
-        return JsonDocument.Parse(message.Value.Buffer.AsMemory(0, message.Value.Count), new JsonDocumentOptions { MaxDepth = 8 });
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposeState, 1) != 0) return;
         await _shutdown.CancelAsync().ConfigureAwait(false);
         _socket?.Abort();
-        _socket?.Dispose();
         if (_runTask is not null)
         {
             try { await _runTask.ConfigureAwait(false); }

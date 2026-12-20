@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import type {
   AppLaunchActionSummary,
   AppLaunchResultMessage,
-  AvailablePowerPointPresentation,
   PowerPointCapability,
   PowerPointLaunchResultMessage,
 } from "../../../foundation/protocol/messages";
@@ -247,4 +246,3 @@ function ChooserRow({
 }
 
 export type PowerPointChooserSelection = Selection;
-export type PowerPointSavedPresentation = AvailablePowerPointPresentation;

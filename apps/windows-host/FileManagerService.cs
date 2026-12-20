@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security;
@@ -377,11 +378,25 @@ internal sealed class FileManagerService : IAsyncDisposable
         public string? Destination { get; } = destination;
         public string? Rename { get; } = rename;
         public bool ClearClipboard { get; } = clearClipboard;
-        public FileUploadWork? Upload { get; } = upload;
+        public FileUploadWork? Upload { get; set; } = upload;
         public CancellationTokenSource Cancellation { get; } = new();
         public AsyncPauseGate PauseGate { get; } = new();
-        public FileJobState State { get; set; } = FileJobState.Queued;
-        public FileJobState ResumeState { get; set; } = FileJobState.Running;
+        // The worker can finish preparing while the controller is paused.
+        // Derive the visible state from the same gate the worker waits on.
+        private volatile FileJobState _stage = FileJobState.Queued;
+        public FileJobState State
+        {
+            get
+            {
+                var stage = _stage;
+                if (IsTerminalJob(stage)) return stage;
+                if (Cancellation.IsCancellationRequested) return FileJobState.Canceling;
+                return stage is FileJobState.Preparing or FileJobState.Running && PauseGate.IsPaused
+                    ? FileJobState.Paused
+                    : stage;
+            }
+            set => _stage = value;
+        }
         public int ItemsCompleted { get; set; }
         public int ItemsTotal { get; set; }
         public long BytesCompleted { get; set; }
@@ -390,7 +405,7 @@ internal sealed class FileManagerService : IAsyncDisposable
         public string? Message { get; set; }
         public string? ConflictName { get; set; }
         public string? ApplyAllResolution { get; set; }
-        public TaskCompletionSource<string>? Conflict { get; set; }
+        public TaskCompletionSource<(string Resolution, bool ApplyToAll)>? Conflict { get; set; }
         public Stopwatch Speed { get; } = new();
         public ConcurrentDictionary<string, byte> TemporaryPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
         public ConcurrentDictionary<string, string> BackupPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -402,8 +417,8 @@ internal sealed class FileManagerService : IAsyncDisposable
     {
         private volatile TaskCompletionSource<bool>? _paused;
         public bool IsPaused => _paused is not null;
-        public void Pause() => Interlocked.CompareExchange(ref _paused, new(TaskCreationOptions.RunContinuationsAsynchronously), null);
-        public void Resume() => Interlocked.Exchange(ref _paused, null)?.TrySetResult(true);
+        public bool TryPause() => Interlocked.CompareExchange(ref _paused, new(TaskCreationOptions.RunContinuationsAsynchronously), null) is null;
+        public bool TryResume() => Interlocked.Exchange(ref _paused, null)?.TrySetResult(true) == true;
         public async Task WaitAsync(CancellationToken token)
         {
             var paused = _paused;
@@ -488,12 +503,14 @@ internal sealed class FileManagerService : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         RefreshPanel(session.Right, hideProtectedItems, CancellationToken.None);
         cancellationToken.ThrowIfCancellationRequested();
+        var drives = GetDrives(session);
+        var shortcuts = GetShortcuts(session);
+        int metadata = JsonSerializer.SerializeToUtf8Bytes(new { drives, shortcuts }, JsonOptions.Wire).Length;
+        int panelBudget = (PageBudget - metadata) / 2;
         var snapshot = new FileManagerSessionSnapshot(
-            session.Id,
-            GetDrives(session),
-            GetShortcuts(session),
-            BuildPage(session, session.Left, 0),
-            BuildPage(session, session.Right, 0));
+            session.Id, drives, shortcuts,
+            BuildPage(session, session.Left, 0, panelBudget),
+            BuildPage(session, session.Right, 0, panelBudget));
         cancellationToken.ThrowIfCancellationRequested();
         _sessions[clientId] = session;
         return snapshot;
@@ -820,9 +837,10 @@ internal sealed class FileManagerService : IAsyncDisposable
                 }
                 _jobs[job.Id] = job;
                 _pendingJobs.Add(job);
+                _queueSignal.Release();
+                QueueJournalWrite();
             }
         }
-        _queueSignal.Release();
         Publish(job);
         return (true, null, "File operation queued.");
     }
@@ -854,42 +872,49 @@ internal sealed class FileManagerService : IAsyncDisposable
         if (!_jobs.TryGetValue(jobId, out var job) || job.OwnerClientId != clientId) return false;
         if (action == "pause" && job.Upload is null && job.State is FileJobState.Running or FileJobState.Preparing)
         {
-            job.ResumeState = job.State;
-            job.PauseGate.Pause();
-            job.State = FileJobState.Paused;
+            if (!job.PauseGate.TryPause()) return false;
         }
         else if (action == "resume" && job.State == FileJobState.Paused)
         {
-            job.PauseGate.Resume();
-            job.State = job.ResumeState;
+            if (!job.PauseGate.TryResume()) return false;
         }
         else if (action == "cancel" && job.State is not (FileJobState.Completed or FileJobState.Failed or FileJobState.Canceled))
         {
             var canceledQueued = false;
             lock (_queueGate)
             {
+                if (Volatile.Read(ref _disposeStarted) != 0 || IsTerminalJob(job.State)) return false;
                 if (job.State == FileJobState.Queued && _pendingJobs.Remove(job))
                 {
-                    job.State = FileJobState.Canceled;
-                    job.Message = "File operation canceled.";
+                    CancelQueuedJob(job);
                     canceledQueued = true;
+                }
+                else
+                {
+                    // Both pause and conflict waits observe this token. Never release
+                    // a paused worker to do more work before cancellation is visible.
+                    _ = job.Cancellation.CancelAsync();
                 }
             }
             if (canceledQueued)
             {
                 PruneTerminalJobs(job.OwnerClientId);
+                QueueJournalWrite();
                 Publish(job);
-                job.Completion.TrySetResult(Snapshot(job));
                 return true;
             }
-            job.State = FileJobState.Canceling;
-            job.PauseGate.Resume();
-            job.Conflict?.TrySetResult("cancel");
-            _ = job.Cancellation.CancelAsync();
         }
         else return false;
         Publish(job);
         return true;
+    }
+
+    private void CancelQueuedJob(FileJob job)
+    {
+        job.State = FileJobState.Canceled;
+        job.Message = "File operation canceled.";
+        job.Upload = null;
+        job.Completion.TrySetResult(Snapshot(job));
     }
 
     private bool DismissInterruptedJob(string clientId, string jobId)
@@ -911,9 +936,7 @@ internal sealed class FileManagerService : IAsyncDisposable
         if (!_jobs.TryGetValue(jobId, out var job) || job.OwnerClientId != clientId || job.State != FileJobState.NeedsAttention) return false;
         if (job.Upload is null && resolution is not ("replace" or "skip" or "cancel") ||
             job.Upload is not null && (resolution is not ("replace" or "keep-both" or "cancel") || applyToAll)) return false;
-        if (applyToAll) job.ApplyAllResolution = resolution;
-        job.Conflict?.TrySetResult(resolution);
-        return true;
+        return job.Conflict?.TrySetResult((resolution, applyToAll)) == true;
     }
 
     public bool ReorderJob(string clientId, string jobId, string direction)
@@ -963,14 +986,16 @@ internal sealed class FileManagerService : IAsyncDisposable
         lock (_queueGate)
         {
             jobs = [.. _jobs.Values];
+            // Once the worker stops, nobody else can complete a queued upload.
+            foreach (var queued in _pendingJobs) CancelQueuedJob(queued);
+            if (_pendingJobs.Count > 0) QueueJournalWrite();
+            _pendingJobs.Clear();
         }
         _locationUpdates.Writer.TryComplete();
         await _lifetime.CancelAsync().ConfigureAwait(false);
         _queueSignal.Release();
         foreach (var job in jobs)
         {
-            job.PauseGate.Resume();
-            job.Conflict?.TrySetResult("cancel");
             await job.Cancellation.CancelAsync().ConfigureAwait(false);
         }
         try { await _worker.ConfigureAwait(false); } catch (OperationCanceledException) { }
@@ -1036,9 +1061,11 @@ internal sealed class FileManagerService : IAsyncDisposable
             finally
             {
                 job.Speed.Stop();
-                SaveJournalSnapshot();
+                job.PreparedSizes.Clear();
+                if (!SaveJournalSnapshot()) QueueJournalWrite();
                 if (IsTerminalJob(job.State)) PruneTerminalJobs(job.OwnerClientId);
                 Publish(job);
+                job.Upload = null;
                 job.Completion.TrySetResult(Snapshot(job));
             }
         }
@@ -1083,7 +1110,8 @@ internal sealed class FileManagerService : IAsyncDisposable
                 job.ItemsCompleted = 1;
                 return;
             }
-            if (File.Exists(destination) || Directory.Exists(destination))
+            var existing = DestinationStamp.Read(destination);
+            if (existing is not null)
             {
                 var resolution = await ResolveConflictAsync(job, Path.GetFileName(destination)).ConfigureAwait(false);
                 if (resolution == "skip") return;
@@ -1091,7 +1119,7 @@ internal sealed class FileManagerService : IAsyncDisposable
                 await AwaitReadyAsync(job).ConfigureAwait(false);
             }
             await AwaitReadyAsync(job).ConfigureAwait(false);
-            ExecuteAuthorized(job, () => CommitPreparedPath(job, source, destination, Directory.Exists(source)));
+            ExecuteAuthorized(job, () => CommitPreparedPath(job, source, destination, Directory.Exists(source), existing));
             job.ItemsCompleted = 1;
             return;
         }
@@ -1102,20 +1130,7 @@ internal sealed class FileManagerService : IAsyncDisposable
             job.CurrentName = Path.GetFileName(source);
             Publish(job);
             var destination = Path.Combine(job.Destination!, Path.GetFileName(source));
-            if (job.Operation == "move" && SameVolume(source, destination) && !Directory.Exists(destination) && !File.Exists(destination))
-            {
-                var sourceSize = job.PreparedSizes.GetValueOrDefault(source);
-                ExecuteAuthorized(job, () =>
-                {
-                    if (Directory.Exists(source)) Directory.Move(source, destination); else File.Move(source, destination);
-                });
-                job.BytesCompleted += sourceSize;
-            }
-            else
-            {
-                var copied = await CopyEntryAsync(job, source, destination).ConfigureAwait(false);
-                if (copied && job.Operation == "move") ExecuteAuthorized(job, () => DeleteSource(source));
-            }
+            await CopyEntryAsync(job, source, destination, move: job.Operation == "move").ConfigureAwait(false);
             job.ItemsCompleted++;
             Publish(job);
         }
@@ -1130,13 +1145,16 @@ internal sealed class FileManagerService : IAsyncDisposable
             throw new IOException("The upload destination does not have enough free space.");
 
         var destination = Path.Combine(job.Destination!, upload.Name);
-        var replaceExisting = false;
-        if (File.Exists(destination) || Directory.Exists(destination))
+        var existing = DestinationStamp.Read(destination);
+        if (existing is not null)
         {
             var resolution = await ResolveConflictAsync(job, Path.GetFileName(destination)).ConfigureAwait(false);
             if (resolution == "cancel") throw new OperationCanceledException(job.Cancellation.Token);
-            if (resolution == "keep-both") destination = CreateKeepBothPath(destination);
-            else replaceExisting = true;
+            if (resolution == "keep-both")
+            {
+                destination = CreateKeepBothPath(destination);
+                existing = null;
+            }
         }
         job.CurrentName = Path.GetFileName(destination);
         Publish(job);
@@ -1167,7 +1185,7 @@ internal sealed class FileManagerService : IAsyncDisposable
             await AwaitReadyAsync(job).ConfigureAwait(false);
             if (!UploadDestinationMatches(job.OwnerClientId, job.Destination!, upload, temporary))
                 throw new IOException("The upload destination changed before commit.");
-            ExecuteAuthorized(job, () => CommitPreparedPath(job, temporary, destination, directory: false, allowReplacement: replaceExisting));
+            ExecuteAuthorized(job, () => CommitPreparedPath(job, temporary, destination, directory: false, existing));
             job.ItemsCompleted = 1;
         }
         finally
@@ -1177,107 +1195,126 @@ internal sealed class FileManagerService : IAsyncDisposable
         }
     }
 
-    private async Task<bool> CopyEntryAsync(FileJob job, string source, string destination)
+    private async Task CopyEntryAsync(FileJob job, string source, string destination, bool move)
     {
-        if (File.Exists(destination) || Directory.Exists(destination))
+        var existing = DestinationStamp.Read(destination);
+        if (existing is not null)
         {
             var resolution = await ResolveConflictAsync(job, Path.GetFileName(destination)).ConfigureAwait(false);
-            if (resolution == "skip") return false;
+            if (resolution == "skip") return;
             if (resolution == "cancel") throw new OperationCanceledException(job.Cancellation.Token);
             await AwaitReadyAsync(job).ConfigureAwait(false);
         }
-        if (Directory.Exists(source))
+        if (move && SameVolume(source, destination))
         {
-            if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("Reparse-point directories cannot be copied recursively.");
-            var temporaryDirectory = $"{destination}.voltura-air-{Guid.NewGuid():N}.part";
-            job.TemporaryPaths[temporaryDirectory] = 0;
-            if (!SaveJournalSnapshot())
-            {
-                job.TemporaryPaths.TryRemove(temporaryDirectory, out _);
-                throw new IOException("The partial-copy recovery journal could not be saved.");
-            }
-            ExecuteAuthorized(job, () => Directory.CreateDirectory(temporaryDirectory));
-            try
-            {
-                foreach (var child in Directory.EnumerateFileSystemEntries(source))
-                {
-                    await AwaitReadyAsync(job).ConfigureAwait(false);
-                    await CopyEntryAsync(job, child, Path.Combine(temporaryDirectory, Path.GetFileName(child))).ConfigureAwait(false);
-                }
-                ExecuteAuthorized(job, () =>
-                {
-                    Directory.SetLastWriteTimeUtc(temporaryDirectory, Directory.GetLastWriteTimeUtc(source));
-                    File.SetAttributes(temporaryDirectory, File.GetAttributes(source));
-                });
-                await AwaitReadyAsync(job).ConfigureAwait(false);
-                ExecuteAuthorized(job, () => CommitPreparedPath(job, temporaryDirectory, destination, directory: true));
-                return true;
-            }
-            finally
-            {
-                if (_deleteTemporary(temporaryDirectory)) job.TemporaryPaths.TryRemove(temporaryDirectory, out _);
-                QueueJournalWrite();
-            }
+            ExecuteAuthorized(job, () => CommitPreparedPath(job, source, destination, Directory.Exists(source), existing));
+            job.BytesCompleted += job.PreparedSizes.GetValueOrDefault(source);
+            return;
         }
-
-        var temporary = $"{destination}.voltura-air-{Guid.NewGuid():N}.part";
+        bool directory = Directory.Exists(source);
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".voltura-air-{Guid.NewGuid():N}.part");
         job.TemporaryPaths[temporary] = 0;
         if (!SaveJournalSnapshot())
         {
             job.TemporaryPaths.TryRemove(temporary, out _);
             throw new IOException("The partial-copy recovery journal could not be saved.");
         }
-        ExecuteAuthorized(job, () => Directory.CreateDirectory(Path.GetDirectoryName(destination)!));
         try
         {
-            const int bufferSize = 1024 * 1024;
-            await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            FileStream? output = null;
-            ExecuteAuthorized(job, () => output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan));
-            var outputStream = output ?? throw new IOException("The temporary file could not be opened.");
-            await using (outputStream)
-            {
-                var buffer = new byte[bufferSize];
-                int read;
-                while ((read = await input.ReadAsync(buffer, job.Cancellation.Token).ConfigureAwait(false)) > 0)
-                {
-                    await AwaitReadyAsync(job).ConfigureAwait(false);
-                    await outputStream.WriteAsync(buffer.AsMemory(0, read), job.Cancellation.Token).ConfigureAwait(false);
-                    job.BytesCompleted += read;
-                    Publish(job);
-                }
-                await outputStream.FlushAsync(job.Cancellation.Token).ConfigureAwait(false);
-            }
+            // The journal owns the entire staged tree until its single final rename.
+            using var buffer = MemoryPool<byte>.Shared.Rent(1024 * 1024);
+            await CopyToStagingAsync(job, source, temporary, buffer.Memory).ConfigureAwait(false);
             await AwaitReadyAsync(job).ConfigureAwait(false);
-            ExecuteAuthorized(job, () => CommitPreparedPath(job, temporary, destination, directory: false));
-            ExecuteAuthorized(job, () =>
-            {
-                File.SetLastWriteTimeUtc(destination, File.GetLastWriteTimeUtc(source));
-                File.SetAttributes(destination, File.GetAttributes(source));
-            });
-            return true;
+            ExecuteAuthorized(job, () => CommitPreparedPath(job, temporary, destination, directory, existing));
         }
         finally
         {
             if (_deleteTemporary(temporary)) job.TemporaryPaths.TryRemove(temporary, out _);
             QueueJournalWrite();
         }
+        if (move) await RemoveCopiedSourceAsync(job, source, destination).ConfigureAwait(false);
+    }
+
+    private async Task CopyToStagingAsync(FileJob job, string source, string staged, Memory<byte> buffer)
+    {
+        await AwaitReadyAsync(job).ConfigureAwait(false);
+        var attributes = File.GetAttributes(source);
+        if (attributes.HasFlag(FileAttributes.Directory))
+        {
+            if (attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Reparse-point directories cannot be copied recursively.");
+            ExecuteAuthorized(job, () => Directory.CreateDirectory(staged));
+            foreach (var child in Directory.EnumerateFileSystemEntries(source))
+                await CopyToStagingAsync(job, child, Path.Combine(staged, Path.GetFileName(child)), buffer).ConfigureAwait(false);
+        }
+        else
+        {
+            const FileOptions options = FileOptions.Asynchronous | FileOptions.SequentialScan;
+            await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1, options);
+            FileStream? output = null;
+            ExecuteAuthorized(job, () => output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, options));
+            await using var outputStream = output ?? throw new IOException("The temporary file could not be opened.");
+            int read;
+            while ((read = await input.ReadAsync(buffer, job.Cancellation.Token).ConfigureAwait(false)) > 0)
+            {
+                await AwaitReadyAsync(job).ConfigureAwait(false);
+                await outputStream.WriteAsync(buffer[..read], job.Cancellation.Token).ConfigureAwait(false);
+                job.BytesCompleted += read;
+                Publish(job);
+            }
+            await outputStream.FlushAsync(job.Cancellation.Token).ConfigureAwait(false);
+        }
+        ExecuteAuthorized(job, () =>
+        {
+            if (attributes.HasFlag(FileAttributes.Directory))
+                Directory.SetLastWriteTimeUtc(staged, Directory.GetLastWriteTimeUtc(source));
+            else
+                File.SetLastWriteTimeUtc(staged, File.GetLastWriteTimeUtc(source));
+            File.SetAttributes(staged, attributes);
+        });
+    }
+
+    private async Task RemoveCopiedSourceAsync(FileJob job, string source, string destination)
+    {
+        await AwaitReadyAsync(job).ConfigureAwait(false);
+        FileAttributes sourceAttributes = File.GetAttributes(source);
+        if (((sourceAttributes | File.GetAttributes(destination)) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("The moved path changed.");
+        if (sourceAttributes.HasFlag(FileAttributes.Directory))
+        {
+            foreach (string child in Directory.EnumerateFileSystemEntries(source))
+                await RemoveCopiedSourceAsync(job, child, Path.Combine(destination, Path.GetFileName(child))).ConfigureAwait(false);
+            ExecuteAuthorized(job, () => Directory.Delete(source, recursive: false));
+        }
+        else
+        {
+            FileMoveCleanup.RemoveVerifiedCopy(source, destination,
+                remove => ExecuteAuthorized(job, remove), job.Cancellation.Token);
+        }
     }
 
     private async Task<string> ResolveConflictAsync(FileJob job, string displayName)
     {
         if (job.ApplyAllResolution is { } remembered) return remembered;
-        job.State = FileJobState.NeedsAttention;
         job.ConflictName = displayName;
         job.Conflict = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Publish(job);
-        var result = await job.Conflict.Task.WaitAsync(job.Cancellation.Token).ConfigureAwait(false);
-        job.Conflict = null;
-        job.ConflictName = null;
+        job.State = FileJobState.NeedsAttention;
+        (string Resolution, bool ApplyToAll) choice;
+        try
+        {
+            Publish(job);
+            choice = await job.Conflict.Task.WaitAsync(job.Cancellation.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            job.Conflict = null;
+            job.ConflictName = null;
+        }
+        // A duplicate reply cannot change the choice for subsequent items.
+        if (choice.ApplyToAll) job.ApplyAllResolution = choice.Resolution;
         job.State = FileJobState.Running;
         Publish(job);
-        return result;
+        return choice.Resolution;
     }
 
     private async Task AwaitReadyAsync(FileJob job)
@@ -1286,7 +1323,6 @@ internal sealed class FileManagerService : IAsyncDisposable
         await job.PauseGate.WaitAsync(job.Cancellation.Token).ConfigureAwait(false);
         job.Cancellation.Token.ThrowIfCancellationRequested();
         ThrowIfAuthorizationRevoked(job);
-        if (job.State == FileJobState.Paused) job.State = job.ResumeState;
     }
 
     private ClientAuthorizationState GetAuthorizationState(string clientId) =>
@@ -1325,11 +1361,8 @@ internal sealed class FileManagerService : IAsyncDisposable
         }
     }
 
-    private void Publish(FileJob job)
-    {
-        QueueJournalWrite();
-        JobChanged?.Invoke(this, job.OwnerClientId);
-    }
+    // Only membership and recovery paths are persisted. Progress is transient.
+    private void Publish(FileJob job) => JobChanged?.Invoke(this, job.OwnerClientId);
 
     private void QueueJournalWrite() => _journalUpdates.Writer.TryWrite(true);
 
@@ -1346,41 +1379,33 @@ internal sealed class FileManagerService : IAsyncDisposable
 
     private bool SaveJournalSnapshot()
     {
+        lock (_journalGate) return SaveJournalSnapshotLocked();
+    }
+
+    private static FileJobJournalEntry JournalEntry(FileJob job) => new(
+        job.Id,
+        job.OwnerClientId,
+        job.Operation,
+        [.. job.TemporaryPaths.Keys],
+        [.. job.BackupPaths.Select(pair => new FileJobBackupEntry(pair.Value, pair.Key))]);
+
+    private bool SaveJournalSnapshotLocked()
+    {
         var active = _jobs.Values
             .Where(job => !IsTerminalJob(job.State) || !job.TemporaryPaths.IsEmpty || !job.BackupPaths.IsEmpty)
-            .Select(job => new FileJobJournalEntry(
-                job.Id,
-                job.OwnerClientId,
-                job.Operation,
-                [.. job.TemporaryPaths.Keys],
-                [.. job.BackupPaths.Select(pair => new FileJobBackupEntry(pair.Value, pair.Key))]))
-            .ToArray();
-        lock (_journalGate) return _journal.Save([.. active, .. _unresolvedRecoveryEntries]);
+            .Select(JournalEntry);
+        return _journal.Save([.. active, .. _unresolvedRecoveryEntries]);
     }
 
     private bool TryDetachRecoveryArtifacts(FileJob job)
     {
         if (job.TemporaryPaths.IsEmpty && job.BackupPaths.IsEmpty) return true;
-        var detached = new FileJobJournalEntry(
-            job.Id,
-            job.OwnerClientId,
-            job.Operation,
-            [.. job.TemporaryPaths.Keys],
-            [.. job.BackupPaths.Select(pair => new FileJobBackupEntry(pair.Value, pair.Key))]);
         lock (_journalGate)
         {
-            var unresolved = _unresolvedRecoveryEntries.Append(detached).ToArray();
-            var active = _jobs.Values
-                .Where(candidate => candidate.Id != job.Id && (!IsTerminalJob(candidate.State) || !candidate.TemporaryPaths.IsEmpty || !candidate.BackupPaths.IsEmpty))
-                .Select(candidate => new FileJobJournalEntry(
-                    candidate.Id,
-                    candidate.OwnerClientId,
-                    candidate.Operation,
-                    [.. candidate.TemporaryPaths.Keys],
-                    [.. candidate.BackupPaths.Select(pair => new FileJobBackupEntry(pair.Value, pair.Key))]))
-                .ToArray();
-            if (!_journal.Save([.. active, .. unresolved])) return false;
-            _unresolvedRecoveryEntries = unresolved;
+            // The job is still registered until dismissal succeeds. Persist its
+            // artifacts once, then transfer ownership without changing the snapshot.
+            if (!SaveJournalSnapshotLocked()) return false;
+            _unresolvedRecoveryEntries = [.. _unresolvedRecoveryEntries, JournalEntry(job)];
             job.TemporaryPaths.Clear();
             job.BackupPaths.Clear();
             return true;
@@ -1400,7 +1425,7 @@ internal sealed class FileManagerService : IAsyncDisposable
                 {
                     if (!File.Exists(backup.BackupPath) && !Directory.Exists(backup.BackupPath)) continue;
                     if (File.Exists(backup.DestinationPath) || Directory.Exists(backup.DestinationPath))
-                        DeleteExisting(backup.DestinationPath);
+                        _movePath(backup.DestinationPath, CreateKeepBothPath(backup.DestinationPath), Directory.Exists(backup.DestinationPath));
                     _movePath(backup.BackupPath, backup.DestinationPath, Directory.Exists(backup.BackupPath));
                 }
                 catch (Exception ex) when (IsFileBoundaryFailure(ex)) { unresolvedBackups.Add(backup); }
@@ -1431,13 +1456,14 @@ internal sealed class FileManagerService : IAsyncDisposable
         var speed = elapsed > 0.5 ? job.BytesCompleted / elapsed : (double?)null;
         var remaining = Math.Max(0, job.BytesTotal - job.BytesCompleted);
         var eta = speed is > 0 ? (int?)Math.Ceiling(remaining / speed.Value) : null;
-        var position = job.State == FileJobState.Queued
+        var state = job.State;
+        var position = state == FileJobState.Queued
             ? _jobs.Values.Count(candidate => candidate.State == FileJobState.Queued && candidate.Sequence <= job.Sequence)
             : 0;
         return new FileJobSnapshot(
             job.Id,
             job.Operation,
-            ToProtocol(job.State),
+            ToProtocol(state),
             position,
             job.ItemsCompleted,
             job.ItemsTotal,
@@ -1448,9 +1474,9 @@ internal sealed class FileManagerService : IAsyncDisposable
             job.CurrentName,
             job.Message,
             job.ConflictName,
-            job.Upload is null && job.State is (FileJobState.Running or FileJobState.Preparing),
-            job.Upload is null && job.State == FileJobState.Paused,
-            job.State is not (FileJobState.Completed or FileJobState.Failed or FileJobState.Canceled));
+            job.Upload is null && state is (FileJobState.Running or FileJobState.Preparing),
+            job.Upload is null && state == FileJobState.Paused,
+            state is not (FileJobState.Completed or FileJobState.Failed or FileJobState.Canceled));
     }
 
     private static string ToProtocol(FileJobState state) => state switch
@@ -1568,17 +1594,13 @@ internal sealed class FileManagerService : IAsyncDisposable
         panel.Continuations.Clear();
     }
 
-    private static FileManagerPanelPage BuildPage(ClientSession session, PanelState panel, int offset)
+    // Leave room for the operation envelope, session ID and continuation.
+    private const int PageBudget = WebSocketTransport.MaxMessageBytes - 2048;
+
+    private static FileManagerPanelPage BuildPage(ClientSession session, PanelState panel, int offset, int budget = PageBudget)
     {
-        var next = offset + FileManagerProtocol.PageSize;
-        string? continuation = null;
-        if (next < panel.Entries.Count)
-        {
-            continuation = Guid.NewGuid().ToString("N");
-            panel.Continuations[continuation] = next;
-        }
         var drive = session.Targets.FirstOrDefault(pair => panel.Path.StartsWith(pair.Value, StringComparison.OrdinalIgnoreCase) && pair.Key.StartsWith("drive-", StringComparison.Ordinal)).Key;
-        return new FileManagerPanelPage(
+        var page = new FileManagerPanelPage(
             panel.Name,
             panel.Revision,
             panel.Path,
@@ -1587,8 +1609,34 @@ internal sealed class FileManagerService : IAsyncDisposable
             panel.SortBy,
             panel.Descending,
             panel.Entries.Count,
-            [.. panel.Entries.Skip(offset).Take(FileManagerProtocol.PageSize).Select(entry => entry.Value)],
-            continuation);
+            [],
+            null);
+        int remaining = budget - JsonSerializer.SerializeToUtf8Bytes(page, JsonOptions.Wire).Length;
+        int next = offset;
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+        while (next < panel.Entries.Count && next - offset < FileManagerProtocol.PageSize)
+        {
+            buffer.ResetWrittenCount();
+            writer.Reset(buffer);
+            JsonSerializer.Serialize(writer, panel.Entries[next].Value, JsonOptions.Wire);
+            remaining -= buffer.WrittenCount + 1;
+            if (remaining < 0) break;
+            next++;
+        }
+        if (next == offset && (next < panel.Entries.Count || remaining < 0))
+            throw new IOException("The folder information exceeds the message limit.");
+        string? continuation = null;
+        if (next < panel.Entries.Count)
+        {
+            continuation = Guid.NewGuid().ToString("N");
+            panel.Continuations[continuation] = next;
+        }
+        return page with
+        {
+            Entries = [.. panel.Entries.Skip(offset).Take(next - offset).Select(entry => entry.Value)],
+            Continuation = continuation
+        };
     }
 
     private static void AddTargets(ClientSession session)
@@ -1776,15 +1824,14 @@ internal sealed class FileManagerService : IAsyncDisposable
 
     private bool IsRecoveryArtifact(string path)
     {
-        if (_jobs.Values.Any(job =>
-                job.TemporaryPaths.Keys.Any(candidate => string.Equals(candidate, path, StringComparison.OrdinalIgnoreCase)) ||
-                job.BackupPaths.Keys.Any(candidate => string.Equals(candidate, path, StringComparison.OrdinalIgnoreCase))))
+        if (Path.GetFileName(path.AsSpan()).StartsWith(".voltura-air-", StringComparison.OrdinalIgnoreCase) &&
+            _jobs.Values.Any(job => job.TemporaryPaths.ContainsKey(path) || job.BackupPaths.ContainsKey(path)))
         {
             return true;
         }
         lock (_journalGate)
         {
-            return _unresolvedRecoveryEntries.Any(entry =>
+            return _unresolvedRecoveryEntries.Length != 0 && _unresolvedRecoveryEntries.Any(entry =>
                 entry.TemporaryPaths.Any(candidate => string.Equals(candidate, path, StringComparison.OrdinalIgnoreCase)) ||
                 (entry.Backups ?? []).Any(candidate => string.Equals(candidate.BackupPath, path, StringComparison.OrdinalIgnoreCase)));
         }
@@ -1822,7 +1869,7 @@ internal sealed class FileManagerService : IAsyncDisposable
 
     private void CommitCaseOnlyRename(FileJob job, string source, string destination, bool directory)
     {
-        var temporary = $"{source}.voltura-air-{Guid.NewGuid():N}.rename";
+        var temporary = Path.Combine(Path.GetDirectoryName(source)!, $".voltura-air-{Guid.NewGuid():N}.rename");
         var sourceMoved = false;
         var recoveryResolved = false;
         job.BackupPaths[temporary] = source;
@@ -1872,17 +1919,27 @@ internal sealed class FileManagerService : IAsyncDisposable
         }
     }
 
-    private void CommitPreparedPath(FileJob job, string source, string destination, bool directory, bool allowReplacement = true)
+    private readonly record struct DestinationStamp(FileAttributes Attributes, DateTime Created, DateTime Written, long Length)
     {
-        if (!File.Exists(destination) && !Directory.Exists(destination))
+        public static DestinationStamp? Read(string path)
+        {
+            FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            if (!info.Exists) return null;
+            return new(info.Attributes, info.CreationTimeUtc, info.LastWriteTimeUtc, info is FileInfo file ? file.Length : 0);
+        }
+    }
+
+    private void CommitPreparedPath(FileJob job, string source, string destination, bool directory, DestinationStamp? existing)
+    {
+        if (existing is null)
         {
             _movePath(source, destination, directory);
             return;
         }
-        if (!allowReplacement) throw new IOException("The destination changed before commit.");
+        if (DestinationStamp.Read(destination) != existing) throw new IOException("The destination changed before commit.");
 
         var backup = Path.Combine(Path.GetDirectoryName(destination) ?? throw new IOException("The replacement destination is unavailable."), $".voltura-air-{Guid.NewGuid():N}.backup");
-        var destinationIsDirectory = Directory.Exists(destination);
+        var destinationIsDirectory = existing.Value.Attributes.HasFlag(FileAttributes.Directory);
         job.BackupPaths[backup] = destination;
         if (!SaveJournalSnapshot())
         {
@@ -1901,6 +1958,7 @@ internal sealed class FileManagerService : IAsyncDisposable
         }
         try
         {
+            if (DestinationStamp.Read(backup) != existing) throw new IOException("The destination changed during commit.");
             _movePath(source, destination, directory);
         }
         catch
@@ -1913,7 +1971,23 @@ internal sealed class FileManagerService : IAsyncDisposable
 
         try
         {
-            DeleteExisting(backup);
+            if (destinationIsDirectory)
+            {
+                // A recursive delete can fail after destroying part of the backup.
+                // Durably retire rollback before allowing any such cleanup.
+                lock (_journalGate)
+                {
+                    job.TemporaryPaths[backup] = 0;
+                    job.BackupPaths.TryRemove(backup, out _);
+                    if (!SaveJournalSnapshotLocked())
+                    {
+                        job.BackupPaths[backup] = destination;
+                        job.TemporaryPaths.TryRemove(backup, out _);
+                        throw new IOException("The replacement commit could not be recorded.");
+                    }
+                }
+            }
+            else File.Delete(backup);
         }
         catch
         {
@@ -1923,6 +1997,7 @@ internal sealed class FileManagerService : IAsyncDisposable
             QueueJournalWrite();
             throw;
         }
+        if (destinationIsDirectory && _deleteTemporary(backup)) job.TemporaryPaths.TryRemove(backup, out _);
         job.BackupPaths.TryRemove(backup, out _);
         QueueJournalWrite();
     }
@@ -1943,8 +2018,6 @@ internal sealed class FileManagerService : IAsyncDisposable
             !stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) &&
             !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) && stem[3] is >= '1' and <= '9');
     }
-    private static void DeleteExisting(string path) { if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path); }
-    private static void DeleteSource(string path) { if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path); }
     private static bool IsAccessDenied(Exception ex) =>
         ex is UnauthorizedAccessException or SecurityException || ex.HResult == unchecked((int)0x80070005);
     private static bool IsFileBoundaryFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException;

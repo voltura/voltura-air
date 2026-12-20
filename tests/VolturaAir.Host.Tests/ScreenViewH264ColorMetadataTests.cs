@@ -21,8 +21,7 @@ public sealed class ScreenViewH264ColorMetadataTests
         byte[] result = ScreenViewH264ColorMetadata.Apply([.. Sequence, .. other]);
         Assert.Equal(other, result[^other.Length..]);
         Assert.Equal(result, ScreenViewH264ColorMetadata.Apply(result));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(result, 7));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(result, 5));
+        Assert.Equal((true, true, true), ScreenViewHardwareH264Encoder.InspectAnnexB(result));
         Assert.True(result.Length > Sequence.Length + other.Length);
     }
 

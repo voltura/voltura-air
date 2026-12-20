@@ -418,7 +418,8 @@ describe("Worker route isolation", () => {
       });
       const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
-        const payload = new TextEncoder().encode("valid message");
+        const payload = new TextEncoder().encode("valid message 界");
+        healthy.bufferedAmount = maximumBufferedBytes - payload.byteLength;
         await expect(
           room.webSocketMessage(
             host as unknown as WebSocket,
@@ -433,6 +434,15 @@ describe("Worker route isolation", () => {
         );
         expect(healthy.sent).toHaveLength(1);
         expect(healthy.readyState).toBe(TestSocket.OPEN);
+        if (kind === relayEnvelopeKind.text) expect(healthy.sent[0]).toBe("valid message 界");
+        healthy.bufferedAmount++;
+        await room.webSocketMessage(
+          host as unknown as WebSocket,
+          Uint8Array.from(encodeEnvelope(healthySession, payload, kind)).buffer,
+        );
+        expect(healthy.sent).toHaveLength(1);
+        expect(healthy.closeCode).toBe(relayClose.overloaded);
+        expect(host.readyState).toBe(TestSocket.OPEN);
       } finally {
         errorLog.mockRestore();
       }

@@ -55,9 +55,10 @@ import {
   getPcDisconnectedMessage,
   getPcUnavailableMessage,
   normalizeAudioState,
-  parseRejectedCustomScreenGetResult,
-  parseServerMessage,
+  rejectedCustomScreenResultFor,
+  isServerMessage,
 } from "./connectionProtocol";
+import { decodeServerFrame, lazyServerFrameHandler, type ServerFrame } from "./serverFrame";
 import { requestHostState, trySendClientMessage } from "./connectionSocketMessages";
 import { recordConnectionFailure, type ConnectionFailureTrigger } from "./connectionDiagnostics";
 import type { ConnectionError, ConnectionState, PairingAttempt } from "./connectionTypes";
@@ -115,22 +116,6 @@ const maxPendingRelayMessages = 64;
 
 export function getConnectionTimeoutMs(transportMode: PcProfile["transportMode"]): number {
   return transportMode === "relay" ? relayConnectionTimeoutMs : directConnectionTimeoutMs;
-}
-
-export function getLazyProtocolMessageType(messageData: unknown): string | null {
-  if (typeof messageData !== "string") {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(messageData);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null;
-    }
-    const type = (parsed as Record<string, unknown>).type;
-    return typeof type === "string" ? type : null;
-  } catch {
-    return null;
-  }
 }
 
 interface ConnectionSocketLifecycleOptions {
@@ -827,102 +812,88 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           handleSocketMessage(messageData);
         }
 
-        let pendingFileTransferMessages = Promise.resolve();
-        let pendingTerminalMessages = Promise.resolve();
-        let pendingAiAssistantMessages = Promise.resolve();
-        let pendingAppsMessages = Promise.resolve();
-        function reportProtocolLoadFailure(message: string, code: string) {
-          if (isCurrentSocket()) {
-            markUnavailable(ws, message, code);
+        function receivedHostUpdate() {
+          // A stream of updates can keep arriving while the host waits for
+          // traffic from the phone. Keep its next outbound check on schedule.
+          const needsCheck = healthCheckDueAt === undefined;
+          touchHealthy();
+          if (needsCheck) {
+            scheduleHealthCheck(ws);
           }
         }
+
+        function lazyMessages<T>(
+          load: () => Promise<(frame: ServerFrame) => T | null>,
+          publish: (response: T) => void,
+          message: string,
+          code: string,
+        ) {
+          return lazyServerFrameHandler(
+            load,
+            () => isCurrentSocket() && authenticatedSocketRef.current === ws,
+            (response) => {
+              receivedHostUpdate();
+              publish(response);
+            },
+            () => markUnavailable(ws, message, code),
+          );
+        }
+        const fileTransfer = lazyMessages(
+          async () => (await import("./fileTransferServerProtocol")).validateFileTransferServerMessage,
+          completeFileManagerMessage,
+          "The file transfer protocol could not be loaded. Retrying...",
+          "VAIR-FILE-TRANSFER-PROTOCOL",
+        );
+        const terminal = lazyMessages(
+          async () => (await import("./terminalServerProtocol")).validateTerminalServerMessage,
+          publishTerminalResult,
+          "The Terminal protocol could not be loaded. Retrying...",
+          "VAIR-TERMINAL-PROTOCOL",
+        );
+        const assistant = lazyMessages(
+          async () => (await import("./aiAssistantServerProtocol")).validateAiAssistantServerMessage,
+          publishAiAssistantResult,
+          "The AI Assistant protocol could not be loaded. Retrying...",
+          "VAIR-AI-ASSISTANT-PROTOCOL",
+        );
+        const apps = lazyMessages(
+          async () => (await import("./appsServerProtocol")).validateAppsServerMessage,
+          publishAppsResult,
+          "The Apps protocol could not be loaded. Retrying...",
+          "VAIR-APPS-PROTOCOL",
+        );
         function handleSocketMessage(messageData: unknown) {
-          const response = parseServerMessage(messageData);
-          if (response) {
-            handleValidatedSocketMessage(response);
+          const frame = decodeServerFrame(messageData);
+          if (!frame) {
+            return;
+          }
+          if (isServerMessage(frame.value)) {
+            handleValidatedSocketMessage(frame.value);
             return;
           }
           if (authenticatedSocketRef.current !== ws) {
             return;
           }
-          const lazyMessageType = getLazyProtocolMessageType(messageData);
-          if (lazyMessageType?.startsWith("file.transfer.")) {
-            pendingFileTransferMessages = pendingFileTransferMessages
-              .then(async () => {
-                const { parseFileTransferServerMessage } =
-                  await import("./fileTransferServerProtocol");
-                const transferResponse = parseFileTransferServerMessage(messageData);
-                if (transferResponse && isCurrentSocket()) {
-                  handleValidatedSocketMessage(transferResponse);
-                }
-              })
-              .catch(() =>
-                reportProtocolLoadFailure(
-                  "The file transfer protocol could not be loaded. Retrying...",
-                  "VAIR-FILE-TRANSFER-PROTOCOL",
-                ),
-              );
+          if (frame.type.startsWith("file.transfer.")) {
+            void fileTransfer(frame);
             return;
           }
-          if (lazyMessageType?.startsWith("terminal.")) {
-            pendingTerminalMessages = pendingTerminalMessages
-              .then(async () => {
-                const { parseTerminalServerMessage } = await import("./terminalServerProtocol");
-                const terminalResponse = parseTerminalServerMessage(messageData);
-                if (terminalResponse && isCurrentSocket()) {
-                  touchHealthy();
-                  publishTerminalResult(terminalResponse);
-                  scheduleHealthCheck(ws);
-                }
-              })
-              .catch(() =>
-                reportProtocolLoadFailure(
-                  "The Terminal protocol could not be loaded. Retrying...",
-                  "VAIR-TERMINAL-PROTOCOL",
-                ),
-              );
+          if (frame.type.startsWith("terminal.")) {
+            void terminal(frame);
             return;
           }
-          if (lazyMessageType?.startsWith("ai.assistant.")) {
-            pendingAiAssistantMessages = pendingAiAssistantMessages
-              .then(async () => {
-                const { parseAiAssistantServerMessage } =
-                  await import("./aiAssistantServerProtocol");
-                const assistantResponse = parseAiAssistantServerMessage(messageData);
-                if (assistantResponse && isCurrentSocket()) {
-                  touchHealthy();
-                  publishAiAssistantResult(assistantResponse);
-                  scheduleHealthCheck(ws);
-                }
-              })
-              .catch(() =>
-                reportProtocolLoadFailure(
-                  "The AI Assistant protocol could not be loaded. Retrying...",
-                  "VAIR-AI-ASSISTANT-PROTOCOL",
-                ),
-              );
+          if (frame.type.startsWith("ai.assistant.")) {
+            void assistant(frame);
             return;
           }
-          if (lazyMessageType?.startsWith("apps.")) {
-            pendingAppsMessages = pendingAppsMessages
-              .then(async () => {
-                const { parseAppsServerMessage } = await import("./appsServerProtocol");
-                const appsResponse = parseAppsServerMessage(messageData);
-                if (appsResponse && isCurrentSocket()) {
-                  touchHealthy();
-                  publishAppsResult(appsResponse);
-                  scheduleHealthCheck(ws);
-                }
-              })
-              .catch(() =>
-                reportProtocolLoadFailure(
-                  "The Apps protocol could not be loaded. Retrying...",
-                  "VAIR-APPS-PROTOCOL",
-                ),
-              );
+          if (frame.type.startsWith("apps.")) {
+            void apps(frame);
             return;
           }
-          const rejectedCustomScreenResult = parseRejectedCustomScreenGetResult(messageData);
+          if (frame.type !== "custom.screen.get.result") {
+            return;
+          }
+          const rejectedCustomScreenResult = rejectedCustomScreenResultFor(frame.value);
           if (rejectedCustomScreenResult) {
             touchHealthy();
             rejectCustomScreenGet(rejectedCustomScreenResult.operationId);
@@ -1118,8 +1089,7 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           }
 
           if (response.type === "status") {
-            const healthProbePending = healthDeadlineTimer !== undefined;
-            touchHealthy();
+            receivedHostUpdate();
             if (response.pcName && !screenshotMode) {
               setPairedPcs((current) => applyPcNameFromHost(current, pc.id, response.pcName ?? ""));
             }
@@ -1142,9 +1112,6 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
             setMessage(
               `Connected to ${getDisplayPcName(currentPc(), response.pcName ?? "", screenshotMode)}`,
             );
-            if (healthProbePending) {
-              scheduleHealthCheck(ws);
-            }
             return;
           }
 
@@ -1361,9 +1328,8 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           }
 
           if (response.type.startsWith("file.")) {
-            touchHealthy();
+            receivedHostUpdate();
             completeFileManagerMessage(response as FileManagerServerMessage);
-            scheduleHealthCheck(ws);
             return;
           }
 

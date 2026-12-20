@@ -304,33 +304,6 @@ public sealed class CustomScreenService
         }
     }
 
-    public bool TryMove(string screenId, int direction, out string error)
-    {
-        lock (_gate)
-        {
-            var index = _screens.FindIndex(screen => string.Equals(screen.Id, screenId, StringComparison.Ordinal));
-            var target = index + Math.Sign(direction);
-            if (index < 0 || target < 0 || target >= _screens.Count)
-            {
-                error = string.Empty;
-                return index >= 0;
-            }
-
-            var next = _screens.ToList();
-            (next[index], next[target]) = (next[target], next[index]);
-            if (!_store.TrySave(next, out error))
-            {
-                return false;
-            }
-
-            _screens = next;
-            _catalogRevision = NewRevision();
-        }
-
-        Changed?.Invoke(this, EventArgs.Empty);
-        return true;
-    }
-
     public bool TryReorder(
         string screenId,
         string targetScreenId,

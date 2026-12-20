@@ -156,13 +156,7 @@ async function clearStartupOutputs() {
 
 async function generateWebAssets() {
   const full = await renderSquare(512, { scale: tightArtworkScale });
-  await writeSvg(createEmbeddedSvg(full.png), [
-    "apps/mobile-web/public/icon.svg",
-    "apps/public-site/assets/voltura-air-icon.svg",
-  ]);
-
-  const cropped = await renderSquare(512, { scale: tightArtworkScale });
-  await writeSvg(createEmbeddedSvg(cropped.png), ["apps/mobile-web/public/favicon.svg"]);
+  await writeSvg(createEmbeddedSvg(full.png), ["apps/public-site/assets/voltura-air-icon.svg"]);
 
   for (const size of [16, 32]) {
     const artwork = await renderSquare(size, { scale: tightArtworkScale });
@@ -183,7 +177,7 @@ async function generateWebAssets() {
   ]);
 
   for (const size of [192, 512]) {
-    const anyIcon = await renderSquare(size, { scale: tightArtworkScale });
+    const anyIcon = size === 512 ? full : await renderSquare(size, { scale: tightArtworkScale });
     await writePng(anyIcon, size, size, [`apps/mobile-web/public/icons/icon-${size}.png`]);
 
     const maskableIcon = await renderSquare(size, {

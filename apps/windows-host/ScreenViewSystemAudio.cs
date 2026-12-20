@@ -1,13 +1,14 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Concentus;
-using Concentus.Enums;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace VolturaAir.Host;
 
-internal readonly record struct ScreenViewEncodedAudioFrame(byte[] Bytes, uint RtpTimestamp);
+// The synchronous sender borrows only the encoded slice until it returns.
+internal delegate bool ScreenViewAudioSender(ReadOnlySpan<byte> packet, uint rtpTimestamp);
 
 internal readonly record struct ScreenViewAudioAvailability(bool Available, string Code, string Message);
 
@@ -20,7 +21,7 @@ internal enum ScreenViewAudioRunEnd
 internal interface IScreenViewSystemAudioCapture : IAsyncDisposable
 {
     Task RunAsync(
-        Func<ScreenViewEncodedAudioFrame, bool> send,
+        ScreenViewAudioSender send,
         Action<ScreenViewAudioAvailability> reportAvailability,
         Func<ScreenViewSoundQuality> getSoundQuality,
         CancellationToken cancellationToken);
@@ -43,7 +44,7 @@ internal sealed class UnavailableScreenViewSystemAudioCaptureFactory : IScreenVi
     private sealed class UnavailableScreenViewSystemAudioCapture : IScreenViewSystemAudioCapture
     {
         public async Task RunAsync(
-            Func<ScreenViewEncodedAudioFrame, bool> send,
+            ScreenViewAudioSender send,
             Action<ScreenViewAudioAvailability> reportAvailability,
             Func<ScreenViewSoundQuality> getSoundQuality,
             CancellationToken cancellationToken)
@@ -60,8 +61,8 @@ internal sealed class UnavailableScreenViewSystemAudioCaptureFactory : IScreenVi
 
 internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCapture
 {
-    internal const int SampleRate = 48_000;
-    internal const int Channels = 2;
+    internal const int SampleRate = OpusCodecs.SampleRate;
+    internal const int Channels = OpusCodecs.Channels;
     internal const int FrameSamples = 960;
     internal const int TransportAllowance = 128_000;
     private const int SampleBytes = Channels * sizeof(short);
@@ -69,7 +70,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
     private const int MaximumQueuedFrames = 5;
     private const int MaximumOpusPacketBytes = 1275;
     private const int CaptureGapTolerance = FrameSamples;
-    private static readonly ReadOnlyMemory<byte> Silence = new byte[FrameBytes * MaximumQueuedFrames];
+    private static readonly byte[] Silence = new byte[FrameBytes * MaximumQueuedFrames];
     private readonly Channel<bool> _defaultDeviceChanges = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
     private readonly AudioFrameClock _frameClock = new();
@@ -88,17 +89,42 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         if (length == 0) return null;
 
         int discarded = alignedLength - length;
-        ReadOnlyMemory<byte> bytes = (flags & AudioClientBufferFlags.Silent) != 0
-            ? Silence[..length]
-            : data.Slice(discarded, length).ToArray();
+        ReadOnlySpan<byte> retained = data.Slice(discarded, length);
+        bool silent = (flags & AudioClientBufferFlags.Silent) != 0 || !retained.ContainsAnyExcept((byte)0);
         long? timestamp = qpcPosition >= 0 && (flags & AudioClientBufferFlags.TimestampError) == 0
             ? TimestampFromPosition(qpcPosition) + discarded / SampleBytes
             : null;
         bool discontinuity = discarded > 0 || (flags & AudioClientBufferFlags.DataDiscontinuity) != 0;
-        return new(bytes, timestamp, samplePosition + discarded / SampleBytes, discontinuity);
+        return new(retained, timestamp, samplePosition + discarded / SampleBytes, discontinuity, silent);
     }
 
-    internal sealed record AudioBlock(ReadOnlyMemory<byte> Bytes, long? Timestamp, long SamplePosition, bool Discontinuity);
+    internal sealed class AudioBlock : IDisposable
+    {
+        private byte[]? _buffer;
+        private readonly int _length;
+
+        internal AudioBlock(ReadOnlySpan<byte> data, long? timestamp, long samplePosition, bool discontinuity, bool silent = false)
+        {
+            Timestamp = timestamp;
+            SamplePosition = samplePosition;
+            Discontinuity = discontinuity;
+            _length = data.Length;
+            _buffer = silent ? Silence : ArrayPool<byte>.Shared.Rent(data.Length);
+            if (!silent) data.CopyTo(_buffer);
+        }
+
+        internal ReadOnlyMemory<byte> Bytes =>
+            (_buffer ?? throw new ObjectDisposedException(nameof(AudioBlock))).AsMemory(0, _length);
+        internal long? Timestamp { get; }
+        internal long SamplePosition { get; }
+        internal bool Discontinuity { get; }
+
+        public void Dispose()
+        {
+            byte[]? buffer = Interlocked.Exchange(ref _buffer, null);
+            if (buffer is not null && buffer != Silence) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
 
     // The same RTP track survives output-device changes, so each new run keeps this floor.
     internal sealed class AudioFrameClock
@@ -124,40 +150,30 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
             SingleWriter = true
-        });
+        }, static dropped => dropped.Dispose());
 
-    internal static IOpusEncoder CreateEncoder(ScreenViewSoundQuality soundQuality)
+    internal static void DiscardPendingAudio(ChannelReader<AudioBlock> reader)
     {
-        IOpusEncoder encoder = OpusCodecFactory.CreateEncoder(SampleRate, Channels, OpusApplication.OPUS_APPLICATION_AUDIO);
-        encoder.UseVBR = true;
-        encoder.UseConstrainedVBR = true;
-        ApplyEncodingProfile(encoder, soundQuality);
-        return encoder;
-    }
-
-    internal static void ApplyEncodingProfile(IOpusEncoder encoder, ScreenViewSoundQuality soundQuality)
-    {
-        ScreenViewSoundEncodingProfile profile = ScreenViewSoundQualityProfile.Encoding(soundQuality);
-        encoder.Bitrate = profile.Bitrate;
-        encoder.ForceChannels = profile.Channels;
+        while (reader.TryRead(out var block)) block.Dispose();
     }
 
     internal static async Task EncodeAsync(
         ChannelReader<AudioBlock> blocks,
         AudioFrameClock frameClock,
-        Func<ScreenViewEncodedAudioFrame, bool> send,
+        ScreenViewAudioSender send,
         Func<ScreenViewSoundQuality> getSoundQuality,
         CancellationToken cancellationToken)
     {
         ScreenViewSoundQuality appliedSoundQuality = getSoundQuality();
-        using IOpusEncoder encoder = CreateEncoder(appliedSoundQuality);
+        using IOpusEncoder encoder = OpusCodecs.CreateScreenEncoder(appliedSoundQuality);
         byte[] pending = new byte[FrameBytes];
         byte[] encodedPacket = new byte[MaximumOpusPacketBytes];
         int pendingLength = 0;
         long? expectedCaptureTimestamp = null;
         long? expectedSamplePosition = null;
-        await foreach (AudioBlock block in blocks.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (AudioBlock captured in blocks.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
+            using var block = captured;
             cancellationToken.ThrowIfCancellationRequested();
             // Count dropped PCM from the capture sample positions. Use QPC only for gaps in
             // the capture itself, comparing adjacent blocks so ordinary clock drift stays local.
@@ -205,23 +221,19 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
                 ScreenViewSoundQuality soundQuality = getSoundQuality();
                 if (soundQuality != appliedSoundQuality)
                 {
-                    ApplyEncodingProfile(encoder, soundQuality);
+                    OpusCodecs.ApplyScreenProfile(encoder, soundQuality);
                     appliedSoundQuality = soundQuality;
                 }
                 int encoded = encoder.Encode(MemoryMarshal.Cast<byte, short>(frame), FrameSamples, encodedPacket, MaximumOpusPacketBytes);
                 cancellationToken.ThrowIfCancellationRequested();
                 uint timestamp = frameClock.TakeFrame();
-                if (encoded > 0)
-                {
-                    byte[] packet = encodedPacket.AsSpan(0, encoded).ToArray();
-                    _ = send(new(packet, timestamp));
-                }
+                if (encoded > 0) _ = send(encodedPacket.AsSpan(0, encoded), timestamp);
             }
         }
     }
 
     public async Task RunAsync(
-        Func<ScreenViewEncodedAudioFrame, bool> send,
+        ScreenViewAudioSender send,
         Action<ScreenViewAudioAvailability> reportAvailability,
         Func<ScreenViewSoundQuality> getSoundQuality,
         CancellationToken cancellationToken)
@@ -275,7 +287,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
 
     private async Task<ScreenViewAudioRunEnd> RunCurrentDeviceAsync(
         MMDeviceEnumerator enumerator,
-        Func<ScreenViewEncodedAudioFrame, bool> send,
+        ScreenViewAudioSender send,
         Action<ScreenViewAudioAvailability> reportAvailability,
         Func<ScreenViewSoundQuality> getSoundQuality,
         bool recovered,
@@ -350,7 +362,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
             MMDevice endpoint,
             WasapiRecorder recorder,
             AudioFrameClock frameClock,
-            Func<ScreenViewEncodedAudioFrame, bool> send,
+            ScreenViewAudioSender send,
             Func<ScreenViewSoundQuality> getSoundQuality,
             CancellationToken cancellationToken)
         {
@@ -368,7 +380,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         public static async Task<CaptureRun> CreateAsync(
             MMDeviceEnumerator enumerator,
             AudioFrameClock frameClock,
-            Func<ScreenViewEncodedAudioFrame, bool> send,
+            ScreenViewAudioSender send,
             Func<ScreenViewSoundQuality> getSoundQuality,
             CancellationToken cancellationToken)
         {
@@ -415,10 +427,14 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
         private void OnDataAvailable(ReadOnlySpan<byte> data, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
         {
             _ = devicePosition;
-            AudioBlock? block = CopyAudioBlock(data, flags, qpcPosition, _samplePosition);
-            _samplePosition += data.Length / SampleBytes;
-            if (block is not null)
-                _blocks.Writer.TryWrite(block);
+            AudioBlock? block = null;
+            try
+            {
+                block = CopyAudioBlock(data, flags, qpcPosition, _samplePosition);
+                _samplePosition += data.Length / SampleBytes;
+                if (block is not null && _blocks.Writer.TryWrite(block)) block = null;
+            }
+            finally { block?.Dispose(); }
         }
 
         private void OnRecordingStopped(object? sender, StoppedEventArgs args) =>
@@ -435,6 +451,7 @@ internal sealed class ScreenViewSystemAudioCapture : IScreenViewSystemAudioCaptu
             catch (Exception exception) when (exception is not OutOfMemoryException) { }
             try { await Completion.ConfigureAwait(false); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { }
+            DiscardPendingAudio(_blocks.Reader);
             try { await _recorder.DisposeAsync().ConfigureAwait(false); }
             finally
             {

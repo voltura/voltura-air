@@ -78,9 +78,9 @@ public sealed class ScreenViewSettingsTests : IsolatedHostSettingsTest
         int bitrate,
         int channels)
     {
-        using var encoder = ScreenViewSystemAudioCapture.CreateEncoder(ScreenViewSoundQuality.High);
+        using var encoder = OpusCodecs.CreateScreenEncoder(ScreenViewSoundQuality.High);
 
-        ScreenViewSystemAudioCapture.ApplyEncodingProfile(encoder, initial);
+        OpusCodecs.ApplyScreenProfile(encoder, initial);
 
         Assert.Equal(bitrate, encoder.Bitrate);
         Assert.Equal(channels, encoder.ForceChannels);
@@ -88,10 +88,19 @@ public sealed class ScreenViewSettingsTests : IsolatedHostSettingsTest
         Assert.True(encoder.UseConstrainedVBR);
     }
 
-    [Fact]
-    public void SoundEncoderEmitsStereoMonoStereoWithoutReplacement()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScreenAudioUsesLowDelayWithAndWithoutTheBundledEncoder(bool native)
     {
-        using var encoder = ScreenViewSystemAudioCapture.CreateEncoder(ScreenViewSoundQuality.High);
+        using var encoder = native
+            ? OpusCodecs.CreateScreenEncoder(ScreenViewSoundQuality.High)
+            : OpusCodecs.CreateScreenEncoder(ScreenViewSoundQuality.High,
+                Path.Combine(AppContext.BaseDirectory, "missing-codec", "opus.dll"));
+
+        Assert.Equal(!native, encoder is OpusEncoder);
+        Assert.Equal(120, encoder.Lookahead);
+
         var pcm = new short[ScreenViewSystemAudioCapture.FrameSamples * ScreenViewSystemAudioCapture.Channels];
         for (int sample = 0; sample < ScreenViewSystemAudioCapture.FrameSamples; sample++)
         {
@@ -101,9 +110,9 @@ public sealed class ScreenViewSettingsTests : IsolatedHostSettingsTest
         }
 
         Assert.Equal(2, EncodeAndReadChannels(encoder, pcm));
-        ScreenViewSystemAudioCapture.ApplyEncodingProfile(encoder, ScreenViewSoundQuality.Low);
+        OpusCodecs.ApplyScreenProfile(encoder, ScreenViewSoundQuality.Low);
         Assert.Equal(1, EncodeAndReadChannels(encoder, pcm));
-        ScreenViewSystemAudioCapture.ApplyEncodingProfile(encoder, ScreenViewSoundQuality.Standard);
+        OpusCodecs.ApplyScreenProfile(encoder, ScreenViewSoundQuality.Standard);
         Assert.Equal(2, EncodeAndReadChannels(encoder, pcm));
     }
 

@@ -4,32 +4,33 @@ namespace VolturaAir.Host;
 // Specify the color of the pixels we actually encode, preserving every other SPS field.
 internal static class ScreenViewH264ColorMetadata
 {
-    public static byte[] Apply(byte[] annexB)
+    public static byte[] Apply(ReadOnlySpan<byte> annexB)
+    {
+        ReadOnlySpan<byte> header = RewriteHeader(annexB, out int consumed);
+        return [.. header, .. annexB[consumed..]];
+    }
+
+    internal static ReadOnlySpan<byte> RewriteHeader(ReadOnlySpan<byte> annexB, out int copied)
     {
         // Only stage the rewritten headers. The final picture can be much larger than the SPS.
         using var output = new MemoryStream();
-        int copied = 0;
+        copied = 0;
         int position = 0;
         while (position < annexB.Length)
         {
             int prefix = PrefixLength(annexB, position);
             if (prefix == 0) throw Invalid();
             int start = position + prefix;
-            int end = NextStartCode(annexB.AsSpan(start)) + start;
+            int end = NextStartCode(annexB[start..]) + start;
             if (start < end && (annexB[start] & 31) == 7)
             {
-                output.Write(annexB.AsSpan(copied, start + 1 - copied));
-                output.Write(RewriteSequence(annexB.AsSpan(start + 1, end - start - 1)));
+                output.Write(annexB[copied..(start + 1)]);
+                output.Write(RewriteSequence(annexB[(start + 1)..end]));
                 copied = end;
             }
             position = end;
         }
-        if (copied == 0) return annexB;
-        int written = (int)output.Length;
-        byte[] result = GC.AllocateUninitializedArray<byte>(checked(written + annexB.Length - copied));
-        output.GetBuffer().AsSpan(0, written).CopyTo(result);
-        annexB.AsSpan(copied).CopyTo(result.AsSpan(written));
-        return result;
+        return output.GetBuffer().AsSpan(0, checked((int)output.Length));
     }
 
     internal static int NextStartCode(ReadOnlySpan<byte> data)

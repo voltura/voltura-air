@@ -364,11 +364,13 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             _encoding.Configure(width, height, profile.FramesPerSecond, bitrate, forceKeyFrame);
 
 #pragma warning disable CA2000 // desktopResource is disposed in the finally block for every successful acquisition.
-            uint frameWait = (uint)Math.Clamp((int)Math.Ceiling(1000d / profile.FramesPerSecond), 1, 250);
             bool hasDesktopFrame = _gpuFrameConverter?.HasDesktopFrame == true;
+            uint frameWait = hasDesktopFrame ? (uint)Math.Ceiling(1000d / profile.FramesPerSecond) : 250u;
+            if (hasDesktopFrame && (_gpuFrameConverter!.HasPendingFrame || _encoding.KeyFramePending))
+                frameWait = _webRtcFramePacer.WaitMilliseconds(TimeProvider.System.GetTimestamp(), profile.FramesPerSecond);
             ScreenViewDevelopmentTrace.Stage("capture-wait");
             Result acquire = _duplication.AcquireNextFrame(
-                hasDesktopFrame ? frameWait : 250u, out OutduplFrameInfo frameInfo, out IDXGIResource desktopResource);
+                frameWait, out OutduplFrameInfo frameInfo, out IDXGIResource desktopResource);
 #pragma warning restore CA2000
             if (acquire == DxgiResultCode.WaitTimeout)
             {
@@ -433,8 +435,17 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             if (surface is not null)
             {
                 ScreenViewEncodedFrame encoded = EncodeSurface(surface);
-                Size? encodedSize = encoded.Bytes.Length > 0 ? new Size(encoded.Width, encoded.Height) : null;
-                return encoded with { Cursor = _videoCursor.Update(cursor, _lastCursor, encodedSize) };
+                try
+                {
+                    Size? encodedSize = encoded.Bytes.Length > 0 ? new Size(encoded.Width, encoded.Height) : null;
+                    encoded.Cursor = _videoCursor.Update(cursor, _lastCursor, encodedSize);
+                    return encoded;
+                }
+                catch
+                {
+                    encoded.Dispose();
+                    throw;
+                }
             }
 
             cursor = _videoCursor.Update(cursor, _lastCursor);

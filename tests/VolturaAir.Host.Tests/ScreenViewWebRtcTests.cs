@@ -3,6 +3,26 @@ namespace VolturaAir.Host.Tests;
 public sealed class ScreenViewWebRtcTests
 {
     [Fact]
+    public void RentedVideoOnlyExposesTheEncodedBytesAndRetiresOnce()
+    {
+        byte[] source = [0, 0, 0, 2, 0x61, 0xff];
+        bool lengthPrefixed = false;
+        using var frame = new ScreenViewEncodedFrame(source.Length, 1920, 1080, 30);
+        ScreenViewHardwareH264Encoder.NormalizeToAnnexB(source, frame.WritableBytes, ref lengthPrefixed);
+        Assert.Equal([0, 0, 0, 1, 0x61, 0xff], frame.Bytes.ToArray());
+        byte[] header = Enumerable.Repeat((byte)0xab, 4096).ToArray();
+        frame.ReplacePrefix(0, header);
+        Assert.Equal(header, frame.Bytes[..header.Length].ToArray());
+        Assert.Equal([0, 0, 0, 1, 0x61, 0xff], frame.Bytes[header.Length..].ToArray());
+        frame.ReplacePrefix(header.Length, [1]);
+        Assert.Equal([1, 0, 0, 0, 1, 0x61, 0xff], frame.Bytes.ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => frame.ReplacePrefix(8, []));
+        frame.Dispose();
+        frame.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => frame.Bytes.Length);
+    }
+
+    [Fact]
     public void VideoRtpTimeAdvancesFromTheLastAcceptedSend()
     {
         // A failed send leaves the accepted snapshot in place.
@@ -15,6 +35,48 @@ public sealed class ScreenViewWebRtcTests
         Assert.Equal(27_000u, next.Timestamp);
         Assert.Equal(9_000u, accepted.Timestamp);
         Assert.Equal(0, accepted.SentAt);
+    }
+
+    [Fact]
+    public void Uneven60FpsSendsStayInTimeWithTheAudioClock()
+    {
+        long frequency = TimeProvider.System.TimestampFrequency;
+        var clock = new ScreenViewVideoRtpTime(0).ForFrame(0);
+        for (int i = 1; i <= 600; i++)
+        {
+            // One slow encode followed by a short interval, every three frames.
+            long now = frequency * i / 60 + (i % 3 == 2 ? frequency * 9 / 1000 : 0);
+            var next = clock.ForFrame(now);
+            Assert.InRange(next.Timestamp - clock.Timestamp, 1500u, 2400u);
+            clock = next;
+        }
+        Assert.InRange(clock.Timestamp, 900_000u, 901_500u);
+        var settled = clock.ForFrame(10 * frequency + frequency / 10);
+        Assert.Equal(909_000u, settled.Timestamp);
+    }
+
+    [Fact]
+    public void IdleDesktopKeepsVideoInTimeWithAudioWithoutSendingDuplicates()
+    {
+        long frequency = TimeProvider.System.TimestampFrequency;
+        var initial = new ScreenViewVideoRtpTime(100);
+        Assert.Equal(initial, initial.ForIdle(frequency));
+        var clock = initial.ForFrame(0);
+        for (int i = 1; i <= 235; i++)
+            clock = clock.ForIdle(frequency * i / 100);
+        var resumed = clock.ForFrame(frequency * 235 / 100);
+        Assert.Equal(211_600u, resumed.Timestamp);
+        Assert.Equal(214_600u, resumed.ForFrame(frequency * 235 / 100 + frequency / 30).Timestamp);
+    }
+
+    [Fact]
+    public void IdlePollAfterSuspensionDoesNotTurnTheOutageIntoVideoTime()
+    {
+        long frequency = TimeProvider.System.TimestampFrequency;
+        var accepted = new ScreenViewVideoRtpTime(42, 0);
+        var delayed = accepted.ForIdle(frequency * 5);
+        Assert.Equal(accepted, delayed);
+        Assert.Equal(90_042u, delayed.ForFrame(frequency * 5).Timestamp);
     }
 
     [Fact]
@@ -99,8 +161,7 @@ public sealed class ScreenViewWebRtcTests
         byte[] annexB = ScreenViewHardwareH264Encoder.ReadParameterSets(configuration);
 
         Assert.Equal([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0, 0, 0, 1, 0x68, 0xce], annexB);
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(annexB, 7));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(annexB, 8));
+        Assert.Equal((true, true, false), ScreenViewHardwareH264Encoder.InspectAnnexB(annexB));
     }
 
     [Fact]
@@ -121,62 +182,91 @@ public sealed class ScreenViewWebRtcTests
         byte[] first = [.. sequence, .. picture, .. idr];
         byte[] current = [];
 
-        Assert.Same(first, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(first, true, true, true, ref current));
+        using var frame = new ScreenViewEncodedFrame(first.Length, 1920, 1080, 30) { IsKeyFrame = true };
+        first.CopyTo(frame.WritableBytes);
+        ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(frame, true, true, ref current);
+        Assert.Equal(first, frame.Bytes.ToArray());
         Assert.Equal([.. sequence, .. picture], current);
-        Assert.Equal(first, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(idr, false, false, true, ref current));
 
+        using var recovery = new ScreenViewEncodedFrame(idr.Length, 1920, 1080, 30) { IsKeyFrame = true };
+        idr.CopyTo(recovery.WritableBytes);
         byte[] otherProfile = [];
-        Assert.Same(idr, ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(idr, false, false, true, ref otherProfile));
+        ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(recovery, false, false, ref otherProfile);
+        Assert.Equal(idr, recovery.Bytes.ToArray());
+        ScreenViewHardwareH264Encoder.ApplyKeyFrameParameters(recovery, false, false, ref current);
+        Assert.Equal(first, recovery.Bytes.ToArray());
         Assert.Empty(otherProfile);
+    }
+
+    private static byte[] NormalizeToAnnexB(ReadOnlySpan<byte> source, ref bool lengthPrefixed)
+    {
+        byte[] destination = new byte[source.Length];
+        ScreenViewHardwareH264Encoder.NormalizeToAnnexB(source, destination, ref lengthPrefixed);
+        return destination;
     }
 
     [Fact]
     public void DetectsKeyframesInBothAnnexBAndLengthPrefixedAccessUnits()
     {
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 0, 1, 0x65, 1, 2], 5));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 0, 3, 0x65, 1, 2], 5));
-        Assert.False(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 0, 1, 0x61, 1, 2], 5));
+        bool lengthPrefixed = false;
+        Assert.True(ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 0, 1, 0x65, 1, 2]).KeyFrame);
+        Assert.True(ScreenViewHardwareH264Encoder.InspectAnnexB(
+            NormalizeToAnnexB([0, 0, 0, 3, 0x65, 1, 2], ref lengthPrefixed)).KeyFrame);
+        Assert.False(ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 0, 1, 0x61, 1, 2]).KeyFrame);
+    }
+
+    [Fact]
+    public void AmbiguousNalLengthDoesNotInventRecoveryKeyframe()
+    {
+        bool lengthPrefixed = false;
+        byte[] ambiguous = [0, 0, 1, 0x65, .. Enumerable.Repeat((byte)0x61, 357)];
+        Assert.Equal(ambiguous, NormalizeToAnnexB(ambiguous, ref lengthPrefixed));
+        Assert.False(lengthPrefixed);
+        NormalizeToAnnexB([0, 0, 0, 2, 0x61, 1], ref lengthPrefixed);
+        byte[] converted = NormalizeToAnnexB(ambiguous, ref lengthPrefixed);
+        Assert.Equal([0, 0, 0, 1, .. ambiguous[4..]], converted);
+        Assert.False(ScreenViewHardwareH264Encoder.InspectAnnexB(converted).KeyFrame);
     }
 
     [Fact]
     public void DetectsNalHeadersAcrossMixedPrefixesAndTruncatedBoundaries()
     {
         byte[] mixed = [0, 0, 1, 0x67, 9, 0, 0, 0, 1, 0x68, 8, 0, 0, 1, 0x65];
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(mixed, 7));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(mixed, 8));
-        Assert.True(ScreenViewHardwareH264Encoder.ContainsNalType(mixed, 5));
-        Assert.False(ScreenViewHardwareH264Encoder.ContainsNalType(mixed, 1));
-        Assert.False(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 1], 5));
-        Assert.False(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 0, 1], 5));
-        Assert.False(ScreenViewHardwareH264Encoder.ContainsNalType([0, 0, 1, 0x61, 0, 0, 1], 5));
+        Assert.Equal((true, true, true), ScreenViewHardwareH264Encoder.InspectAnnexB(mixed));
+        Assert.Equal((false, false, false), ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 1]));
+        Assert.Equal((false, false, false), ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 0, 1]));
+        Assert.Equal((false, false, false), ScreenViewHardwareH264Encoder.InspectAnnexB([0, 0, 1, 0x61, 0, 0, 1]));
     }
 
     [Fact]
     public void NormalizesLengthPrefixedEncoderOutputBeforeRtpPacketization()
     {
+        bool lengthPrefixed = false;
         Assert.Equal(
             [0, 0, 0, 1, 0x65, 1, 2, 0, 0, 0, 1, 0x61],
-            ScreenViewHardwareH264Encoder.NormalizeToAnnexB([0, 0, 0, 3, 0x65, 1, 2, 0, 0, 0, 1, 0x61]));
+            NormalizeToAnnexB([0, 0, 0, 3, 0x65, 1, 2, 0, 0, 0, 1, 0x61], ref lengthPrefixed));
         Assert.Throws<ScreenViewCaptureException>(() =>
-            ScreenViewHardwareH264Encoder.NormalizeToAnnexB([0, 0, 0, 8, 0x65]));
+            NormalizeToAnnexB([0, 0, 0, 8, 0x65], ref lengthPrefixed));
     }
 
     [Fact]
     public void NormalizationOwnsItsOutputAndPreservesCompressedPayloadBytes()
     {
+        bool lengthPrefixed = false;
         byte[] source = [0, 0, 0, 3, 0x65, 1, 2, 0, 0, 0, 2, 0x61, 0xff];
         byte[] original = source.ToArray();
-        byte[] normalized = ScreenViewHardwareH264Encoder.NormalizeToAnnexB(source);
+        byte[] normalized = NormalizeToAnnexB(source, ref lengthPrefixed);
 
         Assert.Equal(original, source);
         Assert.Equal([0, 0, 0, 1, 0x65, 1, 2, 0, 0, 0, 1, 0x61, 0xff], normalized);
         byte[] annexB = normalized.ToArray();
-        byte[] copied = ScreenViewHardwareH264Encoder.NormalizeToAnnexB(annexB);
+        bool native = false;
+        byte[] copied = NormalizeToAnnexB(annexB, ref native);
         Array.Clear(annexB);
         Assert.Equal(normalized, copied);
-        Assert.Throws<ScreenViewCaptureException>(() => ScreenViewHardwareH264Encoder.NormalizeToAnnexB([]));
-        Assert.Throws<ScreenViewCaptureException>(() => ScreenViewHardwareH264Encoder.NormalizeToAnnexB([.. original, 0]));
-        Assert.Throws<ScreenViewCaptureException>(() => ScreenViewHardwareH264Encoder.NormalizeToAnnexB([.. original, 0, 0, 0, 0]));
+        Assert.Throws<ScreenViewCaptureException>(() => NormalizeToAnnexB([], ref lengthPrefixed));
+        Assert.Throws<ScreenViewCaptureException>(() => NormalizeToAnnexB([.. original, 0], ref lengthPrefixed));
+        Assert.Throws<ScreenViewCaptureException>(() => NormalizeToAnnexB([.. original, 0, 0, 0, 0], ref lengthPrefixed));
     }
 
     [Fact]

@@ -238,36 +238,26 @@ export function parseServerMessage(data: unknown): ServerMessage | null {
   }
 }
 
-export function parseRejectedCustomScreenGetResult(
-  data: unknown,
+export function rejectedCustomScreenResultFor(
+  value: unknown,
 ): { type: "custom.screen.get.result"; operationId: string } | null {
-  if (typeof data !== "string") {
+  if (
+    !isRecord(value) ||
+    value.type !== "custom.screen.get.result" ||
+    !isOperationId(value.operationId) ||
+    value.succeeded !== true ||
+    !Object.hasOwn(value, "screen") ||
+    isCustomScreenDefinition(value.screen) ||
+    !isOptional(value, "code", isString) ||
+    !isOptional(value, "message", isString)
+  ) {
     return null;
   }
 
-  try {
-    const parsed: unknown = JSON.parse(data);
-    if (
-      isServerMessage(parsed) ||
-      !isRecord(parsed) ||
-      parsed.type !== "custom.screen.get.result" ||
-      !isOperationId(parsed.operationId) ||
-      parsed.succeeded !== true ||
-      !Object.hasOwn(parsed, "screen") ||
-      isCustomScreenDefinition(parsed.screen) ||
-      !isOptional(parsed, "code", isString) ||
-      !isOptional(parsed, "message", isString)
-    ) {
-      return null;
-    }
-
-    return { type: parsed.type, operationId: parsed.operationId };
-  } catch {
-    return null;
-  }
+  return { type: value.type, operationId: value.operationId };
 }
 
-function isServerMessage(value: unknown): value is ServerMessage {
+export function isServerMessage(value: unknown): value is ServerMessage {
   if (!isRecord(value) || typeof value.type !== "string") {
     return false;
   }
@@ -422,12 +412,12 @@ function isServerMessage(value: unknown): value is ServerMessage {
       return (
         isOperationId(value.operationId) &&
         typeof value.succeeded === "boolean" &&
-        isOptional(value, "screen", isCustomScreenDefinition) &&
         isOptional(value, "code", (candidate) => isProtocolString(candidate, 80)) &&
-        isOptional(value, "message", (candidate) => isProtocolString(candidate, 240)) &&
         (value.succeeded
-          ? isCustomScreenDefinition(value.screen)
-          : isProtocolString(value.message, 240))
+          ? isOptional(value, "message", (candidate) => isProtocolString(candidate, 240)) &&
+            isCustomScreenDefinition(value.screen)
+          : isProtocolString(value.message, 240) &&
+            isOptional(value, "screen", isCustomScreenDefinition))
       );
     case "custom.screen.invoke.result":
       return (
@@ -1823,7 +1813,10 @@ export function isUserActivityMessage(payload: ClientMessage): boolean {
   );
 }
 
-export function trimPendingInputAcks(pending: Map<number, number>, movementSequence?: number): void {
+export function trimPendingInputAcks(
+  pending: Map<number, number>,
+  movementSequence?: number,
+): void {
   while (pending.size > maxPendingInputAcks) {
     const sequences = pending.keys();
     let oldestSequence = sequences.next().value;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseRejectedCustomScreenGetResult, parseServerMessage } from "./connectionProtocol";
+import { rejectedCustomScreenResultFor, parseServerMessage } from "./connectionProtocol";
+import { decodeServerFrame } from "./serverFrame";
+
+function parseRejectedCustomScreenGetResult(data: string) {
+  return rejectedCustomScreenResultFor(decodeServerFrame(data)?.value);
+}
 
 describe("custom-screen button-row protocol", () => {
   const frame = {

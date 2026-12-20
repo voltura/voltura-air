@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO.Compression;
 using VolturaAir.Host;
 
 namespace VolturaAir.Host.Tests;
@@ -78,10 +79,22 @@ public sealed class CustomPointerServiceTests : IsolatedHostSettingsTest
     }
 
     [Fact]
+    public void PublishedPointerArchiveContainsOnlyTheCursorTemplates()
+    {
+        using var templates = CursorTemplateBitmap.OpenTemplates();
+        Assert.Equal(17, templates.Entries.Count);
+        Assert.All(templates.Entries, entry =>
+        {
+            Assert.Equal(entry.Name, entry.FullName);
+            Assert.EndsWith(".cur", entry.Name, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void CursorTemplateKeepsItsTransparentBackground()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "CustomPointerTemplates", "Arrow.cur");
-        using var template = CursorTemplateBitmap.Load(path, "Arrow", out var hotspot);
+        using var templates = CursorTemplateBitmap.OpenTemplates();
+        using var template = CursorTemplateBitmap.Load(templates, "Arrow", out var hotspot);
 
         Assert.Equal(0, template.GetPixel(template.Width - 1, template.Height - 1).A);
         Assert.InRange(hotspot.X, 0u, (uint)template.Width - 1);
@@ -96,38 +109,38 @@ public sealed class CustomPointerServiceTests : IsolatedHostSettingsTest
     [InlineData(30, int.MinValue)]
     public void MalformedCursorTemplateIsRejectedBeforeReadingPixels(int offset, int value)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "CustomPointerTemplates", "Arrow.cur");
-        byte[] corrupted = File.ReadAllBytes(path);
+        using var templates = CursorTemplateBitmap.OpenTemplates();
+        var entry = templates.GetEntry("Arrow.cur")!;
+        using var stream = entry.Open();
+        var corrupted = new byte[entry.Length];
+        stream.ReadExactly(corrupted);
         BitConverter.GetBytes(value).CopyTo(corrupted, offset);
-        var temporaryFile = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllBytes(temporaryFile, corrupted);
-            Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(temporaryFile, "Malformed", out _));
-        }
-        finally
-        {
-            File.Delete(temporaryFile);
-        }
+        AssertInvalidTemplate(corrupted);
     }
 
     [Fact]
-    public void OversizedCursorTemplateIsRejected()
-    {
-        var temporaryFile = Path.GetTempFileName();
-        try
-        {
-            using (var stream = File.OpenWrite(temporaryFile))
-            {
-                stream.SetLength(1_048_577);
-            }
+    public void OversizedCursorTemplateIsRejected() => AssertInvalidTemplate(new byte[1_048_577]);
 
-            Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(temporaryFile, "Oversized", out _));
-        }
-        finally
-        {
-            File.Delete(temporaryFile);
-        }
+    [Fact]
+    public void TruncatedCursorCannotUsePixelsLeftInThePooledArray()
+    {
+        using var templates = CursorTemplateBitmap.OpenTemplates();
+        var entry = templates.GetEntry("Arrow.cur")!;
+        using var stream = entry.Open();
+        byte[] truncated = new byte[entry.Length - 1];
+        stream.ReadExactly(truncated);
+        AssertInvalidTemplate(truncated);
+        Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(templates, "Missing", out _));
+    }
+
+    private static void AssertInvalidTemplate(byte[] bytes)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        using (var output = archive.CreateEntry("Malformed.cur").Open()) output.Write(bytes);
+        buffer.Position = 0;
+        using var templates = new ZipArchive(buffer, ZipArchiveMode.Read);
+        Assert.Throws<InvalidOperationException>(() => CursorTemplateBitmap.Load(templates, "Malformed", out _));
     }
 
     [Fact]

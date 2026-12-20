@@ -75,6 +75,7 @@ import { useScreenViewFullscreen } from "./useScreenViewFullscreen";
 import { supportsDeviceFileStorage } from "../../foundation/file-transfer/fileTransferDeviceStorage";
 import { useFileTransfer } from "../../foundation/file-transfer/useFileTransfer";
 import {
+  preferLowDelayVideo,
   screenViewQualityFromStats,
   startScreenViewQualityMonitor,
   type ScreenViewQualitySample,
@@ -1243,6 +1244,9 @@ export default function ScreenViewWorkspace({
         }
         return;
       }
+      if (!relayMode && track.kind === "video") {
+        preferLowDelayVideo(event.receiver);
+      }
       stream.addTrack(track);
       if (track.kind === "video") {
         track.addEventListener("ended", () => {
@@ -1712,7 +1716,7 @@ export default function ScreenViewWorkspace({
       if (operationId && capability.receiverQualityFeedback && result.feedback) {
         send({ type: "screen.view.quality", operationId, ...result.feedback });
       }
-    });
+    }, () => capability.receiverQualityFeedback === true && !qualitySampleRef.current?.framesDecoded);
   }
 
   function updateRecordingRenewalWait(waiting: boolean) {

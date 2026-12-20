@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 
 namespace VolturaAir.Host;
@@ -18,7 +19,6 @@ public sealed partial class CustomPointerService : IDisposable
     ];
 
     private readonly Lock _gate = new();
-    private readonly string _templateDirectory;
     private bool _mayHaveApplied;
     private bool _presentationLaserPointerEnabled;
     private CustomPointerSettings _settings = new(
@@ -29,11 +29,6 @@ public sealed partial class CustomPointerService : IDisposable
         AppPointerSettings.DefaultPresentationLaserSize,
         PresentationLaserColor.Red);
     private bool _disposed;
-
-    public CustomPointerService()
-    {
-        _templateDirectory = Path.Combine(AppContext.BaseDirectory, "Assets", "CustomPointerTemplates");
-    }
 
     public void Apply(CustomPointerSettings settings)
     {
@@ -142,26 +137,12 @@ public sealed partial class CustomPointerService : IDisposable
 
         try
         {
+            using var templates = CursorTemplateBitmap.OpenTemplates();
             _mayHaveApplied = true;
             foreach (var role in Roles)
             {
-                SafeCursorHandle? cursor = null;
-                try
-                {
-                    cursor = CreateCursor(role, settings);
-                    var cursorHandle = cursor.Detach();
-                    cursor.Dispose();
-                    cursor = null;
-                    if (!SetSystemCursor(cursorHandle, role.SystemCursorId))
-                    {
-                        _ = DestroyCursor(cursorHandle);
-                        throw new InvalidOperationException($"Windows did not apply the {role.TemplateName} custom pointer.");
-                    }
-                }
-                finally
-                {
-                    cursor?.Dispose();
-                }
+                using var cursor = CreateCursor(templates, role, settings);
+                ApplyCursor(role, cursor, laser: false);
             }
         }
         catch
@@ -179,23 +160,8 @@ public sealed partial class CustomPointerService : IDisposable
             using var bitmap = CreateLaserPointerBitmap(_presentationLaserPointerSettings);
             foreach (var role in Roles)
             {
-                SafeCursorHandle? cursor = null;
-                try
-                {
-                    cursor = CreateCursor(bitmap, (uint)(bitmap.Width / 2), (uint)(bitmap.Height / 2));
-                    var cursorHandle = cursor.Detach();
-                    cursor.Dispose();
-                    cursor = null;
-                    if (!SetSystemCursor(cursorHandle, role.SystemCursorId))
-                    {
-                        _ = DestroyCursor(cursorHandle);
-                        throw new InvalidOperationException($"Windows did not apply the presentation laser pointer to the {role.TemplateName} role.");
-                    }
-                }
-                finally
-                {
-                    cursor?.Dispose();
-                }
+                using var cursor = CreateCursor(bitmap, (uint)(bitmap.Width / 2), (uint)(bitmap.Height / 2));
+                ApplyCursor(role, cursor, laser: true);
             }
         }
         catch
@@ -262,10 +228,23 @@ public sealed partial class CustomPointerService : IDisposable
         }
     }
 
-    private SafeCursorHandle CreateCursor(CursorRole role, CustomPointerSettings settings)
+    private static void ApplyCursor(CursorRole role, SafeCursorHandle cursor, bool laser)
     {
-        var path = Path.Combine(_templateDirectory, $"{role.TemplateName}.cur");
-        using var source = CursorTemplateBitmap.Load(path, role.TemplateName, out var hotspot);
+        if (SetSystemCursor(cursor, role.SystemCursorId))
+        {
+            // Windows takes ownership only after a successful change.
+            cursor.SetHandleAsInvalid();
+            return;
+        }
+
+        throw new InvalidOperationException(laser
+            ? $"Windows did not apply the presentation laser pointer to the {role.TemplateName} role."
+            : $"Windows did not apply the {role.TemplateName} custom pointer.");
+    }
+
+    private static SafeCursorHandle CreateCursor(ZipArchive templates, CursorRole role, CustomPointerSettings settings)
+    {
+        using var source = CursorTemplateBitmap.Load(templates, role.TemplateName, out var hotspot);
         var canvasSize = GetCanvasSize(settings.Size);
         using var bitmap = new Bitmap(canvasSize, canvasSize, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(bitmap))
@@ -508,13 +487,6 @@ public sealed partial class CustomPointerService : IDisposable
     {
         public SafeCursorHandle(nint handle) : base(nint.Zero, ownsHandle: true) => SetHandle(handle);
         public override bool IsInvalid => handle == nint.Zero;
-        public nint Detach()
-        {
-            var result = handle;
-            SetHandleAsInvalid();
-            return result;
-        }
-
         protected override bool ReleaseHandle() => DestroyCursor(handle);
     }
 
@@ -522,7 +494,7 @@ public sealed partial class CustomPointerService : IDisposable
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetSystemCursor(nint cursor, uint cursorId);
+    private static partial bool SetSystemCursor(SafeCursorHandle cursor, uint cursorId);
 
     [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

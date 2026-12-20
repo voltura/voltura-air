@@ -214,6 +214,55 @@ public sealed class RelayHostConnectionTests
         await disposal.WaitAsync(TimeSpan.FromSeconds(2));
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("{\"type\":123}")]
+    [InlineData("{\"type\":\"relay.host.challenge\",\"challenge\":false}")]
+    public async Task InvalidHandshakeValuesAreProtocolFailures(string reply)
+    {
+        using var identity = RelayRoutingIdentity.CreateEphemeral();
+        using var socket = new FragmentedWebSocket(
+            new Frame(System.Text.Encoding.UTF8.GetBytes(reply), WebSocketMessageType.Text, true));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            RelayHostConnection.AuthenticateAsync(socket, identity, 4096, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReceivesAnExactLimitMessageIntoTheCallerBufferIncludingAnEmptyFinalFragment()
+    {
+        using var socket = new FragmentedWebSocket(
+            new Frame([1, 2], WebSocketMessageType.Binary, false),
+            new Frame([], WebSocketMessageType.Binary, false),
+            new Frame([3, 4], WebSocketMessageType.Binary, false),
+            new Frame([], WebSocketMessageType.Binary, true),
+            new Frame([5], WebSocketMessageType.Binary, true));
+        var buffer = new byte[4];
+        var message = await WebSocketTransport.ReceiveBoundedMessageAsync(
+            socket, buffer, WebSocketMessageType.Binary, buffer.Length, CancellationToken.None);
+        Assert.True(message.HasValue);
+        Assert.True(message.Value.Equals(buffer.AsMemory()));
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, buffer);
+        var next = await WebSocketTransport.ReceiveBoundedMessageAsync(
+            socket, buffer, WebSocketMessageType.Binary, buffer.Length, CancellationToken.None);
+        Assert.Equal(new byte[] { 5 }, next!.Value.ToArray());
+    }
+
+    [Fact]
+    public async Task FragmentedRelayMessagesRejectChangesOfTypeAndDiscardInterruptedMessages()
+    {
+        using var mixed = new FragmentedWebSocket(
+            new Frame([1], WebSocketMessageType.Binary, false),
+            new Frame([2], WebSocketMessageType.Text, true));
+        var buffer = new byte[RelayEnvelope.MaximumEncodedBytes];
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            RelayHostConnection.ReceiveRelayEnvelopeAsync(mixed, buffer, CancellationToken.None));
+
+        using var interrupted = new FragmentedWebSocket(
+            new Frame([1], WebSocketMessageType.Binary, false),
+            new Frame([], WebSocketMessageType.Close, true));
+        Assert.Null(await RelayHostConnection.ReceiveRelayEnvelopeAsync(interrupted, buffer, CancellationToken.None));
+    }
+
     [Fact]
     public async Task ReassemblesAFragmentedBinaryRelayEnvelope()
     {
@@ -343,6 +392,7 @@ public sealed class RelayHostConnectionTests
     private sealed class FragmentedWebSocket(params Frame[] frames) : WebSocket
     {
         private readonly Queue<Frame> _frames = new(frames);
+        private int _offset;
         private WebSocketState _state = WebSocketState.Open;
 
         public WebSocketCloseStatus? ReportedCloseStatus { get; init; }
@@ -363,10 +413,17 @@ public sealed class RelayHostConnectionTests
         public override void Dispose() => _state = WebSocketState.Closed;
         public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
         {
-            var frame = _frames.Dequeue();
-            Assert.True(frame.Payload.Length <= buffer.Count);
-            frame.Payload.AsSpan().CopyTo(buffer.AsSpan());
-            return Task.FromResult(new WebSocketReceiveResult(frame.Payload.Length, frame.MessageType, frame.EndOfMessage));
+            var frame = _frames.Peek();
+            int count = Math.Min(frame.Payload.Length - _offset, buffer.Count);
+            frame.Payload.AsSpan(_offset, count).CopyTo(buffer.AsSpan());
+            _offset += count;
+            bool complete = _offset == frame.Payload.Length;
+            if (complete)
+            {
+                _frames.Dequeue();
+                _offset = 0;
+            }
+            return Task.FromResult(new WebSocketReceiveResult(count, frame.MessageType, complete && frame.EndOfMessage));
         }
         public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
             Task.CompletedTask;

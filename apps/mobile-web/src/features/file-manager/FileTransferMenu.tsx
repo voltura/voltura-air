@@ -27,7 +27,7 @@ export function FileTransferMenu({
   enabled: boolean;
   onPresentationChange?: (presented: boolean) => void;
   onTransferNotice?: (message: string, tone: "success" | "error" | "neutral") => void;
-  onUploadCompleted?: (panel: "left" | "right", fileName: string) => void;
+  onUploadCompleted?: (panel: "left" | "right", fileName: string, revision: string) => void;
   send: (message: ClientMessage) => void;
   target: FileTransferTarget;
 }) {

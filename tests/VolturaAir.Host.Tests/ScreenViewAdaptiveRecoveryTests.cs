@@ -134,6 +134,40 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public async Task SustainedReceiverLimitRequestsAKeyFrameAtTheLowerRateOnTheSamePeer()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowScreenViewing = true });
+        var changed = new TaskCompletionSource<(ScreenViewCaptureProfile Profile, bool KeyFrame)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var capture = new AdaptiveCaptureSource
+        {
+            CaptureOverride = async (_, profile, keyFrame, token) =>
+            {
+                if (profile.FramesPerSecond == 30)
+                {
+                    await Task.Delay(50, token);
+                    return new([0, 0, 0, 1, 0x65, 1], profile.MaxWidth, profile.MaxHeight, profile.FramesPerSecond, true);
+                }
+                changed.TrySetResult((profile, keyFrame));
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return null;
+            }
+        };
+        var peer = new AdaptivePeer(true) { ReceiverBitrate = 2_400_000 };
+        await using var fixture = await WebHostFixture.StartAsync(
+            screenViewCapture: capture, screenViewPeerFactory: new AdaptivePeerFactory(peer));
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+        await StartAndAnswerAsync(control, key, "screen-rate-drop");
+        var result = await changed.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.Equal(new ScreenViewCaptureProfile(1920, 1080, 7), result.Profile);
+        Assert.True(result.KeyFrame);
+        Assert.False(peer.Disposed.Task.IsCompleted);
+        await AssertControlHealthyAsync(control);
+    }
+
+    [Fact]
     public async Task RecoveryKeepsTheLowerEncoderProfileWhenDisplayGeometryIsUnchanged()
     {
         AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowScreenViewing = true });
@@ -317,10 +351,12 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         Task<JsonElement> stop = SendUntilTypeAsync(
             control, new { type = "screen.view.stop", operationId = "stop-inflight" }, "screen.view.stop.result");
         await stopping.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        lateFrame.TrySetResult(new([0, 0, 0, 1, 0x65, 1], 1920, 1080, 30, true));
+        var retired = new ScreenViewEncodedFrame([0, 0, 0, 1, 0x65, 1], 1920, 1080, 30, true);
+        lateFrame.TrySetResult(retired);
         Assert.True((await stop).GetProperty("succeeded").GetBoolean());
         await peer.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Empty(peer.SentVideoMarkers);
+        Assert.Throws<ObjectDisposedException>(() => retired.Bytes.Length);
     }
 
     [Theory]
@@ -1067,6 +1103,8 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
     private sealed class AdaptivePeer(params bool[] sendResults) : IScreenViewWebRtcPeer
     {
         public TimeSpan OfferDelay { get; init; }
+        public int ReceiverBitrate { get; init; }
+        public int TakeReceiverBitrate() => ReceiverBitrate;
         public bool TrackVideoSends { get; init; }
         public bool RejectFirstUnavailableAudio { get; init; }
         public int UnavailableAudioAttempts;
@@ -1087,14 +1125,14 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
             return "v=0\r\no=voltura 1 1 IN IP4 127.0.0.1\r\ns=offer\r\nt=0 0\r\n";
         }
         public void ApplyAnswer(string answerSdp) { }
-        public bool TrySendH264(byte[] accessUnit, int framesPerSecond)
+        public bool TrySendH264(ReadOnlySpan<byte> accessUnit, int framesPerSecond)
         {
             if (TrackVideoSends) SentVideoMarkers.Enqueue(accessUnit[^1]);
             bool accepted = _sendResults.Count == 0 || _sendResults.Dequeue();
             if (accepted) AcceptedFrame.TrySetResult();
             return accepted;
         }
-        public bool TrySendOpus(byte[] packet, uint rtpTimestamp) => packet.Length > 0 && rtpTimestamp > 0;
+        public bool TrySendOpus(ReadOnlySpan<byte> packet, uint rtpTimestamp) => packet.Length > 0 && rtpTimestamp > 0;
         public bool TrySendEvent(byte[] eventBytes)
         {
             if (eventBytes is [7, 0, ..])
@@ -1146,7 +1184,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         private sealed class Capture(FailingAudioCaptureFactory owner) : IScreenViewSystemAudioCapture
         {
             public Task RunAsync(
-                Func<ScreenViewEncodedAudioFrame, bool> send,
+                ScreenViewAudioSender send,
                 Action<ScreenViewAudioAvailability> reportAvailability,
                 Func<ScreenViewSoundQuality> getSoundQuality,
                 CancellationToken cancellationToken)
@@ -1172,7 +1210,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         private sealed class Capture(WaitingAudioCaptureFactory owner) : IScreenViewSystemAudioCapture
         {
             public async Task RunAsync(
-                Func<ScreenViewEncodedAudioFrame, bool> send,
+                ScreenViewAudioSender send,
                 Action<ScreenViewAudioAvailability> reportAvailability,
                 Func<ScreenViewSoundQuality> getSoundQuality,
                 CancellationToken cancellationToken)
@@ -1213,7 +1251,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
         private sealed class Capture(ObservingAudioCaptureFactory owner) : IScreenViewSystemAudioCapture
         {
             public async Task RunAsync(
-                Func<ScreenViewEncodedAudioFrame, bool> send,
+                ScreenViewAudioSender send,
                 Action<ScreenViewAudioAvailability> reportAvailability,
                 Func<ScreenViewSoundQuality> getSoundQuality,
                 CancellationToken cancellationToken)

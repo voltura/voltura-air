@@ -7,18 +7,24 @@ internal static class WebHostStaticFiles
     private const string WebBuildIdFileName = "web-build-id.txt";
     private const int MaximumBuildIdFileCharacters = 1024;
 
-    public static async Task<bool> TryServeCompressedJavaScriptAsync(HttpContext context, string staticRoot)
+    public static async Task<bool> TryServeCompressedAssetAsync(HttpContext context, string staticRoot, string? path = null)
     {
         if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
         {
             return false;
         }
 
-        var path = context.Request.Path.Value;
-        if (path is null || !path.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
-        {
+        path ??= context.Request.Path.Value;
+        if (path is null) return false;
+        string contentType;
+        if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+            contentType = "application/javascript";
+        else if (path.EndsWith(".css", StringComparison.OrdinalIgnoreCase))
+            contentType = "text/css";
+        else if (path.Equals("/index.html", StringComparison.OrdinalIgnoreCase))
+            contentType = "text/html";
+        else
             return false;
-        }
 
         var filePath = ResolveStaticFilePath(staticRoot, path);
         if (filePath is null)
@@ -41,19 +47,17 @@ internal static class WebHostStaticFiles
         var encodings = context.Request.GetTypedHeaders().AcceptEncoding;
         var brotliQuality = hasBrotli ? GetEncodingQuality(encodings, "br") : 0;
         var gzipQuality = hasGzip ? GetEncodingQuality(encodings, "gzip") : 0;
-        if (brotliQuality > 0 && brotliQuality >= gzipQuality)
-        {
-            await ServeCompressedJavaScriptAsync(context, brotliPath, "br", path);
-            return true;
-        }
+        if (brotliQuality <= 0 && gzipQuality <= 0) return false;
 
-        if (gzipQuality > 0)
-        {
-            await ServeCompressedJavaScriptAsync(context, gzipPath, "gzip", path);
-            return true;
-        }
-
-        return false;
+        bool useBrotli = brotliQuality >= gzipQuality;
+        string compressedPath = useBrotli ? brotliPath : gzipPath;
+        context.Response.ContentType = contentType;
+        context.Response.Headers.ContentEncoding = useBrotli ? "br" : "gzip";
+        SetStaticCacheHeaders(context.Response, path);
+        context.Response.ContentLength = new FileInfo(compressedPath).Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+            await context.Response.SendFileAsync(compressedPath, context.RequestAborted);
+        return true;
     }
 
     public static void SetStaticCacheHeaders(HttpResponse response, string? requestPath)
@@ -143,21 +147,6 @@ internal static class WebHostStaticFiles
         {
             return null;
         }
-    }
-
-    private static async Task ServeCompressedJavaScriptAsync(HttpContext context, string filePath, string encoding, string requestPath)
-    {
-        context.Response.ContentType = "application/javascript";
-        context.Response.Headers.ContentEncoding = encoding;
-        SetStaticCacheHeaders(context.Response, requestPath);
-        context.Response.ContentLength = new FileInfo(filePath).Length;
-
-        if (HttpMethods.IsHead(context.Request.Method))
-        {
-            return;
-        }
-
-        await context.Response.SendFileAsync(filePath);
     }
 
     private static double GetEncodingQuality(

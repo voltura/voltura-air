@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Security.Cryptography;
 using System.Threading.Channels;
 using System.Diagnostics.CodeAnalysis;
 
@@ -9,13 +10,10 @@ internal sealed record PhoneWebcamVideoQuality(int Width, int Height);
 [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The publication callback takes ownership of every PhoneWebcamFrame and either queues or disposes it.")]
 internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
 {
+    private const int MaximumBurstFrames = 4;
+    private const uint MaximumBurstTicks = 90_000 / 10; // 100 ms of the RTP video clock.
     private readonly Channel<EncodedAccessUnit> _accessUnits = Channel.CreateBounded<EncodedAccessUnit>(
-        new BoundedChannelOptions(1)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = false
-        });
+        MaximumBurstFrames);
     private readonly Action<PhoneWebcamFrame> _publish;
     private readonly Lock _lifecycleGate = new();
     private readonly PhoneWebcamFrameSequence _frameSequence;
@@ -24,6 +22,8 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
     private Task? _disposal;
     private byte[]? _sequenceParameterSet;
     private byte[]? _pictureParameterSet;
+    private byte[]? _recoveryPicture;
+    private int _recoveryRequested;
     private int _lastWidth;
     private int _lastHeight;
     private ulong _submittedAccessUnits;
@@ -43,6 +43,8 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
 
     internal ulong AllocateFrameSequence() => _frameSequence.Next();
 
+    internal void ExpectRecoveryFrame() => Volatile.Write(ref _recoveryRequested, 1);
+
     internal void Start()
     {
         lock (_lifecycleGate)
@@ -57,18 +59,31 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         }
     }
 
-    internal void Submit(byte[] accessUnit, uint rtpTimestamp, bool discontinuity = false)
+    internal void Submit(ReadOnlySpan<byte> accessUnit, uint rtpTimestamp, bool discontinuity = false)
     {
-        ArgumentNullException.ThrowIfNull(accessUnit);
+        if (accessUnit.IsEmpty || accessUnit.Length > H264RtpDepacketizer.MaximumAccessUnitBytes) return;
         lock (_lifecycleGate)
         {
             if (_disposal is not null || _stopped) return;
             AccessUnitLayout layout = UpdateParameterSets(accessUnit);
+            ulong sequence = ++_submittedAccessUnits;
+            // A delta needs all previous references. Absorb short bursts without
+            // waiting for another frame. An IDR always supersedes the backlog.
+            if (_accessUnits.Reader.TryPeek(out var oldest) &&
+                (layout.HasKeyFrame || discontinuity ||
+                 unchecked(rtpTimestamp - oldest.RtpTimestamp) > MaximumBurstTicks ||
+                 _accessUnits.Reader.Count >= MaximumBurstFrames))
+            {
+                if (!layout.HasKeyFrame && oldest.Layout.HasKeyFrame) return;
+                DiscardPendingAccessUnits();
+            }
             // Configuration NALs can be sent separately from the first IDR.
             // Carry their snapshot with the frame even if the original record is displaced.
-            _accessUnits.Writer.TryWrite(new EncodedAccessUnit(
-                accessUnit, rtpTimestamp, ++_submittedAccessUnits, discontinuity,
-                layout, new CodecConfiguration(_sequenceParameterSet, _pictureParameterSet)));
+            byte[] rented = ArrayPool<byte>.Shared.Rent(accessUnit.Length);
+            accessUnit.CopyTo(rented);
+            var pending = new EncodedAccessUnit(rented, accessUnit.Length, rtpTimestamp, sequence, discontinuity,
+                layout, new CodecConfiguration(_sequenceParameterSet, _pictureParameterSet));
+            if (!_accessUnits.Writer.TryWrite(pending)) pending.Dispose();
         }
     }
 
@@ -107,14 +122,15 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
             ulong previousAccessUnit = 0;
             while (await _accessUnits.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                while (_accessUnits.Reader.TryRead(out EncodedAccessUnit accessUnit))
+                while (_accessUnits.Reader.TryRead(out EncodedAccessUnit pending))
                 {
+                    using var accessUnit = pending;
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!_waitingForKeyFrame && (accessUnit.Discontinuity || accessUnit.Sequence != previousAccessUnit + 1))
                         RecoverDecoder(decoder);
                     previousAccessUnit = accessUnit.Sequence;
 
-                    byte[] decoderInput = accessUnit.Bytes;
+                    ReadOnlyMemory<byte> decoderInput = accessUnit.Bytes;
                     if (_waitingForKeyFrame)
                     {
                         if (!accessUnit.Layout.HasKeyFrame)
@@ -123,8 +139,7 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
                             continue;
                         }
 
-                        byte[]? configured = AddRequiredParameterSets(accessUnit);
-                        if (configured is null)
+                        if (AddRequiredParameterSets(accessUnit) is not { } configured)
                         {
                             KeyFrameRequested?.Invoke(this, EventArgs.Empty);
                             continue;
@@ -136,7 +151,7 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
                     byte[]? frame;
                     try
                     {
-                        frame = decoder.Decode(decoderInput);
+                        frame = decoder.Decode(decoderInput.Span);
                     }
                     catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or SharpGen.Runtime.SharpGenException)
                     {
@@ -153,7 +168,7 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
                         return;
                     }
 
-                    PublishDecodedFrame(frame, accessUnit.RtpTimestamp);
+                    PublishDecodedFrame(frame, accessUnit.RtpTimestamp, accessUnit.Layout.HasKeyFrame);
                     var visible = decoder.VisibleSize;
                     if (visible.Width != _lastWidth || visible.Height != _lastHeight)
                     {
@@ -177,15 +192,38 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         }
     }
 
-    private void PublishDecodedFrame(byte[] frame, uint rtpTimestamp)
+    private void PublishDecodedFrame(byte[] frame, uint rtpTimestamp, bool keyFrame)
     {
         var owner = new PooledFrameOwner(frame, MediaFoundationH264Decoder.FrameBytes);
-        try { _publish(new PhoneWebcamFrame(AllocateFrameSequence(), rtpTimestamp, owner)); }
+        try
+        {
+            _publish(new PhoneWebcamFrame(AllocateFrameSequence(), rtpTimestamp, owner)
+            {
+                IsRepeatedRecoveryFrame = IsRepeatedRecoveryFrame(frame, keyFrame)
+            });
+        }
         catch
         {
             owner.Dispose();
             throw;
         }
+    }
+
+    // A browser can re-encode its frozen camera with a new RTP timestamp.
+    // Compare decoded pixels only for isolated replies to the idle watchdog.
+    // Any intervening frame, even a motionless one, confirms continuous capture.
+    private bool IsRepeatedRecoveryFrame(byte[] picture, bool keyFrame)
+    {
+        if (Volatile.Read(ref _recoveryRequested) == 0)
+        {
+            _recoveryPicture = null;
+            return false;
+        }
+        Volatile.Write(ref _recoveryRequested, 0);
+        byte[]? digest = keyFrame ? SHA256.HashData(picture.AsSpan(0, MediaFoundationH264Decoder.FrameBytes)) : null;
+        bool repeated = digest is not null && digest.AsSpan().SequenceEqual(_recoveryPicture);
+        _recoveryPicture = digest;
+        return repeated;
     }
 
     private void StopAcceptingAccessUnits()
@@ -199,7 +237,12 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
             _pictureParameterSet = null;
         }
 
-        while (_accessUnits.Reader.TryRead(out _)) { }
+        DiscardPendingAccessUnits();
+    }
+
+    private void DiscardPendingAccessUnits()
+    {
+        while (_accessUnits.Reader.TryRead(out var pending)) pending.Dispose();
     }
 
     private void RecoverDecoder(MediaFoundationH264Decoder decoder)
@@ -243,7 +286,7 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         return new AccessUnitLayout(hasKeyFrame, hasPps, afterSps, configurationStart);
     }
 
-    private static byte[]? AddRequiredParameterSets(EncodedAccessUnit unit)
+    private static ReadOnlyMemory<byte>? AddRequiredParameterSets(EncodedAccessUnit unit)
     {
         (byte[]? sequenceParameterSet, byte[]? pictureParameterSet) = unit.Configuration;
         if (sequenceParameterSet is null || pictureParameterSet is null)
@@ -252,7 +295,7 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         }
 
         AccessUnitLayout layout = unit.Layout;
-        byte[] accessUnit = unit.Bytes;
+        ReadOnlyMemory<byte> accessUnit = unit.Bytes;
         bool hasSps = layout.AfterSequenceParameterSet != 0;
         bool hasPps = layout.HasPictureParameterSet;
         if (hasSps && hasPps)
@@ -270,8 +313,8 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         // Preserve the access-unit delimiter and put PPS after the SPS it depends on.
         int offset = hasSps ? layout.AfterSequenceParameterSet : layout.ConfigurationStart;
         byte[] configured = GC.AllocateUninitializedArray<byte>(prefixLength + accessUnit.Length);
-        accessUnit.AsSpan(0, offset).CopyTo(configured);
-        ReadOnlySpan<byte> suffix = accessUnit.AsSpan(offset);
+        accessUnit.Span[..offset].CopyTo(configured);
+        ReadOnlySpan<byte> suffix = accessUnit.Span[offset..];
         if (!hasSps)
         {
             sequenceParameterSet.CopyTo(configured, offset);
@@ -301,8 +344,12 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
     private readonly record struct CodecConfiguration(byte[]? SequenceParameterSet, byte[]? PictureParameterSet);
 
     private readonly record struct EncodedAccessUnit(
-        byte[] Bytes, uint RtpTimestamp, ulong Sequence, bool Discontinuity,
-        AccessUnitLayout Layout, CodecConfiguration Configuration);
+        byte[] Buffer, int Length, uint RtpTimestamp, ulong Sequence, bool Discontinuity,
+        AccessUnitLayout Layout, CodecConfiguration Configuration) : IDisposable
+    {
+        public ReadOnlyMemory<byte> Bytes => Buffer.AsMemory(0, Length);
+        public void Dispose() => ArrayPool<byte>.Shared.Return(Buffer);
+    }
 
     private sealed class PooledFrameOwner(byte[] frame, int length) : IMemoryOwner<byte>
     {

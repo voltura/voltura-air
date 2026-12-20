@@ -35,7 +35,10 @@ import {
 } from "lucide-react";
 import type { ConnectionState } from "../../foundation/connection/connectionTypes";
 import type { PcProfile } from "../../foundation/connection/pcProfiles";
-import { isTerminalJob, subscribeFileManagerResults } from "../../foundation/connection/fileManagerResultBus";
+import {
+  isTerminalJob,
+  subscribeFileManagerResults,
+} from "../../foundation/connection/fileManagerResultBus";
 import type {
   ClientMessage,
   FileJobSnapshot,
@@ -68,6 +71,7 @@ interface PendingPanelRequest {
   panel: PanelName;
   kind: "page" | "replace";
   revision: string;
+  preserveJobStatus?: boolean;
   selectName?: string;
   selectionPagesRemaining?: number;
   selectionGeneration?: number;
@@ -225,7 +229,7 @@ export default function FileManagerWorkspace({
     panelsRef.current = panels;
   }, [panels]);
   const refreshPanel = useCallback(
-    (panel: PanelName, selectName?: string) => {
+    (panel: PanelName, selectName?: string, preserveJobStatus = false) => {
       const currentSession = sessionRef.current;
       const currentPanels = panelsRef.current;
       if (!currentSession || !currentPanels) {
@@ -238,6 +242,7 @@ export default function FileManagerWorkspace({
         panel,
         kind: "replace",
         revision: currentPanels[panel].page.revision,
+        preserveJobStatus,
         ...(selectName
           ? {
               selectName,
@@ -258,7 +263,17 @@ export default function FileManagerWorkspace({
     [],
   );
   const handleUploadCompleted = useCallback(
-    (panel: PanelName, fileName: string) => {
+    (panel: PanelName, fileName: string, revision: string) => {
+      if (
+        panelsRef.current?.[panel].page.revision !== revision ||
+        [...pendingPanelRequests.current.values()].some(
+          (request) => request.panel === panel && request.kind === "replace",
+        )
+      ) {
+        setStatus("File copied to the PC.");
+        setStatusTone("success");
+        return;
+      }
       setActivePanel(panel);
       refreshPanel(panel, fileName);
     },
@@ -354,7 +369,7 @@ export default function FileManagerWorkspace({
       if (tracked.operation === "copy" || tracked.operation === "move") {
         refreshPanels.add(tracked.destinationPanel!);
       }
-      refreshPanels.forEach(refreshPanel);
+      refreshPanels.forEach((panel) => refreshPanel(panel, undefined, true));
       return true;
     };
     return subscribeFileManagerResults((message) => {
@@ -452,6 +467,7 @@ export default function FileManagerWorkspace({
                 panel: pending.panel,
                 kind: "replace",
                 revision: "",
+                preserveJobStatus: pending.preserveJobStatus ?? false,
                 ...(selectName
                   ? {
                       selectName,
@@ -557,6 +573,9 @@ export default function FileManagerWorkspace({
             revision: page.revision,
             continuation: selectionContinuation.continuation,
           });
+        }
+        if (pending.preserveJobStatus) {
+          return;
         }
         const selectionNotLocated =
           selectName && !selected && (!page.continuation || selectionPagesRemaining === 0);
@@ -899,9 +918,7 @@ export default function FileManagerWorkspace({
 
   const selected = selectedCount(activePanel);
   const single = singleSelected(activePanel);
-  const activeJobs = jobs.filter(
-    (job) => !isTerminalJob(job.state),
-  );
+  const activeJobs = jobs.filter((job) => !isTerminalJob(job.state));
   const leadingJob = activeJobs[0];
   const terminalJobCount = jobs.filter((job) => isTerminalJob(job.state)).length;
   const dismissTransientMenus = (target: EventTarget | null) => {

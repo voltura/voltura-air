@@ -363,8 +363,6 @@ public partial class ConnectionPageView : WpfUserControl
 
     internal string PortChangeText => PendingPortChangeText.Text;
 
-    internal string ActionHeadingText => PendingActionHeadingText.Text;
-
     internal string PrimaryActionText
     {
         set => SaveRestartButton.Content = value;
@@ -381,8 +379,6 @@ public partial class ConnectionPageView : WpfUserControl
     }
 
     internal WpfTextBox PortTextBox => ManualPortTextBox;
-
-    internal WpfTextBlock PortValidationText => ManualPortValidationText;
 
     internal WpfTextBlock StatusText => ConnectionStatusText;
 

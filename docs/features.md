@@ -308,16 +308,25 @@ failure keeps session state without a background retry loop.
   derives a readable resolution floor from that display's physical pixels and
   effective Windows scaling; it reduces frame rate and generated intermediate
   resolutions without crossing that floor. Three bounded sender-pressure events
-  or sustained receiver decoder loss can lower one profile. Fifteen seconds of
-  healthy receiver decoding probes one profile upward. Sustained receiver loss
+  or a sustained decoding shortfall can lower one profile. Pauses while
+  reading a still desktop do not by themselves reduce quality. If the first
+  picture is slow to arrive or a sustained bandwidth estimate falls below
+  half the target, Air can skip directly to a lower bitrate. At the minimum
+  frame rate it can increase compression to preserve readable dimensions.
+  Six seconds of healthy
+  receiver decoding probes one profile upward. Sustained receiver loss
   or sender pressure during the probe rolls it back and cools down before retry.
   An encoder-rejected profile uses the bounded fallback and later becomes
   eligible again.
 - Direct Screen View has **Automatic**, **Full resolution**, and **Data saver** host
   settings. Full resolution retains the selected display's native dimensions
-  while adapting frame rate. Data saver is limited to 4 Mbps and starts within
-  1920 x 1080; it is the explicit mode allowed to cross the readability floor.
+  while adapting frame rate. At 30 fps it targets 25% more video bitrate than
+  Automatic for the same dimensions, within the Direct ceiling.
+  Data saver is limited to 4 Mbps and starts within
+  1920 x 1080 (1080 x 1920 in portrait). It is the explicit mode allowed to cross the readability floor.
   Relay uses the same adaptive engine within the selected 8/4/2 Mbps ceiling.
+  When only the fixed audio allowance would disqualify a profile, the encoder
+  fits it into the remaining video budget. This keeps 1080p30 available at 8 Mbps.
   The mobile view shows its actual received resolution, frame rate, and bitrate
   from WebRTC statistics and sends bounded aggregate decoder-health counters
   while the media peer is connected. A disconnect retires the previous sample.
@@ -326,9 +335,10 @@ failure keeps session state without a background retry loop.
   media, supports packet retransmission and receiver keyframe requests, and
   starts capture only after its video track and event channel connect. A
   keyframe request uses the running hardware encoder when supported, including
-  recovery on an unchanged desktop. Bitrate-only changes likewise use live encoder
-  controls when available; rejected controls and dimension/frame-rate changes
-  retain encoder replacement. Pending recovery survives capture timeouts and
+  recovery on an unchanged desktop. Supported encoders can adjust bitrate
+  and change frame rate at the same resolution without restarting. Air replaces
+  the encoder if the driver rejects a change, fails to deliver a new keyframe,
+  or needs different dimensions. Pending recovery survives capture timeouts and
   frame pacing. Initial peer setup has a local deadline after the PC accepts
   the request. A transient WebRTC `disconnected` state may recover on the
   existing Screen View peer. Terminal `failed` or `closed` states stop the stream.
@@ -417,6 +427,9 @@ failure keeps session state without a background retry loop.
   permission probe, lists the cameras returned by the browser, and lets the user
   select one before **Start webcam**. It requests the best practical video up to
   1920 x 1080 at 30 frames per second and shows actual capture and encoded quality.
+  Compatible browsers get an initial bitrate estimate for faster startup. If
+  sustained packet loss damages video, Windows asks the browser to send less
+  video data and raises the limit again as delivery stabilizes.
   **Use microphone** is off by default and appears only when the PC has a ready
   base VB-CABLE endpoint. Selecting it requests microphone permission from that
   gesture. Mute appears in the workspace and expanded camera view once permission
@@ -430,41 +443,57 @@ failure keeps session state without a background retry loop.
 - Camera switching replaces the video track on the current healthy peer. After a
   device rotation, or when outbound encoded frames stop advancing while local
   capture remains live, the selected camera track is refreshed on that same peer
-  so the Windows consumer does not remain frozen. A brief connection interruption
-  can recover on the existing peer. If the camera stops, video stays stalled, or
+  so the Windows consumer does not remain frozen. A browser can re-encode
+  one keyframe from a frozen camera. After a stall, Air checks the next
+  sample for continued progress. A brief connection interruption can recover
+  on the existing peer. If the camera stops, video stays stalled, or
   the media connection fails or stays disconnected for eight seconds, the PWA
   releases capture and tries a fresh authenticated session for the same PC.
-  Windows can request a fresh keyframe and end a session that still has no decoded
-  frames so the phone can recover. The expanded workspace stays open, shows
-  recovery progress, and provides **Stop**. Recovery uses up to four attempts with
+  Windows checks for missing decoded frames once a second and requests a fresh
+  keyframe after a second of silence. It retries every two seconds and ends the
+  session after 18 seconds without video progress so the phone can recover.
+  Isolated copies of the same requested picture cannot keep a frozen call
+  alive. A continuous stream of a still scene stays connected.
+  The expanded workspace stays open, shows recovery progress, and provides **Stop**. Recovery uses up to four attempts with
   increasing delays, including when the browser times out finding a route or
   finishes setup without a Relay route. Camera permission denial, pairing or permission revocation,
   or a deliberate stop ends recovery. If the browser reports the selected camera is
   unavailable, choose an available camera and start again. A recovered session preserves
   microphone mute. If the phone microphone or Windows audio output fails, the PWA recovers
   with video only. If the browser pauses the camera, the PWA waits for it to
-  resume the existing track. A stalled preview can reattach to a live track
+  resume the existing track. If the PC session expires during the pause, the PWA
+  releases the microphone and waits for video to resume before reconnecting.
+  A stalled preview can reattach to a live track
   without restarting the webcam connection. Page hiding releases capture immediately.
   Returning to the visible paired PWA resumes the requested session using a fresh peer.
 - Enhanced Direct sends DTLS-SRTP media on the selected private LAN and is free and
   unlimited. Relay uses relay-only candidates, the existing 15-minute TURN
   credentials and quota-derived 8/4/2 Mbps policy, and refreshes with a fresh
-  session before credentials expire. Voltura-operated Relay use is initially free,
+  session before credentials expire. A scheduled refresh keeps healthy camera
+  and microphone tracks open with the current mute setting while replacing
+  the encrypted connection. Voltura-operated Relay use is initially free,
   shares the existing aggregate 750 GB Data Saver threshold and 850 GB cutoff, and
   adds no webcam-specific account, billing, entitlement, or quota.
-- The host receives one H.264 track, bounds encoded and decoded work to latest-frame
-  capacity, coalesces closely spaced keyframe requests, decodes through Media
-  Foundation, and centers the image on a fixed NV12 1920 x 1080 canvas.
+- The host receives one H.264 track and decodes it through Media Foundation.
+  It accepts bursts of up to four compressed pictures spanning at most 100 ms
+  without waiting to fill the queue. A new keyframe supersedes the backlog.
+  Windows keeps only the latest decoded image on a fixed NV12 1920 x 1080
+  canvas and coalesces closely spaced keyframe requests.
+  Adjacent out-of-order fragments within an H.264 picture can be reassembled
+  without delaying in-order packets or requesting a new keyframe.
+  The Windows preview averages each 2 x 2 block into a
+  960 x 540 image and accepts the virtual camera's full 30 fps cadence.
   Larger frames are area-averaged to reduce jagged edges and shimmer in fine
   detail. Smaller frames keep their original resolution. The native camera
   advertises only NV12 1920 x 1080 at 30 fps. A transient camera handoff retains the
   last valid frame; explicit stop, session loss, removal, and shutdown clear it
   immediately to the waiting frame.
-- Optional audio adds one bounded Opus track, decoded in managed code and written
+- Optional audio adds one bounded Opus track, decoded with libopus when available and written
   to the exact detected VB-CABLE endpoint. Short bursts of microphone packets
   are decoded in order without waiting for more packets. If the decoder falls
   behind, it resumes with the newest packet. When the playback buffer fills, the
-  newest complete audio frame takes precedence. An unexpected playback stop
+  newest complete audio frame takes precedence. Loss concealment uses only space
+  left after reserving room for incoming speech. An unexpected playback stop
   ends the audio-enabled webcam session. VB-CABLE is third-party donationware,
   is not included or distributed with Voltura Air, and must be obtained directly
   from VB-Audio under the licence applicable to the user's use.
@@ -971,7 +1000,7 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - A transfer start that receives no reply within 30 seconds is canceled so the file transfer can be retried.
 - Folder taps navigate; file taps select; checkboxes explicitly multi-select files or folders. A long press on a file, folder, or the current location opens Properties. Names use up to two lines before truncating, and the `..` navigation row carries no file metadata. Navigation is atomic: an unavailable or Windows-protected destination leaves the current panel and connection unchanged and reports the local folder error. File operations distinguish a missing or unavailable item from Windows denying the PC account permission to change it. In one-panel layouts Cut and Copy target the Windows clipboard. In two-panel layouts the primary Copy and Move actions target the other panel's current folder, while a secondary Clipboard menu retains Windows Cut and Copy. Paste, Properties, Delete, Rename, View, Open, Select all, and Unselect all remain directly available.
 - Cut, Copy, and Paste use the real Windows Shell file clipboard and interoperate with Explorer. **Open** delegates to the Windows default application and stays in Files; opening a folder launches Explorer. **View** is available for files when both effective Browse/open and PC Screen authorization permit it: the host first confirms the Shell open, then mobile enters the independently authorized encrypted PC Screen mirror. A failed Shell open or unavailable/denied Screen permission leaves Files active with guidance. With one display the mirror starts automatically; multiple displays retain the Screen chooser. Back returns to Files. Delete is confirmed on mobile and uses only the Recycle Bin; the host rejects the whole request before queueing when any item cannot be recycled.
-- Copy, Move, Paste, Rename, and Delete return a host job immediately. One mutation runs host-wide while the rest queue within a bounded, fully inspectable operation window. Direct Copy/Move binds both rendered panel revisions before queueing, so later navigation cannot redirect an operation. Jobs expose preparing, running, pause/resume/cancel, conflict attention with Replace/Skip/Cancel and apply-to-all, byte/item progress, rate, ETA, completion/failure, and restart interruption. Every completed, failed, or canceled tracked operation refreshes each panel that may already have changed; refreshed revisions reset their selections, while a failed Copy can preserve the unchanged source selection. Jobs continue across mobile mode changes and reconnects and are visible and controllable only to their originating paired device. The newest completed, failed, canceled, and interrupted history remains available and can be removed individually or cleared together; dismissing history never discards the host's private recovery responsibility. Partial-copy and replacement paths are created only after their recovery records are durably saved. Restart recovery removes journaled partial destinations, restores an original destination interrupted during replacement, retains temporarily unavailable cleanup for a later retry, and does not automatically resume work.
+- Copy, Move, Paste, Rename, and Delete return a host job immediately. One mutation runs host-wide while the rest queue within a bounded, fully inspectable operation window. Direct Copy/Move binds both rendered panel revisions before queueing, so later navigation cannot redirect an operation. Jobs expose preparing, running, pause/resume/cancel, conflict attention with Replace/Skip/Cancel and apply-to-all, byte/item progress, rate, ETA, completion/failure, and restart interruption. Every completed, failed, or canceled tracked operation refreshes each panel that may already have changed; refreshed revisions reset their selections, while a failed Copy can preserve the unchanged source selection. Jobs continue across mobile mode changes and reconnects and are visible and controllable only to their originating paired device. The newest completed, failed, canceled, and interrupted history remains available and can be removed individually or cleared together; dismissing history never discards the host's private recovery responsibility. Partial-copy and replacement paths are created only after their recovery records are durably saved. Same-volume moves use a rename even for confirmed replacements. Copy-based moves check the committed bytes against the locked source before deleting a file and remove only empty source folders. Restart recovery removes journaled partial destinations and restores an interrupted replacement's original destination, keeping any new occupant under a separate name. Once a folder replacement is durably committed, only cleanup of the retired backup is retried. Interrupted work does not automatically resume.
 - A compact **Transfer** menu handles one file at a time. **Save to this device** stays visible and explains when saving needs a secure connection or the browser lacks writable storage. It is enabled for exactly one explicitly selected PC file when the browser can write OPFS; after transfer it exposes a fresh **Save to Files / Share** action, with browser download fallback and explicit discard. Canceling the native share sheet leaves that action ready to retry while Files remains open; a completed native share frees the transfer slot. Browser downloads of files, screenshots and recordings keep Save and Discard available in the active workspace. Check Downloads before discarding the temporary copy. **Choose file from this device** remains available without OPFS and uploads into the active PC folder. If the destination folder, paired identity, or upload permission changes while the native picker is open, choose the file again for the new context. **Take photo** requests the rear camera through the browser's native capture flow and uploads the returned original image through the same path; browsers without direct capture may show an image picker instead. Upload completion refreshes the destination and selects the host-confirmed row when it is within the bounded loaded pages. There are no device folders, batches, image processing, synchronization, resume, or transfer history.
 - One transfer runs host-wide beside existing screen/webcam peers. Transfers show bounded progress and Cancel; 60 seconds without committed progress cancels them, and retry starts from zero. Downloads use a tab-owned temporary browser directory. The tab removes its files on exit, disconnect, permission loss, discard or successful native sharing. A later initialization can reclaim abandoned lock-protected directories. Uploads use the existing mutation queue and Operation Center, cannot pause/resume, validate available PC volume space and Windows names, and resolve conflicts with Replace, Keep both, or Cancel. Refreshing or navigating the panel after admission does not change the captured upload destination. Browser quota and PC free-space checks reject early when available; actual I/O remains authoritative.
 - Files keeps the app header and compact mode selector fixed and hides the large mode rows. File lists own ordinary native touch scrolling, including two-finger scrolling, without feature-specific magnification or transformed layout state.

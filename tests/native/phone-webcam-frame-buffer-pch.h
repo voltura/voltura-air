@@ -5,6 +5,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mferror.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>

@@ -1,13 +1,18 @@
+import { decodeServerFrame, type ServerFrame } from "./serverFrame";
 import type { AiAssistantServerMessage } from "../protocol/messages";
 
 export function parseAiAssistantServerMessage(data: unknown): AiAssistantServerMessage | null {
-  if (typeof data !== "string" || data.length > 40 * 1024) {
-    return null;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
+  const frame = decodeServerFrame(data, maximumLength);
+  return frame ? validateAiAssistantServerMessage(frame) : null;
+}
+
+const maximumLength = 40 * 1024;
+
+export function validateAiAssistantServerMessage({
+  value,
+  length,
+}: ServerFrame): AiAssistantServerMessage | null {
+  if (length > maximumLength) {
     return null;
   }
   if (!record(value) || typeof value.type !== "string") {

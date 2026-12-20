@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resumeSpeechDestination } from "./keepAliveSpeechDictation";
 import { useSpeechDictation } from "./useSpeechDictation";
-import { getActiveSpeechSession, getSpeechDiagnostics } from "./speechRecognitionSession";
+import { getSpeechDiagnostics } from "./speechRecognitionSession";
 
 class MockSpeechRecognition {
   static instances: MockSpeechRecognition[] = [];
@@ -87,7 +87,7 @@ function DictationHarness({
 
 afterEach(() => {
   cleanup();
-  getActiveSpeechSession()?.finish(true);
+  MockSpeechRecognition.instances.forEach((recognition) => recognition.onend?.());
   vi.useRealTimers();
   MockSpeechRecognition.instances = [];
   MockSpeechRecognition.deferEnd = false;
@@ -175,25 +175,33 @@ describe("keep-alive dictation", () => {
     expect(JSON.stringify(getSpeechDiagnostics())).not.toContain("private");
   });
 
-  it("delivers new speech when the recognizer reuses a withdrawn interim index", () => {
-    installMockSpeechRecognition();
-    const onText = vi.fn();
-    render(<DictationHarness onText={onText} />);
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    const native = MockSpeechRecognition.instances[0]!;
-    const first = final("first");
-    act(() => native.onresult?.({ resultIndex: 0, results: [first] }));
+  it.each(["before", "after"])(
+    "delivers new speech when a paused interim is withdrawn %s resume",
+    (timing) => {
+      installMockSpeechRecognition();
+      const onText = vi.fn();
+      render(<DictationHarness onText={onText} />);
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      const native = MockSpeechRecognition.instances[0]!;
+      const first = final("first");
+      act(() => native.onresult?.({ resultIndex: 0, results: [first] }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    const withdrawn = Object.assign([{ transcript: "paused" }], { isFinal: false });
-    act(() => native.onresult?.({ resultIndex: 1, results: [first, withdrawn] }));
-    act(() => native.onresult?.({ resultIndex: 1, results: [first] }));
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      const withdrawn = Object.assign([{ transcript: "paused" }], { isFinal: false });
+      act(() => native.onresult?.({ resultIndex: 1, results: [first, withdrawn] }));
+      const withdraw = () => act(() => native.onresult?.({ resultIndex: 1, results: [first] }));
+      if (timing === "before") {
+        withdraw();
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      if (timing === "after") {
+        withdraw();
+      }
+      act(() => native.onresult?.({ resultIndex: 1, results: [first, final("resumed")] }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    act(() => native.onresult?.({ resultIndex: 1, results: [first, final("resumed")] }));
-
-    expect(onText.mock.calls).toEqual([["first "], ["resumed "]]);
-  });
+      expect(onText.mock.calls).toEqual([["first "], ["resumed "]]);
+    },
+  );
 
   it.each(["disable", "hide", "unmount"])(
     "detaches delivery without killing capture on %s",
@@ -281,11 +289,11 @@ describe("keep-alive dictation", () => {
     act(() => {
       vi.advanceTimersByTime(1999);
     });
-    expect(getActiveSpeechSession()).not.toBeNull();
+    expect(MockSpeechRecognition.instances[0]!.onend).not.toBeNull();
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(getActiveSpeechSession()).toBeNull();
+    expect(MockSpeechRecognition.instances[0]!.onend).toBeNull();
     expect(screen.getByTestId("speech-error").textContent).toBe(
       "Speech input did not start. Tap the microphone to retry.",
     );
@@ -295,6 +303,36 @@ describe("keep-alive dictation", () => {
     MockSpeechRecognition.deferEnd = false;
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(MockSpeechRecognition.instances).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Listening" })).toBeTruthy();
+  });
+
+  it("aborts on pagehide and ignores old speech callbacks after returning", () => {
+    vi.useFakeTimers();
+    installMockSpeechRecognition();
+    MockSpeechRecognition.deferEnd = true;
+    const onText = vi.fn();
+    render(<DictationHarness onText={onText} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const previous = MockSpeechRecognition.instances[0]!;
+    const lateResult = previous.onresult!;
+    const lateEnd = previous.onend!;
+    fireEvent(window, new Event("pagehide"));
+    expect(previous.abort).toHaveBeenCalledOnce();
+    act(() => {
+      lateResult({ resultIndex: 0, results: [final("before")] });
+      vi.advanceTimersByTime(2000);
+    });
+    expect(previous.onresult).toBeNull();
+    fireEvent(window, new Event("pageshow"));
+    expect(MockSpeechRecognition.instances).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => {
+      lateResult({ resultIndex: 0, results: [final("after")] });
+      lateEnd();
+      MockSpeechRecognition.instances[1]!.onresult?.({ resultIndex: 0, results: [final("fresh")] });
+    });
+    expect(onText).toHaveBeenCalledOnce();
+    expect(onText).toHaveBeenCalledWith("fresh ");
     expect(screen.getByRole("button", { name: "Listening" })).toBeTruthy();
   });
 
@@ -322,7 +360,7 @@ describe("keep-alive dictation", () => {
     expect(screen.getByTestId("speech-error").textContent).toContain(
       "Microphone access was denied",
     );
-    expect(getActiveSpeechSession()).toBeNull();
+    expect(MockSpeechRecognition.instances[0]!.onend).toBeNull();
     expect(MockSpeechRecognition.instances).toHaveLength(1);
   });
 });

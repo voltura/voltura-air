@@ -507,7 +507,7 @@ describe("App header and mode navigation", () => {
     vi.useRealTimers();
   });
 
-  it("opens Presentation as a selectable mode and sends its primary action through the acknowledged command path", () => {
+  it("opens Presentation as a selectable mode and sends its primary action through the acknowledged command path", async () => {
     const requestPresentationCommand = vi.fn(() => "presentation-operation-a");
     mockConnection({ requestPresentationCommand });
     render(<App />);
@@ -515,14 +515,14 @@ describe("App header and mode navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     const menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog");
     fireEvent.click(within(menu!).getByRole("button", { name: "Presentation" }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
 
-    expect(screen.getByRole("heading", { name: "Presentation" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Presentation" })).toBeTruthy();
     expect(requestPresentationCommand).toHaveBeenCalledExactlyOnceWith("powerpoint", "next");
     expect(screen.getAllByRole("button", { name: "Trackpad" })).not.toHaveLength(0);
   });
 
-  it("throws away a pairing link when the user keeps their Presentation connection", () => {
+  it("throws away a pairing link when the user keeps their Presentation connection", async () => {
     const beginNewPairing = vi.fn();
     mockConnection({ beginNewPairing });
     const view = render(<App />);
@@ -530,7 +530,7 @@ describe("App header and mode navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     let menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog")!;
     fireEvent.click(within(menu).getByRole("button", { name: "Presentation" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -573,7 +573,7 @@ describe("App header and mode navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     const menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog");
     fireEvent.click(within(menu!).getByRole("button", { name: "Presentation" }));
-    expect(screen.getByRole("heading", { name: "Presentation" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Presentation" })).toBeTruthy();
 
     mockConnection({ presentationCapability: undefined });
     rerender(<App />);
@@ -744,7 +744,7 @@ describe("App header and mode navigation", () => {
     }
   });
 
-  it("leaves a custom screen when a standard mode is selected from Menu", () => {
+  it("leaves a custom screen when a standard mode is selected from Menu", async () => {
     mockConnection({
       customScreensCapability: {
         catalogRevision: "catalog.one",
@@ -770,7 +770,7 @@ describe("App header and mode navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     let menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog");
     fireEvent.click(within(menu!).getByRole("button", { name: "Media controls" }));
-    expect(screen.getByRole("heading", { name: "Media controls" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Media controls" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog");
@@ -868,7 +868,7 @@ describe("App header and mode navigation", () => {
     expect(screen.getByRole("button", { name: "Try reconnect" })).not.toBeNull();
   });
 
-  it("hides mode-button rows on a custom screen and leaves through the compact selector", () => {
+  it("hides mode-button rows on a custom screen and leaves through the compact selector", async () => {
     mockConnection({
       customScreensCapability: {
         catalogRevision: "catalog.one",
@@ -891,14 +891,14 @@ describe("App header and mode navigation", () => {
     });
     render(<App />);
 
-    const openCustomScreen = () => {
+    const openCustomScreen = async () => {
       fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
       const menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog");
       fireEvent.click(within(menu!).getByRole("button", { name: "Media controls" }));
-      expect(screen.getByRole("heading", { name: "Media controls" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Media controls" })).toBeTruthy();
     };
 
-    openCustomScreen();
+    await openCustomScreen();
     expect(document.querySelector(".top-mode-tabs")).toBeNull();
     expect(document.querySelector(".bottom-mode-tabs")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change mode" }));
@@ -1566,7 +1566,7 @@ describe("App header and mode navigation", () => {
     fireEvent.click(within(menu).getByRole("button", { name: "Media controls" }));
 
     expect(screen.queryByText("Live mirror")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Media controls" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Media controls" })).toBeTruthy();
     expect(document.querySelector(".app-shell")?.classList).not.toContain("screen-view-active");
   });
 

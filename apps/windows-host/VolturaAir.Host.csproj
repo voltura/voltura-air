@@ -7,6 +7,7 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <!-- The mixed WPF/WinForms host needs DPI awareness established by its manifest before WPF initializes. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -61,13 +62,8 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
-    <Content Include="Assets\CustomPointerTemplates\*.cur">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Content>
-    <Content Include="Native\win-x64\datachannel.dll">
-      <Link>datachannel.dll</Link>
+    <Content Include="Native\win-x64\datachannel.dll;Native\win-x64\opus.dll">
+      <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
@@ -99,6 +95,20 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
+
+  <Target Name="PackCursorTemplates" BeforeTargets="AssignTargetPaths"
+          Condition="'$(DesignTimeBuild)' != 'true' AND !$(MSBuildProjectFile.EndsWith('_wpftmp.csproj'))"
+          Inputs="$(MSBuildProjectFullPath);Assets\CustomPointerTemplates;@(None->WithMetadataValue('Extension', '.cur'))"
+          Outputs="$(IntermediateOutputPath)CustomPointerTemplates.zip">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <ZipDirectory SourceDirectory="Assets\CustomPointerTemplates"
+                  DestinationFile="$(IntermediateOutputPath)CustomPointerTemplates.zip"
+                  Overwrite="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)CustomPointerTemplates.zip" LogicalName="CustomPointerTemplates.zip" />
+      <FileWrites Include="$(IntermediateOutputPath)CustomPointerTemplates.zip" />
+    </ItemGroup>
+  </Target>
 
   <Target Name="InvalidateStaleWpfMarkupCache"
           BeforeTargets="MarkupCompilePass1"

@@ -7,7 +7,8 @@ const bootAssetPaths = new Set(bootAssets.map((path) => `${appBase}${path}`));
 const shellFiles = [
   "",
   "manifest.webmanifest",
-  "icon.svg",
+  "favicon-16.png",
+  "favicon-32.png",
   "apple-touch-icon.png",
   "icons/icon-192.png",
   "icons/icon-512.png",

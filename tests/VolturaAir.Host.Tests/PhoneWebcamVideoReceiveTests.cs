@@ -41,8 +41,8 @@ public sealed class PhoneWebcamVideoReceiveTests
     [InlineData(65537)]
     public void InvalidNativeLengthsAreIgnoredWithoutReadingMemory(int length)
     {
-        using var depacketizer = new H264RtpDepacketizer();
-        H264DepacketizeResult result = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, 0, length);
+        var depacketizer = new H264RtpDepacketizer();
+        H264DepacketizeResult result = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, 0, length, out _);
         Assert.Null(result.AccessUnit);
         Assert.False(result.RequestKeyFrame);
     }
@@ -50,17 +50,19 @@ public sealed class PhoneWebcamVideoReceiveTests
     [Fact]
     public void FragmentedVideoRemainsOwnedAfterNativePacketMemoryIsReusedAndFreed()
     {
-        using var depacketizer = new H264RtpDepacketizer();
+        var depacketizer = new H264RtpDepacketizer();
         nint packet = Marshal.AllocHGlobal(64);
         H264DepacketizeResult completed;
         try
         {
             byte[] first = Packet(1, false, [0x7c, 0x85, 1, 2]);
             Marshal.Copy(first, 0, packet, first.Length);
-            Assert.Null(PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, first.Length).AccessUnit);
+            Assert.Null(PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, first.Length, out var header).AccessUnit);
+            Assert.Equal((ushort)1, header.Sequence);
+            Assert.Equal(12, header.PayloadOffset);
             byte[] last = Packet(2, true, [0x7c, 0x45, 3, 4]);
             Marshal.Copy(last, 0, packet, last.Length);
-            completed = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, last.Length);
+            completed = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, last.Length, out _);
             Marshal.Copy(new byte[64], 0, packet, 64);
         }
         finally
@@ -69,18 +71,19 @@ public sealed class PhoneWebcamVideoReceiveTests
         }
         Assert.False(completed.RequestKeyFrame);
         Assert.Equal(10u, completed.RtpTimestamp);
-        Assert.Equal([0, 0, 0, 1, 0x65, 1, 2, 3, 4], completed.AccessUnit);
+        Assert.Equal([0, 0, 0, 1, 0x65, 1, 2, 3, 4], completed.AccessUnit?.ToArray());
     }
 
     [Fact]
     public void MalformedNativePacketRequestsRecovery()
     {
-        using var depacketizer = new H264RtpDepacketizer();
+        var depacketizer = new H264RtpDepacketizer();
         nint packet = Marshal.AllocHGlobal(1);
         try
         {
             Marshal.WriteByte(packet, 0x80);
-            H264DepacketizeResult result = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, 1);
+            H264DepacketizeResult result = PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, 1, out var header);
+            Assert.Equal(default, header);
             Assert.True(result.RequestKeyFrame);
             Assert.Null(result.AccessUnit);
         }
@@ -93,7 +96,7 @@ public sealed class PhoneWebcamVideoReceiveTests
     [Fact]
     public void NativeReceiveForwardsTheLossToTheNextAccessUnitOnly()
     {
-        using var depacketizer = new H264RtpDepacketizer();
+        var depacketizer = new H264RtpDepacketizer();
         nint packet = Marshal.AllocHGlobal(64);
         try
         {
@@ -101,7 +104,7 @@ public sealed class PhoneWebcamVideoReceiveTests
             void Push(byte[] data)
             {
                 Marshal.Copy(data, 0, packet, data.Length);
-                PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, data.Length,
+                PhoneWebcamWebRtcPeer.DepacketizeVideoRtpPacket(depacketizer, packet, data.Length, out _,
                     (_, _, discontinuity) => received.Add(discontinuity));
             }
             Push(Packet(1, false, [0x7c, 0x85, 1]));
@@ -114,6 +117,32 @@ public sealed class PhoneWebcamVideoReceiveTests
         {
             Marshal.FreeHGlobal(packet);
         }
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(uint.MaxValue - 1500)]
+    public async Task ShortBurstDecodesKeyFrameAndItsDependentPicturesAcrossRtpWrap(uint start)
+    {
+        byte[] key = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var events = Channel.CreateUnbounded<ulong>();
+        await using var pipeline = new PhoneWebcamVideoPipeline(frame =>
+        {
+            using (frame) events.Writer.TryWrite(frame.SourceTimestamp90Khz);
+        }, new PhoneWebcamFrameSequence());
+        pipeline.KeyFrameRequested += (_, _) => events.Writer.TryWrite(ulong.MaxValue);
+        pipeline.Submit(key, start);
+        Array.Clear(key); // The next RTP callback may overwrite all borrowed input immediately.
+        for (uint i = 1; i <= 3; i++)
+        {
+            byte[] delta = PhoneWebcamFeatureTests.ReadAccessUnit($"chromium-bear-320x192-baseline-frame-{i}.h264.b64");
+            pipeline.Submit(delta, unchecked(start + i * 3000));
+            Array.Clear(delta);
+        }
+        pipeline.Start();
+        for (uint i = 0; i <= 3; i++)
+            Assert.Equal((ulong)unchecked(start + i * 3000), await events.Reader.ReadAsync(deadline.Token));
     }
 
     [Fact]
@@ -148,14 +177,14 @@ public sealed class PhoneWebcamVideoReceiveTests
         Assert.True(pps > 0 && sei > pps);
         if (idrInSameUnitAsSps)
         {
-            pipeline.Submit(keyFrame[pps..sei], 10);
+            pipeline.Submit(keyFrame.AsSpan()[pps..sei], 10);
             pipeline.Submit([.. keyFrame[..pps], .. keyFrame[sei..]], 20);
         }
         else
         {
-            pipeline.Submit(keyFrame[..pps], 5);
-            pipeline.Submit(keyFrame[pps..sei], 10);
-            pipeline.Submit(keyFrame[sei..], 20);
+            pipeline.Submit(keyFrame.AsSpan()[..pps], 5);
+            pipeline.Submit(keyFrame.AsSpan()[pps..sei], 10);
+            pipeline.Submit(keyFrame.AsSpan()[sei..], 20);
         }
 
         pipeline.Start();
@@ -214,9 +243,10 @@ public sealed class PhoneWebcamVideoReceiveTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WebcamPipelineWaitsForAKeyFrameAfterTransportLossOrQueueOverflow(bool overflow)
+    [InlineData(0, 30u)] // transport discontinuity
+    [InlineData(4, 6020u)] // count limit
+    [InlineData(1, 9021u)] // time limit
+    public async Task WebcamPipelineWaitsForAKeyFrameAfterTransportLossOrQueueOverflow(int pending, uint timestamp)
     {
         byte[] keyFrame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
         byte[] dependentFrame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-frame-1.h264.b64");
@@ -238,8 +268,9 @@ public sealed class PhoneWebcamVideoReceiveTests
         {
             pipeline.Submit(keyFrame, 10);
             Assert.Equal(10UL, await events.Reader.ReadAsync(deadline.Token));
-            if (overflow) pipeline.Submit(dependentFrame, 20);
-            pipeline.Submit(dependentFrame, 30, discontinuity: !overflow);
+            for (int i = 0; i < pending; i++)
+                pipeline.Submit(dependentFrame, 20u + (uint)i * 1500);
+            pipeline.Submit(dependentFrame, timestamp, discontinuity: pending == 0);
         }
         finally
         {
@@ -247,8 +278,8 @@ public sealed class PhoneWebcamVideoReceiveTests
         }
 
         Assert.Equal(0UL, await events.Reader.ReadAsync(deadline.Token));
-        pipeline.Submit(keyFrame, 40);
-        Assert.Equal(40UL, await events.Reader.ReadAsync(deadline.Token));
+        pipeline.Submit(keyFrame, 12000);
+        Assert.Equal(12000UL, await events.Reader.ReadAsync(deadline.Token));
     }
 
     private static byte[] Packet(ushort sequence, bool marker, byte[] payload)

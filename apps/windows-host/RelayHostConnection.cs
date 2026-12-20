@@ -323,18 +323,10 @@ internal sealed class RelayHostConnection : IAsyncDisposable
                 socket);
             try
             {
-                using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-                {
-                    connectTimeout.CancelAfter(ConnectTimeout);
-                    socket = await _connectSocket(CreateHostUri(), connectTimeout.Token);
-                }
+                socket = await ConnectAsync(_connectSocket, CreateHostUri(), cancellationToken);
                 SetState(State, FailureCode, socket);
                 phase = "authenticate";
-                using (var authenticationTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-                {
-                    authenticationTimeout.CancelAfter(AuthenticationTimeout);
-                    await AuthenticateAsync(socket, authenticationTimeout.Token);
-                }
+                await AuthenticateAsync(socket, _identity, 2048, cancellationToken);
                 attempt = 0;
                 SetState(RelayConnectionState.Connected, null, socket);
                 RequeuePendingDeviceCloses();
@@ -391,7 +383,15 @@ internal sealed class RelayHostConnection : IAsyncDisposable
         SetState(RelayConnectionState.Disconnected, FailureCode, null);
     }
 
-    private static async Task<WebSocket> ConnectSocketAsync(Uri uri, CancellationToken cancellationToken)
+    internal static async Task<WebSocket> ConnectAsync(
+        Func<Uri, CancellationToken, Task<WebSocket>> connectSocket, Uri uri, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ConnectTimeout);
+        return await connectSocket(uri, timeout.Token).ConfigureAwait(false);
+    }
+
+    internal static async Task<WebSocket> ConnectSocketAsync(Uri uri, CancellationToken cancellationToken)
     {
         var socket = CreateClientSocket();
         try
@@ -414,19 +414,27 @@ internal sealed class RelayHostConnection : IAsyncDisposable
         return socket;
     }
 
-    private async Task AuthenticateAsync(WebSocket socket, CancellationToken cancellationToken)
+    internal static async Task AuthenticateAsync(
+        WebSocket socket, RelayRoutingIdentity identity, int maximumBytes, CancellationToken cancellationToken)
     {
-        await SendTextAsync(socket, new { type = "relay.host.hello", routeId = _identity.RouteId, publicKey = _identity.PublicKey }, cancellationToken);
-        using var challenge = await ReceiveTextAsync(socket, cancellationToken);
-        if (!challenge.RootElement.TryGetProperty("type", out var type) || type.GetString() != "relay.host.challenge" ||
-            !challenge.RootElement.TryGetProperty("challenge", out var challengeValue) || challengeValue.GetString() is not { Length: 43 } nonce)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(AuthenticationTimeout);
+        var buffer = new byte[maximumBytes];
+        await SendTextAsync(socket, new { type = "relay.host.hello", routeId = identity.RouteId, publicKey = identity.PublicKey }, timeout.Token).ConfigureAwait(false);
+        using (var challenge = await ReceiveTextAsync(socket, buffer, timeout.Token).ConfigureAwait(false))
         {
-            throw new InvalidDataException("Relay authentication challenge was invalid.");
+            var root = challenge.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || !type.ValueEquals("relay.host.challenge") ||
+                !root.TryGetProperty("challenge", out var value) || value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: 43 } nonce)
+            {
+                throw new InvalidDataException("Relay authentication challenge was invalid.");
+            }
+            await SendTextAsync(socket, new { type = "relay.host.proof", signature = identity.SignChallenge(nonce) }, timeout.Token).ConfigureAwait(false);
         }
-
-        await SendTextAsync(socket, new { type = "relay.host.proof", signature = _identity.SignChallenge(nonce) }, cancellationToken);
-        using var accepted = await ReceiveTextAsync(socket, cancellationToken);
-        if (!accepted.RootElement.TryGetProperty("type", out type) || type.GetString() != "relay.host.accepted")
+        using var accepted = await ReceiveTextAsync(socket, buffer, timeout.Token).ConfigureAwait(false);
+        if (accepted.RootElement.ValueKind != JsonValueKind.Object ||
+            !accepted.RootElement.TryGetProperty("type", out var result) || result.ValueKind != JsonValueKind.String || !result.ValueEquals("relay.host.accepted"))
         {
             throw new InvalidDataException("Relay authentication was rejected.");
         }
@@ -559,7 +567,6 @@ internal sealed class RelayHostConnection : IAsyncDisposable
         var socket = runtime.Socket;
         if (runtime.State != RelayConnectionState.Connected || socket?.State != WebSocketState.Open)
             throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
-        var bytes = envelope.Encode();
         await _sendGate.WaitAsync(cancellationToken);
         try
         {
@@ -569,9 +576,7 @@ internal sealed class RelayHostConnection : IAsyncDisposable
                 throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
             // Once admitted, the shared write belongs to the relay connection. A device
             // leaving must not cancel ClientWebSocket.SendAsync and abort every device.
-            using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            sendTimeout.CancelAfter(SendTimeout);
-            try { await socket.SendAsync(bytes, WebSocketMessageType.Binary, true, sendTimeout.Token); }
+            try { await SendEnvelopeCoreAsync(socket, envelope, _shutdown.Token); }
             catch (Exception exception) when (exception is OperationCanceledException or WebSocketException or ObjectDisposedException)
             {
                 AbortForRecovery(socket, "upstream-send-failed");
@@ -579,6 +584,22 @@ internal sealed class RelayHostConnection : IAsyncDisposable
             }
         }
         finally { _sendGate.Release(); }
+    }
+
+    internal static async Task SendEnvelopeCoreAsync(WebSocket socket, RelayEnvelope envelope, CancellationToken connectionToken)
+    {
+        using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(connectionToken);
+        sendTimeout.CancelAfter(SendTimeout);
+        byte[] payload = envelope.Encode();
+        try
+        {
+            await socket.SendAsync(payload, WebSocketMessageType.Binary, true, sendTimeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException)
+        {
+            // Some transports surface the underlying write failure directly.
+            throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely, exception);
+        }
     }
 
     private Uri CreateHostUri()
@@ -592,13 +613,12 @@ internal sealed class RelayHostConnection : IAsyncDisposable
 
     private static async Task SendTextAsync(WebSocket socket, object payload, CancellationToken cancellationToken)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Wire);
         await socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken);
     }
 
-    private static async Task<JsonDocument> ReceiveTextAsync(WebSocket socket, CancellationToken cancellationToken)
+    private static async Task<JsonDocument> ReceiveTextAsync(WebSocket socket, byte[] bytes, CancellationToken cancellationToken)
     {
-        var bytes = new byte[2048];
         var message = await WebSocketTransport.ReceiveBoundedMessageAsync(
             socket,
             bytes,
@@ -606,7 +626,7 @@ internal sealed class RelayHostConnection : IAsyncDisposable
             bytes.Length,
             cancellationToken);
         if (message is null) throw new InvalidDataException();
-        return JsonDocument.Parse(message.Value.Buffer.AsMemory(0, message.Value.Count), new JsonDocumentOptions { MaxDepth = 8 });
+        return JsonDocument.Parse(message.Value, new JsonDocumentOptions { MaxDepth = 8 });
     }
 
     internal static async Task<RelayEnvelope?> ReceiveRelayEnvelopeAsync(
@@ -621,7 +641,7 @@ internal sealed class RelayHostConnection : IAsyncDisposable
             MaximumRelayEnvelopeBytes,
             cancellationToken);
         if (message is null) return null;
-        if (!RelayEnvelope.TryDecode(message.Value.Buffer.AsSpan(0, message.Value.Count), out var envelope) || envelope is null)
+        if (!RelayEnvelope.TryDecode(message.Value.Span, out var envelope) || envelope is null)
         {
             throw new InvalidDataException("Relay envelope was invalid.");
         }

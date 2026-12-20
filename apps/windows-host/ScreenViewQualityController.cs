@@ -26,17 +26,20 @@ internal sealed class ScreenViewQualityController
     private const int DataSaverMaximumWidth = 1920;
     private const int DataSaverMaximumHeight = 1080;
     private static readonly double[] ResolutionScales = [1d, 0.875d, 0.75d, 2d / 3d, 0.625d, 0.5d, 0.375d, 1d / 3d, 0.25d];
-    private static readonly int[] FrameRates = [60, 30, 20, 15, 10, 5];
+    private static readonly int[] FrameRates = [60, 30, 20, 15, 10, 7, 5];
     private static readonly TimeSpan BackpressureWindow = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan BackpressureChangeSpacing = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan HealthyUpgradeDelay = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan HealthyUpgradeDelay = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan EstimateWindow = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan UpgradeTrial = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan FailedUpgradeCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan UnsupportedProfileRetryCooldown = TimeSpan.FromSeconds(60);
     private readonly Lock _gate = new();
+    private ScreenViewDelivery _delivery = new();
     private readonly DirectScreenQualityMode _mode;
     private readonly int _maximumBitrate;
     private readonly bool _isBitrateConstrained;
+    private readonly int _reservedBitrate;
     private List<ScreenViewQualityProfile> _profiles;
     private DateTimeOffset[] _unsupportedUntil;
     private int _index;
@@ -45,6 +48,9 @@ internal sealed class ScreenViewQualityController
     private DateTimeOffset _backpressureWindowStarted;
     private DateTimeOffset _lastBackpressureChange = DateTimeOffset.MinValue;
     private DateTimeOffset? _healthySince;
+    private DateTimeOffset? _lowRateSince;
+    private (int Rate, DateTimeOffset At) _lastEstimate;
+    private (int Rate, bool Delivered) _trialEstimate;
     private int? _upgradeTrialPreviousIndex;
     private DateTimeOffset _upgradeTrialUntil;
 
@@ -56,12 +62,13 @@ internal sealed class ScreenViewQualityController
     {
         _mode = mode;
         _isBitrateConstrained = maximumBitrate is not null;
+        _reservedBitrate = Math.Max(0, reservedBitrate);
         _maximumBitrate = Math.Max(500_000, Math.Min(
             maximumBitrate ?? DirectMaximumBitrate,
-            mode == DirectScreenQualityMode.DataSaver ? DataSaverMaximumBitrate : DirectMaximumBitrate) - Math.Max(0, reservedBitrate));
-        _profiles = CreateProfiles(source, mode, _maximumBitrate);
+            mode == DirectScreenQualityMode.DataSaver ? DataSaverMaximumBitrate : DirectMaximumBitrate) - _reservedBitrate);
+        _profiles = CreateProfiles(source, mode, _maximumBitrate, _reservedBitrate);
         _unsupportedUntil = new DateTimeOffset[_profiles.Count];
-        _index = maximumBitrate is null ? FindInitialDirectProfile(source) : FindHighestAffordableProfile(_maximumBitrate);
+        _index = _isBitrateConstrained ? FindHighestAffordableProfile(_maximumBitrate) : FindInitialDirectProfile();
     }
 
     public ScreenViewQualityProfile Current
@@ -74,11 +81,25 @@ internal sealed class ScreenViewQualityController
         lock (_gate)
         {
             ScreenViewQualityProfile previous = _profiles[_index];
-            _profiles = CreateProfiles(source, _mode, _maximumBitrate);
+            _profiles = CreateProfiles(source, _mode, _maximumBitrate, _reservedBitrate);
             _unsupportedUntil = new DateTimeOffset[_profiles.Count];
-            _index = _isBitrateConstrained ? FindHighestAffordableProfile(_maximumBitrate) : FindInitialDirectProfile(source);
+            _index = _isBitrateConstrained ? FindHighestAffordableProfile(_maximumBitrate) : FindInitialDirectProfile();
+            _delivery = new();
             ResetObservations();
             return _profiles[_index] != previous;
+        }
+    }
+
+    public void ReportFrameSent(int encodedBytes, DateTimeOffset now)
+    {
+        lock (_gate) _delivery.Sent(encodedBytes, now);
+    }
+
+    public void ReportVideoIdle(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_delivery.Idle(now)) _lowRateSince = null;
         }
     }
 
@@ -103,38 +124,106 @@ internal sealed class ScreenViewQualityController
         }
     }
 
+    // A sharp capacity drop can build seconds of backlog before two decoder
+    // reports arrive. Require fresh, sustained evidence before skipping profiles.
+    public bool ReportReceiverBitrate(int bitrate, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            _lastEstimate = (bitrate, now);
+            if (bitrate <= 0 || bitrate >= _profiles[_index].TargetBitrate / 2 ||
+                _delivery.IsEstimateLagging(bitrate, now) ||
+                (_upgradeTrialPreviousIndex is not null && now <= _upgradeTrialUntil &&
+                    _consecutiveUnhealthy == 0 && _trialEstimate.Rate > 0 && bitrate >= _trialEstimate.Rate))
+            {
+                _lowRateSince = null;
+                return false;
+            }
+            if (_lowRateSince is not { } since || now - since > EstimateWindow)
+            {
+                _lowRateSince = now;
+                return false;
+            }
+            if (now - since < TimeSpan.FromMilliseconds(150)) return false;
+            _lowRateSince = null;
+            // If the previous rate was actually delivered, a modest dip during
+            // an upgrade should undo that trial before abandoning more profiles.
+            if (_trialEstimate.Delivered && now <= _upgradeTrialUntil &&
+                bitrate >= _trialEstimate.Rate / 2 && RollBackUpgradeTrial(now)) return true;
+            return ReduceToBudget(bitrate - _reservedBitrate, now);
+        }
+    }
+
+    private bool ReduceToBudget(int budget, DateTimeOffset now)
+    {
+        int next = FindHighestAffordableProfile(budget);
+        while (next < _profiles.Count && now < _unsupportedUntil[next]) next++;
+        if (next <= _index || next == _profiles.Count) return false;
+
+        ExpireUpgradeTrial(now);
+        RollBackUpgradeTrial(now);
+        _index = Math.Max(_index, next);
+        ResetObservations();
+        return true;
+    }
+
     public bool ReportReceiverQuality(ScreenViewReceiverQuality quality, DateTimeOffset now)
     {
         lock (_gate)
         {
             ExpireUpgradeTrial(now);
-            bool decoded = quality.FramesDecoded > 0;
-            bool unhealthy = quality.FreezeCount > 0 ||
-                quality.FramesDropped > Math.Max(3, quality.FramesDecoded / 10);
-
-            _consecutiveUnhealthy = unhealthy ? _consecutiveUnhealthy + 1 : 0;
-            if (_consecutiveUnhealthy >= 2)
+            int estimate = now - _lastEstimate.At <= EstimateWindow ? _lastEstimate.Rate : 0;
+            ScreenViewDeliveryState state = _delivery.Observe(quality, _profiles[_index].FramesPerSecond, estimate, now);
+            if (state == ScreenViewDeliveryState.SlowStart)
             {
-                return RollBackUpgradeTrial(now) || MoveWorse();
+                int budget = quality.FramesDecoded > 0
+                    ? RelayTurnConfiguration.HighBitrate
+                    : RelayTurnConfiguration.DataSaverBitrate;
+                return ReduceToBudget(budget - _reservedBitrate, now);
             }
 
-            if (!decoded || unhealthy)
+            _consecutiveUnhealthy = state == ScreenViewDeliveryState.Unhealthy ? _consecutiveUnhealthy + 1 : 0;
+            if (_consecutiveUnhealthy >= 2)
+            {
+                if (!RollBackUpgradeTrial(now)) return MoveWorse();
+                // Reverting to the old rate alone can leave seconds of pictures
+                // in flight. Give them room to drain only if capacity also fell
+                // materially below the estimate that sustained the old rate.
+                if (estimate > 0 && _trialEstimate.Delivered && estimate < _trialEstimate.Rate * 0.85 &&
+                    estimate < _profiles[_index].TargetBitrate)
+                    MoveWorse();
+                return true;
+            }
+
+            if (state != ScreenViewDeliveryState.Healthy)
             {
                 _healthySince = null;
                 return false;
             }
 
-            if (_upgradeTrialPreviousIndex is not null) return false;
-
+            // Playback during a successful trial counts toward the next step.
             _healthySince ??= now;
-            if (now - _healthySince < HealthyUpgradeDelay) return false;
-            _healthySince = null;
+            if (_upgradeTrialPreviousIndex is not null || now - _healthySince < HealthyUpgradeDelay) return false;
             int better = FindNextAvailableBetter(now);
+            // Wait longer before doubling the bitrate for the same picture.
+            // Smaller steps can use the normal trial even when REMB lags.
+            if (better >= 0 && estimate > 0 && _profiles[better].CaptureProfile == _profiles[_index].CaptureProfile &&
+                _profiles[better].RequiredBitrate >= 2 * _profiles[_index].TargetBitrate &&
+                estimate < _profiles[better].RequiredBitrate * 0.9 && now - _healthySince < HealthyUpgradeDelay * 3)
+                return false;
+            // Count the first interval on the new profile when the receiver
+            // confirmed delivery. A shortfall during the trial resets it.
+            _healthySince = _delivery.ConfirmedEstimate ? now : null;
             if (better < 0) return false;
             int previousIndex = _index;
+            _lowRateSince = null;
             _backpressureCount = 0;
             _index = better;
             _upgradeTrialPreviousIndex = previousIndex;
+            // Estimates can lag a successful profile change. An unchanged, healthy
+            // estimate from the previous profile is not evidence of a sudden drop.
+            _trialEstimate = estimate >= _profiles[previousIndex].TargetBitrate / 2 || _delivery.ConfirmedEstimate
+                ? (estimate, _delivery.ConfirmedEstimate) : default;
             _upgradeTrialUntil = now + UpgradeTrial;
             return true;
         }
@@ -153,7 +242,8 @@ internal sealed class ScreenViewQualityController
     internal static List<ScreenViewQualityProfile> CreateProfiles(
         ScreenViewSource source,
         DirectScreenQualityMode mode,
-        int maximumBitrate)
+        int maximumBitrate,
+        int reservedBitrate = 0)
     {
         (int sourceWidth, int sourceHeight) =
             FitWithinFrameLimit(source.Width, source.Height, ScreenViewH264Limits.Level52.MaximumMacroblocksPerFrame);
@@ -161,12 +251,13 @@ internal sealed class ScreenViewQualityController
 
         if (mode == DirectScreenQualityMode.DataSaver)
         {
+            bool portrait = sourceHeight > sourceWidth;
             double saverScale = Math.Min(1d, Math.Min(
-                (double)DataSaverMaximumWidth / sourceWidth,
-                (double)DataSaverMaximumHeight / sourceHeight));
+                (double)(portrait ? DataSaverMaximumHeight : DataSaverMaximumWidth) / sourceWidth,
+                (double)(portrait ? DataSaverMaximumWidth : DataSaverMaximumHeight) / sourceHeight));
             sourceWidth = Even(sourceWidth * saverScale);
             sourceHeight = Even(sourceHeight * saverScale);
-            double minimumScale = Math.Min(1d, Math.Max(320d / sourceWidth, 180d / sourceHeight));
+            double minimumScale = Math.Min(1d, Math.Max((portrait ? 180d : 320d) / sourceWidth, (portrait ? 320d : 180d) / sourceHeight));
             floorWidth = Even(sourceWidth * minimumScale);
             floorHeight = Even(sourceHeight * minimumScale);
             maximumBitrate = Math.Min(maximumBitrate, DataSaverMaximumBitrate);
@@ -189,7 +280,14 @@ internal sealed class ScreenViewQualityController
             .Select(item =>
             {
                 int required = TargetBitrate(item.Width, item.Height, item.Fps);
-                return new ScreenViewQualityProfile(item.Width, item.Height, item.Fps, required, Math.Min(maximumBitrate, required));
+                // A preset-sized estimate (e.g. 1080p30 at 8 Mbps) can absorb the small
+                // audio allowance through compression without losing a resolution step.
+                int target = Math.Min(maximumBitrate, required);
+                if (mode == DirectScreenQualityMode.Quality && item.Fps == 30)
+                    target = Math.Min(maximumBitrate, required + required / 4);
+                if (required > target && required - target <= Math.Min(reservedBitrate, ScreenViewSystemAudioCapture.TransportAllowance))
+                    required = target;
+                return new ScreenViewQualityProfile(item.Width, item.Height, item.Fps, required, target);
             })
             .Where(profile =>
                 profile.RequiredBitrate <= initialRequiredBitrate ||
@@ -207,7 +305,20 @@ internal sealed class ScreenViewQualityController
         }
         if (profiles.Count == 0)
             throw new InvalidOperationException("The selected display does not permit a supported H.264 screen profile.");
+        // Even at five fps a 4K desktop can require more than a slow link can
+        // carry. Keep the final readable dimensions and adapt compression alone.
+        if (profiles[^1].RequiredBitrate > profiles[^1].TargetBitrate)
+            profiles[^1] = profiles[^1] with { RequiredBitrate = profiles[^1].TargetBitrate };
+        AddBudget(RelayTurnConfiguration.StandardBitrate);
+        AddBudget(RelayTurnConfiguration.DataSaverBitrate);
         return profiles;
+
+        void AddBudget(int ceiling)
+        {
+            int budget = Math.Max(500_000, ceiling - reservedBitrate);
+            if (budget < profiles[^1].TargetBitrate)
+                profiles.Add(profiles[^1] with { RequiredBitrate = budget, TargetBitrate = budget });
+        }
     }
 
     internal static (int Width, int Height) ReadabilityFloor(ScreenViewSource source)
@@ -225,11 +336,10 @@ internal sealed class ScreenViewQualityController
             Math.Min(maximumHeight, Even(source.Height * scale)));
     }
 
-    private int FindInitialDirectProfile(ScreenViewSource source)
+    private int FindInitialDirectProfile()
     {
-        (int width, int height) =
-            FitWithinFrameLimit(source.Width, source.Height, ScreenViewH264Limits.Level52.MaximumMacroblocksPerFrame);
-        int exact = _profiles.FindIndex(profile => profile.Width == width && profile.Height == height && profile.FramesPerSecond == 30);
+        // The ladder is sorted by descending bitrate, then pixel count.
+        int exact = _profiles.FindIndex(profile => profile.FramesPerSecond == 30);
         return exact >= 0 ? exact : FindHighestAffordableProfile(_maximumBitrate);
     }
 
@@ -251,6 +361,7 @@ internal sealed class ScreenViewQualityController
 
     private bool MoveWorse()
     {
+        _lowRateSince = null;
         _consecutiveUnhealthy = 0;
         _healthySince = null;
         _upgradeTrialPreviousIndex = null;
@@ -271,6 +382,7 @@ internal sealed class ScreenViewQualityController
         if (_upgradeTrialPreviousIndex is not int previous) return false;
         _unsupportedUntil[_index] = now + FailedUpgradeCooldown;
         _index = previous;
+        _lowRateSince = null;
         _backpressureCount = 0;
         _upgradeTrialPreviousIndex = null;
         _consecutiveUnhealthy = 0;
@@ -280,8 +392,10 @@ internal sealed class ScreenViewQualityController
 
     private void ResetObservations()
     {
+        _lowRateSince = null;
         _consecutiveUnhealthy = 0;
         _backpressureCount = 0;
+        _lastEstimate = default;
         _lastBackpressureChange = DateTimeOffset.MinValue;
         _healthySince = null;
         _upgradeTrialPreviousIndex = null;

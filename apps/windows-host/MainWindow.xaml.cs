@@ -350,11 +350,6 @@ public partial class MainWindow : Window
         WindowFocusReset.AfterShow(this);
     }
 
-    public void ShowPairedStatus()
-    {
-        ShowPage(HostPage.Connect);
-    }
-
     public void ShowAwakePreferences()
     {
         _preferencesPage.OpenSection("Keep awake");
@@ -371,11 +366,6 @@ public partial class MainWindow : Window
     internal bool ShouldCloseAfterDeviceConnected() =>
         IsVisible &&
         (_navigation.ActivePage == HostPage.Connect || WindowState == WindowState.Minimized);
-
-    public void UpdateServerUrl(string serverUrl)
-    {
-        _connectPage.UpdateServerUrl(serverUrl);
-    }
 
     protected override void OnClosed(EventArgs e)
     {

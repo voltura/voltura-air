@@ -26,6 +26,28 @@ function createWorker(caches, fetch = () => Promise.reject(new Error("Offline"))
   return listeners;
 }
 
+const index = readFileSync(new URL("../../apps/mobile-web/index.html", import.meta.url), "utf8");
+const bootstrap = index.match(/<script>([\s\S]*?)<\/script>/u)[1];
+
+test("appearance bootstrap tolerates unavailable storage and read-only corrupt state", () => {
+  runInNewContext(bootstrap, {
+    get localStorage() {
+      throw new Error("Storage blocked");
+    },
+  });
+  const document = { documentElement: { dataset: {} } };
+  runInNewContext(bootstrap, {
+    document,
+    localStorage: {
+      getItem: (key) => key.endsWith(".themeMode") ? "dark" : "{",
+      removeItem() {
+        throw new Error("Read only");
+      },
+    },
+  });
+  assert.equal(document.documentElement.dataset.theme, "dark");
+});
+
 test("mobile service worker installs the compiled scripts and stylesheet with its scoped shell", async () => {
   let installed;
   let cachePaths;
@@ -50,6 +72,9 @@ test("mobile service worker installs the compiled scripts and stylesheet with it
   });
   await installed;
   assert.ok(cachePaths.includes("/air/app/"));
+  assert.ok(cachePaths.includes("/air/app/icons/icon-512.png"));
+  assert.ok(!cachePaths.includes("/air/app/icon.svg"));
+  assert.equal(new Set(cachePaths).size, cachePaths.length);
   assert.deepEqual(cachePaths.slice(-3), [
     "/air/app/assets/index-1.js",
     "/air/app/assets/runtime-1.js",

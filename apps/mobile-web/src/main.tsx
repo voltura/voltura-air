@@ -1,11 +1,10 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { CustomScreenBrowserPreviewRoot } from "./app/CustomScreenBrowserPreviewRoot";
 import {
-  readCustomScreenPreviewControlDepth,
-  readCustomScreenPreviewId,
-} from "./features/custom-screens";
+  CustomScreenBrowserPreviewRoot,
+  readCustomScreenPreview,
+} from "./app/CustomScreenBrowserPreviewRoot";
 import { recoverFromChunkLoadError } from "./foundation/pwa/freshAppRefresh";
 import { getDisplayMode } from "./foundation/platform/clientEnvironment";
 import "./styles.css";
@@ -19,22 +18,21 @@ if (import.meta.env.PROD) {
 }
 
 document.documentElement.dataset.displayMode = getDisplayMode();
-const previewScreenId = readCustomScreenPreviewId(window.location.href);
-const previewControlDepth = readCustomScreenPreviewControlDepth(window.location.href);
+const preview = readCustomScreenPreview(window.location.href);
 const screenViewPreview =
   import.meta.env.DEV && new URL(window.location.href).searchParams.get("screenPreview") === "1";
 const fileManagerPreview =
   import.meta.env.DEV && new URL(window.location.href).searchParams.get("filesPreview") === "1";
-const ScreenViewBrowserPreviewRoot = lazy(() =>
-  import("./features/screen-view").then((module) => ({
-    default: module.ScreenViewBrowserPreviewRoot,
-  })),
-);
-const FileManagerBrowserPreviewRoot = lazy(() =>
-  import("./app/FileManagerBrowserPreviewRoot").then((module) => ({
-    default: module.FileManagerBrowserPreviewRoot,
-  })),
-);
+const ScreenViewBrowserPreviewRoot = import.meta.env.DEV
+  ? lazy(() => import("./app/ScreenViewBrowserPreviewRoot"))
+  : () => null;
+const FileManagerBrowserPreviewRoot = import.meta.env.DEV
+  ? lazy(() =>
+      import("./app/FileManagerBrowserPreviewRoot").then((module) => ({
+        default: module.FileManagerBrowserPreviewRoot,
+      })),
+    )
+  : () => null;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -46,13 +44,10 @@ createRoot(document.getElementById("root")!).render(
       <Suspense fallback={null}>
         <ScreenViewBrowserPreviewRoot />
       </Suspense>
-    ) : previewScreenId === null ? (
+    ) : preview === null ? (
       <App />
     ) : (
-      <CustomScreenBrowserPreviewRoot
-        controlDepth={previewControlDepth}
-        screenId={previewScreenId}
-      />
+      <CustomScreenBrowserPreviewRoot {...preview} />
     )}
   </StrictMode>,
 );
@@ -60,7 +55,7 @@ createRoot(document.getElementById("root")!).render(
 if (
   !fileManagerPreview &&
   !screenViewPreview &&
-  previewScreenId === null &&
+  preview === null &&
   "serviceWorker" in navigator
 ) {
   window.addEventListener("load", () => {

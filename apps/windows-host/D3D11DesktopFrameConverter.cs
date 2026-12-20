@@ -60,9 +60,52 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         #endif
         }
 
+        float4 SampleDesktop(float2 uv)
+        {
+            float2 dims;
+            Desktop.GetDimensions(dims.x, dims.y);
+        #if ROTATION == 1 || ROTATION == 3
+            float2 outputSize = ColorScale.wz;
+        #else
+            float2 outputSize = ColorScale.zw;
+        #endif
+            float2 ratio = dims / outputSize;
+            // A single bilinear fetch already averages an exact 2x2 block.
+            [branch] if (all(ratio <= 1.0) || all(ratio == 2.0))
+                return Desktop.SampleLevel(LinearSampler, uv, 0);
+
+            // Split the pixel footprint at the nearest source texel boundary.
+            // At up to 3:1 each half spans at most two texels, so its area
+            // average is one bilinear fetch per quadrant. Keep the same
+            // four-fetch budget for larger reductions by sampling quarters.
+            float2 a, b, weight;
+            if (any(ratio > 3.0))
+            {
+                a = uv - 0.25 / outputSize;
+                b = uv + 0.25 / outputSize;
+                weight = 0.5;
+            }
+            else
+            {
+                float2 center = uv * dims;
+                float2 split = round(center);
+                float2 left = 0.5 * ratio + split - center;
+                float2 right = ratio - left;
+                a = (split - 1.5 + 1.0 / max(1.0, left)) / dims;
+                b = (split + 1.5 - 1.0 / max(1.0, right)) / dims;
+                weight = saturate(right / ratio);
+            }
+            return lerp(
+                lerp(Desktop.SampleLevel(LinearSampler, a, 0),
+                     Desktop.SampleLevel(LinearSampler, float2(b.x, a.y), 0), weight.x),
+                lerp(Desktop.SampleLevel(LinearSampler, float2(a.x, b.y), 0),
+                     Desktop.SampleLevel(LinearSampler, b, 0), weight.x),
+                weight.y);
+        }
+
         float4 PixelMain(VertexOutput input) : SV_Target
         {
-            float4 color = Desktop.SampleLevel(LinearSampler, RotateUv(input.Uv), 0.0);
+            float4 color = SampleDesktop(RotateUv(input.Uv));
         #if HDR_INPUT
             color.rgb = ColorScale.y > 0.5 ? ToneMapScRgb(color.rgb)
                 : LinearToSrgb(saturate(color.rgb));
@@ -83,6 +126,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
     ];
     private static int _preparingShaders;
 
+    private readonly bool _unrotated;
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
     private readonly ID3D11VertexShader _vertexShader;
@@ -125,6 +169,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
                 ModeRotation.Rotate270 => 3,
                 _ => 0
             };
+            _unrotated = rotationValue == 0;
             _vertexShader = _device.CreateVertexShader(VertexBytecode.Value.Span);
             PixelShaderBytecode pixels = PixelBytecode[rotationValue].Value;
             _sdrPixelShader = _device.CreatePixelShader(pixels.Sdr.Span);
@@ -181,29 +226,32 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(outputWidth, 2);
         ArgumentOutOfRangeException.ThrowIfLessThan(outputHeight, 2);
         if (!HasDesktopFrame) return null;
-        bool colorChanged = _whiteScale != whiteScale || _toneMapHdr != toneMapHdr;
-        if (!HasPendingFrame && !colorChanged && _outputWidth == outputWidth && _outputHeight == outputHeight)
-            return _nv12Target;
+        bool parametersChanged = _whiteScale != whiteScale || _toneMapHdr != toneMapHdr ||
+            _outputWidth != outputWidth || _outputHeight != outputHeight;
+        if (!HasPendingFrame && !parametersChanged) return _nv12Target;
         EnsureOutputResources(outputWidth, outputHeight);
-        if (colorChanged)
+        if (parametersChanged)
         {
-            Vector4 parameters = new(whiteScale, toneMapHdr ? 1 : 0, 0, 0);
+            Vector4 parameters = new(whiteScale, toneMapHdr ? 1 : 0, outputWidth, outputHeight);
             _context.UpdateSubresource(in parameters, _colorParameters);
             _whiteScale = whiteScale;
             _toneMapHdr = toneMapHdr;
         }
 
-        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        _context.RSSetViewport(0, 0, outputWidth, outputHeight);
-        _context.OMSetRenderTargets(_renderTargetView!);
-        _context.VSSetShader(_vertexShader);
-        _context.PSSetShader(IsScRgb(_inputDescription.Format) ? _hdrPixelShader : _sdrPixelShader);
-        _context.PSSetShaderResource(0, _shaderInputView!);
-        _context.PSSetSampler(0, _sampler);
-        _context.PSSetConstantBuffer(0, _colorParameters);
-        _context.Draw(3, 0);
-        _context.PSUnsetShaderResource(0);
-        _context.UnsetRenderTargets();
+        if (_renderTargetView is not null)
+        {
+            _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            _context.RSSetViewport(0, 0, outputWidth, outputHeight);
+            _context.OMSetRenderTargets(_renderTargetView);
+            _context.VSSetShader(_vertexShader);
+            _context.PSSetShader(IsScRgb(_inputDescription.Format) ? _hdrPixelShader : _sdrPixelShader);
+            _context.PSSetShaderResource(0, _shaderInputView!);
+            _context.PSSetSampler(0, _sampler);
+            _context.PSSetConstantBuffer(0, _colorParameters);
+            _context.Draw(3, 0);
+            _context.PSUnsetShaderResource(0);
+            _context.UnsetRenderTargets();
+        }
         _videoContext.VideoProcessorBlt(_videoProcessor!, _videoOutputView!, 0, _processorStreams).CheckError();
         HasPendingFrame = false;
         return _nv12Target!;
@@ -231,9 +279,11 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
             ShaderFlags.OptimizationLevel3);
     }
 
+    private bool CanUseDirectInput(Format format) => _unrotated && format == Format.B8G8R8A8_UNorm;
+
     private void EnsureInputResources(Texture2DDescription sourceDescription)
     {
-        if (_shaderInput is not null
+        if (_shaderInputView is not null
             && _inputDescription.Width == sourceDescription.Width
             && _inputDescription.Height == sourceDescription.Height
             && _inputDescription.Format == sourceDescription.Format)
@@ -242,43 +292,48 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         }
 
         _shaderInputView?.Dispose();
+        _shaderInputView = null;
         _shaderInput?.Dispose();
+        _shaderInput = null;
+        // A video processor input view needs the same binding as the intermediate target.
+        BindFlags bindings = BindFlags.ShaderResource;
+        if (CanUseDirectInput(sourceDescription.Format)) bindings |= BindFlags.RenderTarget;
         var description = new Texture2DDescription(
             sourceDescription.Format,
             sourceDescription.Width,
             sourceDescription.Height,
             1,
             1,
-            BindFlags.ShaderResource,
+            bindings,
             ResourceUsage.Default,
             CpuAccessFlags.None);
         _shaderInput = _device.CreateTexture2D(description);
         _shaderInputView = _device.CreateShaderResourceView(_shaderInput);
         _inputDescription = sourceDescription;
+        // A direct video input view belongs to this particular desktop texture.
+        _outputWidth = _outputHeight = 0;
     }
 
     private void EnsureOutputResources(int width, int height)
     {
-        if (_renderTarget is not null && _outputWidth == width && _outputHeight == height) return;
+        if (_nv12Target is not null && _outputWidth == width && _outputHeight == height) return;
 
-        _videoOutputView?.Dispose();
-        _nv12Target?.Dispose();
-        _videoInputView?.Dispose();
-        _videoProcessor?.Dispose();
-        _videoEnumerator?.Dispose();
-        _renderTargetView?.Dispose();
-        _renderTarget?.Dispose();
-        var renderDescription = new Texture2DDescription(
-            Format.B8G8R8A8_UNorm,
-            (uint)width,
-            (uint)height,
-            1,
-            1,
-            BindFlags.RenderTarget | BindFlags.ShaderResource,
-            ResourceUsage.Default,
-            CpuAccessFlags.None);
-        _renderTarget = _device.CreateTexture2D(renderDescription);
-        _renderTargetView = _device.CreateRenderTargetView(_renderTarget);
+        ReleaseOutputResources();
+        if (!CanUseDirectInput(_inputDescription.Format) ||
+            _inputDescription.Width != width || _inputDescription.Height != height)
+        {
+            var renderDescription = new Texture2DDescription(
+                Format.B8G8R8A8_UNorm,
+                (uint)width,
+                (uint)height,
+                1,
+                1,
+                BindFlags.RenderTarget | BindFlags.ShaderResource,
+                ResourceUsage.Default,
+                CpuAccessFlags.None);
+            _renderTarget = _device.CreateTexture2D(renderDescription);
+            _renderTargetView = _device.CreateRenderTargetView(_renderTarget);
+        }
         var videoDescription = new VideoProcessorContentDescription
         {
             InputFrameFormat = VideoFrameFormat.Progressive,
@@ -309,7 +364,7 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
             ViewDimension = VideoProcessorInputViewDimension.Texture2D,
             Texture2D = new Texture2DVideoProcessorInputView { MipSlice = 0, ArraySlice = 0 }
         };
-        _videoInputView = _videoDevice.CreateVideoProcessorInputView(_renderTarget, _videoEnumerator, inputViewDescription);
+        _videoInputView = _videoDevice.CreateVideoProcessorInputView(_renderTarget ?? _shaderInput!, _videoEnumerator, inputViewDescription);
         _processorStreams[0] = new VideoProcessorStream { Enable = true, InputSurface = _videoInputView };
         var nv12Description = new Texture2DDescription(
             Format.NV12,
@@ -333,8 +388,9 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
 
     internal static bool IsScRgb(Format format) => format == Format.R16G16B16A16_Float;
 
-    public void Dispose()
+    private void ReleaseOutputResources()
     {
+        _outputWidth = _outputHeight = 0;
         _videoOutputView?.Dispose();
         _nv12Target?.Dispose();
         _videoInputView?.Dispose();
@@ -342,6 +398,13 @@ internal sealed class D3D11DesktopFrameConverter : IDisposable
         _videoEnumerator?.Dispose();
         _renderTargetView?.Dispose();
         _renderTarget?.Dispose();
+        _renderTarget = null;
+        _renderTargetView = null;
+    }
+
+    public void Dispose()
+    {
+        ReleaseOutputResources();
         _shaderInputView?.Dispose();
         _shaderInput?.Dispose();
         _sampler?.Dispose();

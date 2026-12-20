@@ -262,6 +262,39 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
         Assert.Equal("old", File.ReadAllText(Path.Combine(right, "same.txt")));
     }
 
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public async Task OnlyTheAcceptedConflictChoiceCanApplyToLaterItems(bool skipAll, int expectedPrompts)
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        foreach (var name in new[] { "one.txt", "two.txt" })
+        {
+            File.WriteAllText(Path.Combine(left, name), "incoming");
+            File.WriteAllText(Path.Combine(right, name), "original");
+        }
+        await using var service = CreateService(left, right, out _);
+        var session = service.OpenSession("client-a");
+        int prompts = 0;
+        bool duplicateAccepted = false;
+        service.JobChanged += (_, client) =>
+        {
+            var job = service.GetJobs(client).Single();
+            if (job.State != "needs-attention") return;
+            if (!service.ResolveConflict(client, job.JobId, "skip", skipAll)) return;
+            Interlocked.Increment(ref prompts);
+            duplicateAccepted |= service.ResolveConflict(client, job.JobId, "replace", applyToAll: true);
+        };
+        var created = service.CreateJob("client-a", session.SessionId, "left", session.Left.Revision,
+            new FileManagerSelection(false, [.. session.Left.Entries.Select(item => item.Id)], []), "copy", "right", null, session.Right.Revision);
+        await WaitForJobAsync(service, "client-a", created.Job!.JobId, "completed");
+        Assert.Equal("original", File.ReadAllText(Path.Combine(right, "one.txt")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(right, "two.txt")));
+        Assert.False(duplicateAccepted);
+        Assert.Equal(expectedPrompts, prompts);
+    }
+
     [Fact]
     public async Task RecoveryDeletesRecordedTemporaryFilesAndReportsInterruptedOnlyToOwner()
     {
@@ -285,6 +318,182 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
         var interrupted = Assert.Single(service.GetJobs("client-a"));
         Assert.Equal("interrupted", interrupted.State);
         Assert.Empty(service.GetJobs("client-b"));
+    }
+
+    [Fact]
+    public void CrossVolumeCleanupRequiresIdenticalContentAndAuthorization()
+    {
+        var source = Path.Combine(CreateDirectory("source"), "file.txt");
+        var target = Path.Combine(CreateDirectory("target"), "file.txt");
+        File.WriteAllText(source, "late");
+        File.WriteAllText(target, "copy");
+        Assert.Throws<IOException>(() => FileMoveCleanup.RemoveVerifiedCopy(source, target, action => action(), CancellationToken.None));
+        Assert.Equal("late", File.ReadAllText(source));
+        File.WriteAllText(target, "late");
+        Assert.Throws<OperationCanceledException>(() => FileMoveCleanup.RemoveVerifiedCopy(source, target,
+            _ => throw new OperationCanceledException(), CancellationToken.None));
+        Assert.True(File.Exists(source));
+        FileMoveCleanup.RemoveVerifiedCopy(source, target, action => action(), CancellationToken.None);
+        Assert.False(File.Exists(source));
+        Assert.Equal("late", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task SessionPagesStayWithinWireBudgetWithoutSkippingLongNames()
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        for (int i = 0; i < 120; i++)
+        {
+            string name = new string('界', 90) + i + ".txt";
+            File.WriteAllText(Path.Combine(left, name), "a");
+            File.WriteAllText(Path.Combine(right, name), "b");
+        }
+        await using var service = CreateService(left, right, out _);
+        var session = service.OpenSession("client-a");
+        var reply = new { type = "file.session.open.result", operationId = Guid.NewGuid(), succeeded = true, message = "Files opened.", session };
+        Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(reply, JsonOptions.Wire).Length <= WebSocketTransport.MaxMessageBytes);
+        var page = session.Left;
+        var names = page.Entries.Select(entry => entry.Name).ToList();
+        while (page.Continuation is { } continuation)
+        {
+            Assert.True(service.TryGetPage("client-a", session.SessionId, "left", page.Revision, continuation, out var next, out _));
+            page = next!;
+            Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(page, JsonOptions.Wire).Length < WebSocketTransport.MaxMessageBytes);
+            names.AddRange(page.Entries.Select(entry => entry.Name));
+        }
+        Assert.Equal(120, names.Distinct().Count());
+        Assert.Equal(120, names.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CopyNeverReplacesAnUnconfirmedArrivalAndSupportsLongNames(bool race)
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        string name = new string('x', 220) + ".txt";
+        File.WriteAllText(Path.Combine(left, name), "source");
+        var destination = Path.Combine(right, name);
+        await using var service = CreateService(left, right, out _);
+        var session = service.OpenSession("client-a");
+        service.JobChanged += (_, client) =>
+        {
+            if (race && !File.Exists(destination) && service.GetJobs(client).Any(job => job.BytesCompleted > 0))
+                File.WriteAllText(destination, "arrival");
+        };
+        var created = service.CreateJob("client-a", session.SessionId, "left", session.Left.Revision,
+            new FileManagerSelection(false, [session.Left.Entries.Single().Id], []), "copy", "right", null, session.Right.Revision);
+        await WaitForJobAsync(service, "client-a", created.Job!.JobId, race ? "failed" : "completed");
+        Assert.Equal(race ? "arrival" : "source", File.ReadAllText(destination));
+        Assert.Empty(Directory.GetFiles(right, "*.part"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacementRetiresRollbackBeforePartialDirectoryCleanup(bool failCommit)
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        var source = Directory.CreateDirectory(Path.Combine(left, "folder")).FullName;
+        var target = Directory.CreateDirectory(Path.Combine(right, "folder")).FullName;
+        File.WriteAllText(Path.Combine(source, "new"), "new");
+        File.WriteAllText(Path.Combine(target, "old"), "old");
+        File.WriteAllText(Path.Combine(target, "other"), "other");
+        var journal = new MemoryJobJournal { FailCleanupCommit = failCommit };
+        bool PartialCleanup(string path)
+        {
+            if (!path.EndsWith(".backup", StringComparison.Ordinal)) return true;
+            File.Delete(Path.Combine(path, "old"));
+            return false;
+        }
+        await using (var service = new FileManagerService(new FakePlatform(), left, right, new MemoryLocationStore(), journal, deleteTemporary: PartialCleanup))
+        {
+            var session = service.OpenSession("client-a");
+            var created = service.CreateJob("client-a", session.SessionId, "left", session.Left.Revision,
+                new FileManagerSelection(false, [session.Left.Entries.Single().Id], []), "move", "right", null, session.Right.Revision);
+            await WaitForJobAsync(service, "client-a", created.Job!.JobId, "needs-attention");
+            Assert.True(service.ResolveConflict("client-a", created.Job.JobId, "replace", false));
+            await WaitForJobAsync(service, "client-a", created.Job.JobId, failCommit ? "failed" : "completed");
+        }
+        await using var recovered = new FileManagerService(new FakePlatform(), left, right, new MemoryLocationStore(), journal);
+        Assert.Equal("new", File.ReadAllText(Path.Combine(failCommit ? source : target, "new")));
+        Assert.Equal(failCommit, File.Exists(Path.Combine(target, "old")));
+        Assert.Equal(failCommit, File.Exists(Path.Combine(target, "other")));
+        Assert.Empty(Directory.GetDirectories(right, "*.backup"));
+        Assert.Empty(journal.Entries);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NestedCopiesStageOneJournaledTreeAndNeverPublishAnIncompleteFolder(bool fail)
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        var source = Directory.CreateDirectory(Path.Combine(left, "folder", "nested")).FullName;
+        for (int i = 0; i < 10; i++) File.WriteAllText(Path.Combine(source, $"{i}.txt"), "data");
+        var target = Path.Combine(right, "folder");
+        await using var service = CreateService(left, right, out var journal);
+        var session = service.OpenSession("client-a");
+        bool observed = false;
+        service.JobChanged += (_, client) =>
+        {
+            if (service.GetJobs(client).Any(job => job is { State: "running", BytesCompleted: > 0, ItemsCompleted: 0 }))
+            {
+                string staged = Assert.Single(Assert.Single(journal.Entries).TemporaryPaths);
+                Assert.True(Directory.Exists(staged));
+                Assert.False(Directory.Exists(target));
+                if (fail && !observed) throw new IOException("Simulated interruption inside the staged tree.");
+                observed = true;
+            }
+        };
+        var created = service.CreateJob("client-a", session.SessionId, "left", session.Left.Revision,
+            new FileManagerSelection(false, [session.Left.Entries.Single().Id], []), "copy", "right", null, session.Right.Revision);
+        await WaitForJobAsync(service, "client-a", created.Job!.JobId, fail ? "failed" : "completed");
+        Assert.Empty(Directory.GetDirectories(right, "*.part"));
+        if (fail) Assert.False(Directory.Exists(target));
+        else
+        {
+            Assert.True(observed);
+            Assert.Equal(10, Directory.GetFiles(Path.Combine(target, "nested")).Length);
+            Assert.Equal("data", File.ReadAllText(Path.Combine(target, "nested", "9.txt")));
+        }
+    }
+
+    [Theory]
+    [InlineData("resume", "completed")]
+    [InlineData("cancel", "canceled")]
+    public async Task PauseDuringPreparationRemainsControllableWhenCopyIsReady(string action, string expectedState)
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        File.WriteAllText(Path.Combine(left, "item.txt"), "source");
+        await using var service = CreateService(left, right, out _);
+        var session = service.OpenSession("client-a");
+        var paused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int requested = 0;
+        service.JobChanged += (_, client) =>
+        {
+            var job = service.GetJobs(client).Single();
+            if (job.State == "preparing" && job.BytesTotal > 0 && Interlocked.Exchange(ref requested, 1) == 0)
+                paused.TrySetResult(service.ControlJob(client, job.JobId, "pause"));
+        };
+        var created = service.CreateJob("client-a", session.SessionId, "left", session.Left.Revision,
+            new FileManagerSelection(false, [session.Left.Entries.Single().Id], []), "copy", "right", null, session.Right.Revision);
+        Assert.True(await paused.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Task.Delay(100);
+        var waiting = Assert.Single(service.GetJobs("client-a"));
+        Assert.Equal("paused", waiting.State);
+        Assert.True(waiting.CanResume);
+        Assert.False(waiting.CanPause);
+        Assert.Empty(Directory.GetFileSystemEntries(right));
+        Assert.True(service.ControlJob("client-a", created.Job!.JobId, action));
+        await WaitForJobAsync(service, "client-a", waiting.JobId, expectedState);
+        Assert.Equal(action == "resume", File.Exists(Path.Combine(right, "item.txt")));
+        Assert.Equal("source", File.ReadAllText(Path.Combine(left, "item.txt")));
     }
 
     [Fact]
@@ -692,6 +901,43 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UploadProgressDoesNotContinuouslyRewriteTheRecoveryJournal()
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        await using var service = CreateService(left, right, out var journal);
+        var session = service.OpenSession("client-a");
+        const int steps = 8;
+        var progress = 0;
+        var savesDuringTransfer = -1;
+        service.JobChanged += (_, clientId) =>
+        {
+            if (service.GetJobs(clientId).Any(job => job.BytesCompleted is > 0 and < steps))
+                Interlocked.Increment(ref progress);
+        };
+
+        var created = service.CreateUploadJob("client-a", session.SessionId, "right", session.Right.Revision, "steps.bin", steps,
+            async (destination, committed, cancellationToken) =>
+            {
+                var before = journal.SaveCount;
+                for (int step = 1; step <= steps; step++)
+                {
+                    await destination.WriteAsync(new byte[] { (byte)step }, cancellationToken);
+                    committed(step);
+                    await Task.Delay(65, cancellationToken);
+                }
+                savesDuringTransfer = journal.SaveCount - before;
+            });
+
+        Assert.Equal("completed", (await created.Admission!.Completion).State);
+        Assert.True(progress >= steps - 1);
+        // A coalesced admission write may still be in flight when the stream opens.
+        Assert.InRange(savesDuringTransfer, 0, 1);
+        Assert.Equal(steps, new FileInfo(Path.Combine(right, "steps.bin")).Length);
+        Assert.Empty(journal.Entries);
+    }
+
+    [Fact]
     public async Task UploadSurvivesDestinationPanelRefreshAndNavigation()
     {
         var left = CreateDirectory("left");
@@ -831,6 +1077,38 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
         Assert.True(service.ResolveConflict("client-a", blocking.Job.JobId, "cancel", applyToAll: false));
         Assert.Equal("completed", (await upload.Admission!.Completion).State);
         Assert.True(receiverStarted);
+    }
+
+    [Fact]
+    public async Task ShutdownSettlesQueuedUploadsWithoutOpeningTheirDestination()
+    {
+        var left = CreateDirectory("left");
+        var right = CreateDirectory("right");
+        await using var service = CreateService(left, right, out _);
+        var session = service.OpenSession("client-a");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = service.CreateUploadJob("client-a", session.SessionId, "right", session.Right.Revision, "first.txt", 1,
+            async (_, _, cancellation) =>
+            {
+                started.SetResult();
+                await Task.Delay(Timeout.Infinite, cancellation);
+            });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        bool received = false;
+        var queued = service.CreateUploadJob("client-a", session.SessionId, "right", session.Right.Revision, "queued.txt", 0,
+            (_, _, _) =>
+            {
+                received = true;
+                return Task.CompletedTask;
+            });
+        Assert.True(queued.Succeeded);
+        await service.DisposeAsync();
+
+        Assert.Equal("canceled", (await first.Admission!.Completion).State);
+        Assert.True(queued.Admission!.Completion.IsCompletedSuccessfully);
+        Assert.Equal("canceled", (await queued.Admission.Completion).State);
+        Assert.False(received);
+        Assert.Empty(Directory.GetFileSystemEntries(right));
     }
 
     [Fact]
@@ -1060,6 +1338,7 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
 
         await using var recovered = new FileManagerService(new FakePlatform(), left, right, new MemoryLocationStore(), journal);
         Assert.Equal("original", File.ReadAllText(destination));
+        Assert.Contains(Directory.GetFiles(right), path => File.ReadAllText(path) == "replacement");
         Assert.Empty(journal.Entries);
         Assert.Empty(Directory.EnumerateFileSystemEntries(right, "*.backup"));
     }
@@ -1219,10 +1498,15 @@ public sealed class FileManagerServiceTests : IAsyncLifetime
     {
         public FileJobJournalEntry[] Entries { get; set; } = [];
         public bool SaveSucceeds { get; set; } = true;
+        private int _saveCount;
+        public int SaveCount => Volatile.Read(ref _saveCount);
+        public bool FailCleanupCommit { get; init; }
         public FileJobJournalEntry[] Load() => Entries;
         public bool Save(FileJobJournalEntry[] entries)
         {
-            if (!SaveSucceeds) return false;
+            Interlocked.Increment(ref _saveCount);
+            if (!SaveSucceeds || (FailCleanupCommit && entries.Any(entry =>
+                entry.TemporaryPaths.Any(path => path.EndsWith(".backup", StringComparison.Ordinal))))) return false;
             Entries = entries;
             return true;
         }

@@ -748,7 +748,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             try
             {
                 await capture.RunAsync(
-                    frame => active.Peer.TrySendOpus(frame.Bytes, frame.RtpTimestamp),
+                    (packet, timestamp) => active.Peer.TrySendOpus(packet, timestamp),
                     active.PublishAudioAvailability,
                     () => active.SoundQuality,
                     linked.Token).ConfigureAwait(false);
@@ -893,10 +893,13 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 bool sourceChanged = selection.Revision != lastCaptureRevision;
                 if (sourceChanged && lastCaptureRevision >= 0)
                     _capture.EndCapture();
+                int receiverBitrate = active.Peer.TakeReceiverBitrate();
+                if (receiverBitrate > 0 && active.ReportReceiverBitrate(receiverBitrate))
+                    active.RequestKeyFrame();
                 ScreenViewQualityProfile quality = active.Quality;
                 bool forceKeyFrame = active.TakeForceKeyFrame() || sourceChanged;
                 lastCaptureRevision = selection.Revision;
-                ScreenViewEncodedFrame? frame = await _capture.CaptureVideoAsync(
+                using ScreenViewEncodedFrame? frame = await _capture.CaptureVideoAsync(
                     displayId,
                     quality.CaptureProfile,
                     quality.TargetBitrate,
@@ -936,6 +939,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     ScreenViewDevelopmentTrace.Sent(accepted);
                     if (accepted)
                     {
+                        active.ReportFrameSent(frame.Bytes.Length);
                         recovery = null;
                         originalNeedsKeyFrame = false;
                     }
@@ -947,6 +951,10 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                         active.RequestKeyFrame();
                         active.ReportBackpressure();
                     }
+                }
+                else if (recovery is null && !originalNeedsKeyFrame)
+                {
+                    active.ReportVideoIdle();
                 }
             }
             catch (ScreenViewCaptureException ex)
@@ -1495,7 +1503,15 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public void OnPeerStopped(object? sender, EventArgs e) { lock (_stopGate) if (ReferenceEquals(sender, Peer)) RequestStop(); }
         public void OnAudioStopped(object? sender, EventArgs e) { lock (_stopGate) if (ReferenceEquals(sender, Peer)) RequestAudioStop(); }
         public void OnKeyFrameRequested(object? sender, EventArgs e) { if (ReferenceEquals(sender, Peer)) RequestKeyFrame(); }
+        public void ReportFrameSent(int bytes) => _quality.ReportFrameSent(bytes, DateTimeOffset.UtcNow);
+        public void ReportVideoIdle()
+        {
+            _quality.ReportVideoIdle(DateTimeOffset.UtcNow);
+            Peer.ObserveVideoIdle();
+        }
         public bool ReportBackpressure() => _quality.ReportBackpressure(DateTimeOffset.UtcNow);
+        public bool ReportReceiverBitrate(int bitrate) =>
+            _quality.ReportReceiverBitrate(bitrate, DateTimeOffset.UtcNow);
         public bool ReportReceiverQuality(ScreenViewReceiverQuality quality) =>
             _quality.ReportReceiverQuality(quality, DateTimeOffset.UtcNow);
         public bool ReportProfileUnsupported() => _quality.ReportProfileUnsupported(DateTimeOffset.UtcNow);

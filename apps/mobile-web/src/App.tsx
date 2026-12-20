@@ -27,7 +27,6 @@ import { useOneShotHint } from "./ui/guidance/useOneShotHint";
 import { ConfirmationDialog } from "./ui/overlays/ConfirmationDialog";
 import { ErrorDialog } from "./ui/overlays/ErrorDialog";
 import { InfoDialog } from "./ui/overlays/InfoDialog";
-import { CustomScreenWorkspace } from "./features/custom-screens";
 import { incompatibleCustomScreenResponseCode } from "./foundation/connection/useCustomScreens";
 import { WorkspaceErrorBoundary } from "./ui/feedback/WorkspaceErrorBoundary";
 import { useFileJobFeedback } from "./app/useFileJobFeedback";
@@ -39,6 +38,9 @@ import {
 
 const ThirdPartyNoticesWorkspace = lazy(() =>
   import("./features/legal").then((module) => ({ default: module.ThirdPartyNoticesWorkspace })),
+);
+const CustomScreenWorkspace = lazy(() =>
+  import("./features/custom-screens").then((module) => ({ default: module.CustomScreenWorkspace })),
 );
 const ScreenViewWorkspace = lazy(() => import("./features/screen-view"));
 const FileManagerWorkspace = lazy(() => import("./features/file-manager"));
@@ -1206,29 +1208,35 @@ export function App() {
             />
           </WorkspaceErrorBoundary>
         ) : activeCustomScreenId !== null ? (
-          <CustomScreenWorkspace
-            audioState={connection.audioState}
-            connectionEpoch={connectionEpoch}
-            definition={
-              customScreenDefinition?.id === activeCustomScreenId ? customScreenDefinition : null
-            }
-            error={
-              customScreenGetResult?.succeeded === false
-                ? (customScreenGetResult.message ?? "The custom screen could not be loaded.")
-                : null
-            }
-            invoke={invokeCustomScreenButton}
-            onGyroSelectedChange={setGyroSelected}
-            onBack={() => {
-              setActiveCustomScreenId(null);
-            }}
-            pendingButtonIds={pendingCustomScreenButtonIds}
-            presentationCapability={presentationCapability}
-            requestedName={activeCustomScreenSummary?.name ?? "Custom screen"}
-            send={send}
-            state={state}
-            trackpadSettings={effectiveTrackpadSettings}
-          />
+          <WorkspaceErrorBoundary
+            key="custom-screen"
+            featureName="Custom screen"
+            onBack={() => setActiveCustomScreenId(null)}
+          >
+            <CustomScreenWorkspace
+              audioState={connection.audioState}
+              connectionEpoch={connectionEpoch}
+              definition={
+                customScreenDefinition?.id === activeCustomScreenId ? customScreenDefinition : null
+              }
+              error={
+                customScreenGetResult?.succeeded === false
+                  ? (customScreenGetResult.message ?? "The custom screen could not be loaded.")
+                  : null
+              }
+              invoke={invokeCustomScreenButton}
+              onGyroSelectedChange={setGyroSelected}
+              onBack={() => {
+                setActiveCustomScreenId(null);
+              }}
+              pendingButtonIds={pendingCustomScreenButtonIds}
+              presentationCapability={presentationCapability}
+              requestedName={activeCustomScreenSummary?.name ?? "Custom screen"}
+              send={send}
+              state={state}
+              trackpadSettings={effectiveTrackpadSettings}
+            />
+          </WorkspaceErrorBoundary>
         ) : tab === "files" && fileManagerCapability && activePc ? (
           <WorkspaceErrorBoundary
             key="Files"

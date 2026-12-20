@@ -6,7 +6,6 @@
 
 #define NUM_IMAGE_ROWS 1080
 #define NUM_IMAGE_COLS 1920
-#define FRAME_DURATION_100NS 333333
 
 namespace winrt::WindowsSample::implementation
 {
@@ -24,6 +23,10 @@ namespace winrt::WindowsSample::implementation
 
         m_dwStreamId = dwStreamId;
         m_allocatorUsage = allocatorUsage;
+        m_sampleStateChanged.attach(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        RETURN_LAST_ERROR_IF(!m_sampleStateChanged);
+        m_sampleTimer.attach(CreateWaitableTimerExW(nullptr, nullptr,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE));
 
         // Initialize media type and set the video output media type.
         wil::com_ptr_nothrow<IMFMediaType> spMediaType;
@@ -178,32 +181,61 @@ namespace winrt::WindowsSample::implementation
         RETURN_IF_FAILED(_CheckShutdownRequiresLock());
         RETURN_HR_IF(MF_E_MEDIA_SOURCE_WRONGSTATE, generation != m_streamGeneration);
 
-        LONGLONG now = MFGetSystemTime();
-        while (m_nextSampleTime > now)
-        {
-            using MediaClockDuration = std::chrono::duration<LONGLONG, std::ratio<1, 10'000'000>>;
-            m_sampleStateChanged.wait_for(lock, MediaClockDuration(m_nextSampleTime - now), [this, generation]()
-            {
-                return m_streamGeneration != generation;
-            });
-            RETURN_IF_FAILED(_CheckShutdownRequiresLock());
-            RETURN_HR_IF(MF_E_MEDIA_SOURCE_WRONGSTATE, generation != m_streamGeneration);
-            now = MFGetSystemTime();
-        }
-        const LONGLONG sampleTime = m_nextSampleTime == 0 || m_nextSampleTime < now - FRAME_DURATION_100NS
-            ? now : m_nextSampleTime;
-
         wil::com_ptr_nothrow<IMFSample> sample;
         wil::com_ptr_nothrow<IMFMediaBuffer> outputBuffer;
         wil::com_ptr_nothrow<IMF2DBuffer2> buffer2D;
+        const auto allocator = m_spSampleAllocator;
+        LONGLONG now = MFGetSystemTime();
+        LONGLONG dueAt = m_nextSampleTime;
+        const auto retryUntil = now + 2 * 10'000'000LL;
+        for (;;)
+        {
+            HRESULT allocated = S_OK;
+            const bool requestDue = now >= dueAt;
+            if (requestDue)
+            {
+                // A caller holding every image can block AllocateSample for a
+                // second. Keep pause and stop independent of the allocator.
+                lock.unlock();
+                allocated = allocator->AllocateSample(&sample);
+                lock.lock();
+            }
+            else
+            {
+                // Arm under the state lock so a concurrent stop or pause cannot be lost.
+                LARGE_INTEGER due{};
+                due.QuadPart = now - dueAt;
+                RETURN_LAST_ERROR_IF(!ResetEvent(m_sampleStateChanged.get()));
+                const bool armed = m_sampleTimer && SetWaitableTimer(m_sampleTimer.get(), &due, 0, nullptr, nullptr, FALSE);
+                HANDLE waits[] = { m_sampleStateChanged.get(), m_sampleTimer.get() };
+                const DWORD timeout = static_cast<DWORD>((-due.QuadPart + 9999) / 10000);
+                lock.unlock();
+                const DWORD result = WaitForMultipleObjects(armed ? 2 : 1, waits, FALSE, timeout);
+                RETURN_LAST_ERROR_IF(result == WAIT_FAILED);
+                lock.lock();
+            }
 
-        RETURN_IF_FAILED(m_spSampleAllocator->AllocateSample(&sample));
+            RETURN_IF_FAILED(_CheckShutdownRequiresLock());
+            RETURN_HR_IF(MF_E_MEDIA_SOURCE_WRONGSTATE, generation != m_streamGeneration);
+            now = MFGetSystemTime();
+            if (!requestDue) continue;
+            if (allocated != MF_E_SAMPLEALLOCATOR_EMPTY || now >= retryUntil)
+            {
+                RETURN_IF_FAILED(allocated);
+                break;
+            }
+            // Retry only transient exhaustion, without spinning or expanding the pool.
+            dueAt = now + 10 * 10'000LL;
+        }
+        const LONGLONG sampleTime = m_nextSampleTime == 0 || m_nextSampleTime < now - CameraFrameCadence::Duration
+            ? now : m_nextSampleTime;
+
         RETURN_IF_FAILED(sample->GetBufferByIndex(0, &outputBuffer));
         RETURN_IF_FAILED(outputBuffer->QueryInterface(IID_PPV_ARGS(&buffer2D)));
         RETURN_IF_FAILED(m_spFrameGenerator->WriteSample(*buffer2D.get()));
 
         RETURN_IF_FAILED(sample->SetSampleTime(sampleTime));
-        RETURN_IF_FAILED(sample->SetSampleDuration(FRAME_DURATION_100NS));
+        RETURN_IF_FAILED(sample->SetSampleDuration(CameraFrameCadence::Duration));
         if (pToken != nullptr)
         {
             RETURN_IF_FAILED(sample->SetUnknown(MFSampleExtension_Token, pToken));
@@ -216,7 +248,7 @@ namespace winrt::WindowsSample::implementation
             GUID_NULL,
             S_OK,
             sample.get()));
-        m_nextSampleTime = sampleTime + FRAME_DURATION_100NS;
+        m_nextSampleTime = sampleTime + m_spFrameGenerator->NextSampleInterval(m_nextSampleTime == 0);
         return S_OK;
     }
 
@@ -241,7 +273,7 @@ namespace winrt::WindowsSample::implementation
             }
             m_streamState = MF_STREAM_STATE_PAUSED;
             ++m_streamGeneration;
-            m_sampleStateChanged.notify_all();
+            SetEvent(m_sampleStateChanged.get());
             break;
 
         case MF_STREAM_STATE_RUNNING:
@@ -416,7 +448,7 @@ namespace winrt::WindowsSample::implementation
         m_streamState = MF_STREAM_STATE_RUNNING;
         m_nextSampleTime = 0;
         ++m_streamGeneration;
-        m_sampleStateChanged.notify_all();
+        SetEvent(m_sampleStateChanged.get());
 
         return S_OK;
     }
@@ -429,7 +461,7 @@ namespace winrt::WindowsSample::implementation
         m_nextSampleTime = 0;
 
         ++m_streamGeneration;
-        m_sampleStateChanged.notify_all();
+        SetEvent(m_sampleStateChanged.get());
         m_spFrameGenerator.reset();
         const HRESULT released = ReleaseSamplePool();
         if (bSendEvent)

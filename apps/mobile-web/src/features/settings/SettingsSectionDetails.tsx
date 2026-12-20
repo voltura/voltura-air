@@ -25,7 +25,10 @@ export function SettingsSectionDetails({
       >
         <span>{label}</span>
       </summary>
-      <div className="settings-section-body">{children}</div>
+      {/* Connection owns the QR file input used from outside Menu and the manual host draft. */}
+      {(isOpen || section === "connection") && (
+        <div className="settings-section-body">{children}</div>
+      )}
     </details>
   );
 }

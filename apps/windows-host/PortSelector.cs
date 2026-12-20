@@ -119,11 +119,6 @@ internal static class PortSelector
         return port is >= 1 and <= MaximumPort;
     }
 
-    public static bool IsAllowedManualPort(int port)
-    {
-        return GetManualPortValidationError(port) is null;
-    }
-
     public static string? GetManualPortValidationError(int port)
     {
         if (!IsValidPort(port))

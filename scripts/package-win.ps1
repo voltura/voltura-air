@@ -40,6 +40,9 @@ function Assert-ScreenWebRtcPayload {
 
     $requiredRelativePaths = @(
         "datachannel.dll",
+        "opus.dll",
+        "WebView2Loader.dll",
+        "ThirdPartyNotices\libopus\libopus-LICENSE.txt",
         "ThirdPartyNotices\README.txt",
         "ThirdPartyNotices\managed\Microsoft.Web.WebView2-LICENSE.txt",
         "ThirdPartyNotices\managed\Microsoft.Web.WebView2-NOTICE.txt",
@@ -61,6 +64,8 @@ function Assert-ScreenWebRtcPayload {
     )
     if ($RequireDotNetRuntimeNotices) {
         $requiredRelativePaths += @(
+            "wpfgfx_cor3.dll",
+            "PresentationNative_cor3.dll",
             "ThirdPartyNotices\dotnet-LICENSE.txt",
             "ThirdPartyNotices\dotnet-ThirdPartyNotices.txt"
         )
@@ -220,6 +225,8 @@ if (-not $SkipBuild) {
         npm run build --workspace apps/mobile-web
         Assert-LastExitCode "Mobile web build"
 
+        # RID-specific publishes already include the native WebView2 loader beside the host.
+        # Keep the WPF runtime there too so new versions do not unpack DLLs on first launch.
         if (-not $FrameworkDependentOnly) {
             dotnet publish apps/windows-host/VolturaAir.Host.csproj `
                 -c Release `
@@ -228,7 +235,8 @@ if (-not $SkipBuild) {
                 -p:NuGetLockFilePath=packages.self-contained.lock.json `
                 --self-contained true `
                 -p:PublishSingleFile=true `
-                -p:IncludeNativeLibrariesForSelfExtract=true `
+                -p:IncludeNativeLibrariesForSelfExtract=false `
+                -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
                 -o $publishDir
             Assert-LastExitCode "Self-contained host publish"
 
@@ -245,6 +253,7 @@ if (-not $SkipBuild) {
             -p:NuGetLockFilePath=packages.framework-dependent.lock.json `
             --self-contained false `
             -p:PublishSingleFile=false `
+            -p:WebView2NeverCopyLoaderDllToOutputDirectory=true `
             -o $frameworkDependentPublishDir
         Assert-LastExitCode "Framework-dependent host publish"
 

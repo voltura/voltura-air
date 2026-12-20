@@ -27,6 +27,13 @@ MPL 2.0 license texts for libdatachannel and libjuice, plus the licenses for
 libsrtp, OpenSSL, usrsctp, plog, and nlohmann JSON, are in the libdatachannel
 subdirectory beside this file.
 
+NATIVE SCREEN AUDIO
+-------------------
+
+The adjacent opus.dll is built from unmodified Xiph.Org libopus 1.6.1.
+See libopus/libopus-LICENSE.txt for copyright and redistribution terms and
+libdatachannel/SOURCE.txt for the source archive, build details and hash.
+
 OTHER RUNTIME COMPONENTS
 ------------------------
 

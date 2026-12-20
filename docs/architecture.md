@@ -71,7 +71,7 @@ rollback and shutdown release composition-owned resources in reverse order.
 
 | Resource family                             | Required ownership                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sockets and status                          | Registered sends are serialized and timed; status uses one capacity-one coalescing worker; shutdown closes and awaits owned work.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Sockets and status                          | Each socket serializes sends with a timeout. One capacity-one worker coalesces status requests. Each socket has at most one status send and one pending refresh. Shutdown awaits active work.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Screen capture and stream                   | The coordinator owns one expiring WebRTC offer or active viewer. The capture source owns one DXGI duplication session, D3D11 conversion resources, and hardware Media Foundation H.264 encoder. The peer owns its RTP track, DTLS data channel, ICE state, retransmission buffer, and native libdatachannel handles. Native resources are released on stop, switch, revocation, loss, or shutdown.                                                                                                                                                                                                                                                                                                                                                                                             |
 | Apps discovery and previews                 | The command handler owns connection-scoped revision/opaque-ID maps and at most one host-wide short-lived preview session. The Windows adapter performs bounded current-session/current-desktop discovery, native-identity and current-permission action revalidation, and one in-memory capture at a time. The Apps preview peer coalesces its bounded inbound request slot to the newest visible-card request. Mobile owns the Apps peer, binary assembly buffers, object URLs, carousel listeners, shared input-foundation momentum scroller, and explicit entry/action/background-return refreshes. Closing, disconnect, permission loss, replacement, failure, or shutdown releases the complete preview chain; no worker, timer, discovery, capture, or peer exists while Apps is closed. |
 | Phone webcam                                | The coordinator owns one expiring offer or active phone producer. The peer owns receive-only H.264 and optional Opus RTP plus ICE/TURN resources; duration-bounded pipelines own depacketization, Media Foundation/Concentus decode, and exact-endpoint WASAPI output. The Windows page may explicitly own one duration-bounded `CABLE Output`-to-default-speakers monitor while an audio track is active. The feature owns one latest decoded frame and authenticated versioned pipe; the Frame Server media source owns fixed 1920 x 1080 NV12 consumer output. Stop, hiding, revocation, loss, removal, and shutdown release their complete ownership chains.                                                                                                                               |
@@ -81,7 +81,7 @@ rollback and shutdown release composition-owned resources in reverse order.
 | WPF and tray                                | Dispatcher work is owned and bounded. Timers, hooks, subscriptions, icons, windows, and refresh sessions are released on unload/shutdown.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Mobile effects                              | Each effect releases sockets, listeners, timers, pointer capture, animation frames, and speech events it acquires. Delayed clipboard, playback, and focus work checks its current interaction owner before publishing results.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Mobile pairing QR capture                   | The pairing feature owns one temporary camera stream and one lazy decoder worker per active scan. Live input is a centered capacity-one frame at a bounded cadence; cancellation, success, hiding, track loss, replacement, or unmount stops every track, timer, listener, and worker. Photo capture uses the same worker and pairing-link parser without retaining frames.                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Cursor recovery                             | Cursor overrides require an independent recovery process. Host exit cannot terminate it. If either process exits, the remaining process restores the Windows cursor scheme.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Cursor recovery                             | The build packs the source cursor templates into one embedded archive. The host opens it once per scheme change and decodes each bounded template in a reusable buffer. Cursor overrides require an independent recovery process. Host exit cannot terminate it. If either process exits, the remaining process restores the Windows cursor scheme.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 The explicitly started browser dictation session is document-owned by the input
 foundation, shared by Dictation and Assistant. Feature hooks own only a detachable
@@ -144,9 +144,12 @@ its send exception through the shared host event.
 Secure Direct also converges on that same session handler. `WebHostService`
 owns one non-blocking 64-session admission pool shared by local, Relay, pending
 Secure Direct, and established Secure Direct sessions. The secure host
-connection owns only authenticated outbound signaling/retry; its session owner
-holds pending IDs, source keys, admission leases, peers, timers, handlers, and
-drain. `SecureDirectWebSocket` alone owns libdatachannel handles, callbacks,
+connection owns authenticated outbound signaling and retry. It shares Relay's
+bounded connect, authentication, heartbeat and write handling. A device can
+cancel a queued send. An admitted write belongs to its original host socket.
+The session owner holds pending IDs, source keys, admission leases, peers,
+timers, handlers and drain. It enforces the ten-second signaling deadline
+locally even when the service never reports the device disconnect. `SecureDirectWebSocket` alone owns libdatachannel handles, callbacks,
 offer/answer, the bounded text queue, and private direct-candidate validation.
 Signaling owns cancellation only until answer application; afterward the peer
 and existing controller lifecycle own the session. Disabled and Relay
@@ -164,9 +167,15 @@ workspace, WebRTC video renderer, event parser, host-identity verification, and
 diagnostics stay in the Screen dynamic chunk and load only when the tool opens.
 Developer Gesture debug also loads only when opened; its diagnostic renderer
 does not increase the initial controller bundle.
-Remote loads its controls and power overlay when selected. Send text to PC and
-Get text from PC load their editors on entry. Third-party
-notices also load on demand behind their existing Menu entry point.
+Presentation, custom screens (including browser previews), Remote controls
+and the text editors load when opened. Third-party notices also load on demand
+from Menu. Collapsed settings defer rendering their controls except Connection,
+which keeps the QR picker available and preserves manual entry drafts.
+The Windows host serves precompressed HTML, CSS and JavaScript when the browser
+accepts Brotli or gzip. The entry document and pairing routes remain uncached.
+Each host resolves its web root and build ID once at startup. Status updates
+read one immutable pairing record per device, resolve preferences outside the
+pairing lock and send independently through each connection's send gate.
 The JSON control socket owns discovery, signed offer/answer signaling,
 source-switch, stop, and optional direct-pointer commands. Mobile allows one source switch at a time; an unconfirmed switch stops local viewing after ten seconds so an unknown display is not left active. Direct mouse mode is
 browser-local; `ScreenViewCoordinator` authorizes the active viewer/display,
@@ -202,9 +211,16 @@ The coordinator resolves override then global default into one lock-free cached
 active-session value. The existing encoder reads it between audio frames and
 updates Opus bitrate/channel mode in place, without capture restart, a new peer,
 track replacement, negotiation, mute changes, or video-budget changes.
-The encoder reads complete PCM frames directly from the capture block and
-buffers only a split frame. Cancellation stops queued audio between frames
-and discards an encode that finishes after cancellation.
+`OpusCodecs` loads the bundled libopus library for screen encoding and phone
+microphone decoding through Concentus. Screen encoding uses low-delay mode
+(120 samples of lookahead at 48 kHz). If the local DLL cannot load, the same
+profiles use the managed codecs without searching for another library.
+The bounded capture queue shares a silent block and rents buffers for live PCM.
+It clears and returns each rental after encoding, eviction, failed handoff, or
+shutdown. The encoder reads complete frames directly from the block and buffers
+only a split frame. The synchronous Opus sender borrows the occupied part of
+one reusable packet buffer. Cancellation stops queued audio between frames and discards
+an encode that finishes after cancellation.
 Cursor/status/audio availability uses the `screen-events` data channel, so media backpressure cannot
 consume the command socket's serialized send queue.
 
@@ -232,21 +248,38 @@ Phone webcam follows the same lazy mobile feature boundary and authenticated
 connection owner, with media direction reversed. The phone selects and sends one
 H.264 camera track; `PhoneWebcamCoordinator` owns the single pending or active
 producer, signed offer/answer expiry, permission and pairing revocation, Relay
-credential reuse, and terminal cleanup. The H.264 RTP receiver ignores recent
-duplicates and late packets. After packet loss, it drops the incomplete access
-unit and can resume at the next known frame boundary. Padding-only packets carry
-no media, and video still accounts for their sequence numbers. `PhoneWebcamVideoPipeline`
-keeps the latest pending encoded access unit and carries forward the H.264
-configuration from separately received records even when those records are
-displaced. An RTP discontinuity or a dropped queue entry returns the decoder to
+credential reuse, and terminal cleanup. The phone polls one source of outbound
+statistics at a time. If the browser rejects track selection it tries the video
+sender on the next tick, returning to the peer if the sender also fails.
+The H.264 RTP receiver ignores recent
+duplicates and late packets and can reorder one adjacent pair of NAL fragments.
+After loss it drops the incomplete picture and resumes at the next known frame
+boundary. Padding-only packets carry no media but consume sequence numbers.
+For browsers that negotiated video REMB, `PhoneWebcamReceiveRate` uses the same
+packet headers to detect sustained gaps that also damaged a picture. In a
+400 ms window, at least three missing packets and 5% loss trigger a lower video
+budget based on delivered bytes. Reductions are spaced at least a second apart.
+Clean traffic can probe upwards after four seconds, with a longer hold after a
+failed probe. The original Direct or Relay ceiling still applies.
+The assembler lends complete pictures to the synchronous callback. The video
+pipeline owns a pooled copy of each admitted access unit and releases it after
+decoding, replacement, cancellation or failure. It can absorb up to four pictures
+spanning 100 ms without waiting to start decoding. A new keyframe supersedes
+pending pictures. Codec configuration survives replacement of the original
+records. An RTP discontinuity or a dropped queue entry returns the decoder to
 keyframe recovery. `Nv12FrameComposer` centers the visible aperture on the
 1920 × 1080 canvas without upscaling. Frames that fit use direct copies.
 Larger frames use an area filter that weights the overlap of each source sample
 with the output pixel. It filters luma and each chroma component separately,
 uses one row of intermediate sums and rounds once after both passes. Codec
 padding stays outside the filter. The pipeline publishes one latest fixed-size
-NV12 frame to the feature-owned pipe. Concurrent retirement calls await the
-same decoder worker and release pending input.
+NV12 frame to the feature-owned pipe. When the idle watchdog requests a
+keyframe, the decoder fingerprints only the first decoded picture in reply,
+and only if it is a keyframe. An identical isolated reply still goes to the
+camera but does not reset the idle deadline. Any intervening picture clears
+the comparison, even if the scene is motionless. The digest stays in the
+decoder session. Concurrent retirement calls await the same decoder worker
+and release pending input.
 
 The optional microphone passes the peer-owned RTP packet to Opus decoding
 without another payload copy. The receiver checks the negotiated payload type
@@ -281,8 +314,16 @@ validated read. The pipe may wait for a new record while the phone is idle.
 Incomplete transfers expire, and closing the pipe returns the camera to its
 waiting frame. The native reader cancels and drains pending I/O on stream stop or
 shutdown. The stream preserves its allocator across pause and releases its sample
-pool on stop. The sample clock waits outside the stream state lock, and a retired
-stream generation cannot deliver its pending sample. Each
+pool on stop. Sample allocation runs outside the state lock. If the calling
+application holds all ten samples, the stream retries only allocator exhaustion
+at 10 ms intervals for up to two seconds, without growing the pool. A per-stream
+high-resolution waitable timer paces samples outside
+the state lock, with a timed event wait as fallback. For input near 30 fps,
+the stream moves its next sample away from frame arrival by at most 0.5 ms
+per request and half a frame in total, without queuing a decoded image.
+Slower or stalled input keeps the nominal interval. Pause, stop and shutdown
+interrupt pacing waits. A request that finishes allocating after its stream
+generation retires cannot deliver a sample. Each
 sample write validates the NV12 stride and accessible bytes from scanline zero
 and unlocks the buffer even when validation fails. The native reader contains no
 network or credential logic. The Windows page consumes the
@@ -353,8 +394,11 @@ D3D11 conversion stage supplies NV12 GPU surfaces to a capability-selected
 hardware Media Foundation H.264 transform. The capture session owns format-aware
 duplication, cached Windows SDR reference-white metadata and its display-setting
 subscriptions, one converter-owned GPU copy of the latest desktop, and encoder
-continuity state. The conversion shader rotates the acquired surface into the
-monitor's Windows desktop bounds. After a signed start is admitted, the host
+continuity state. For unrotated, native-size BGRA, the video processor reads the
+cached desktop directly. Other conversions rotate into Windows desktop bounds
+and use area weights for downscaling through 3:1, with four bilinear samples
+for larger reductions. Native-size and exact 2:1 scaling need at most one sample.
+After a signed start is admitted, the host
 compiles and caches the shader bytecode for that rotation during WebRTC setup.
 GPU resource creation and pixel acquisition still wait for the connected peer.
 Cursor positions and shapes arrive in the monitor's desktop bounds and scale to
@@ -362,17 +406,74 @@ the latest encoded dimensions, including while the pointer is stationary during
 a quality change.
 Floating-point scRGB is normalized and tone mapped to SDR; BGRA bypasses that
 stage. Explicit BT.709 limited-range conversion is paired with sRGB transfer
-signaling. The encoder normalizes only SPS color-description fields because
+signaling. Once the encoder observes length-prefixed output it keeps that
+framing until the media type changes, even when a length looks like a start
+code. The encoder normalizes only SPS color-description fields because
 hardware transforms may omit requested color attributes; picture data, timing,
-profile, and all other SPS fields remain intact.
-Capability-checked ICodecAPI controls request keyframes and update bitrate without
-replacing the transform where supported. Rejected controls, ignored keyframe
-requests, or format changes use the existing replacement path. Recovery remains
-pending until a keyframe is encoded. After a rejected video send the coordinator
+profile, and all other SPS fields remain intact. Each encoded frame owns one
+pooled buffer through the synchronous RTP send. The encoder normalizes NAL
+lengths in that buffer and replaces headers in place when capacity allows.
+Only the occupied slice reaches the peer. The send loop clears and returns
+the rental on success, refusal, cancellation, display changes and failure.
+The native sender retains up to 1024 video packets for retransmission, enough
+to cover large 1080p keyframes when the browser requests missing fragments.
+The 90 kHz video clock accounts for short intervals after a late frame. It
+carries at most one 60 fps step of advance into the next accepted send.
+Successful capture polls with no new picture advance that clock without
+sending a duplicate frame. Interrupted capture retains the one-second bound
+on unobserved gaps. This keeps resumed video aligned with ongoing audio.
+The capture loop consumes the latest optional receiver bitrate estimate
+(REMB) once. A sustained estimate below half the target can skip unaffordable
+profiles, preserving the readability floor, audio allowance and Relay ceiling.
+At the smallest readable picture, the Standard and Data saver bitrate budgets
+allow further compression without lowering resolution. The controller compares
+accepted pictures with consecutive decoding reports. It discounts freezes
+caused by a quiet desktop and estimates that lag confirmed delivery. A fresh
+loss report or growing deficit still counts. The browser samples at 250 ms
+intervals for at most eight startup attempts while waiting for the first
+decoded picture, then every two seconds. During startup the host allows
+for the size of the first keyframe. If pictures are still being sent but
+none have been decoded, it can reduce the bitrate to the Data saver budget.
+If the first decoding report covers less than half the pictures sent since
+the previous report, it can use the High budget instead. The selected
+resolution policy is unchanged.
+During an upgrade trial an unchanged or rising estimate that recently
+sustained the previous profile gets time to catch up with the new rate
+while decoding keeps up.
+Healthy playback during the trial counts toward the next upgrade. Two
+consecutive reports that fall behind during motion can roll back a trial
+even if the receiver drops no frames. If the estimate has also fallen by
+more than 15% from the last confirmed rate and is below the previous
+profile's target, the host drops one additional step to clear the backlog.
+A compression change that would
+double the bitrate at the same dimensions and frame rate waits up to
+18 seconds of healthy playback for a low estimate to recover. Smaller steps
+use the usual six seconds. Decoder reports and sender pressure still work
+without REMB.
+Capability-checked ICodecAPI controls request keyframes and update bitrate.
+At 32 Mbps or higher and at least 30 fps the host requests 360 pictures per
+group to space out large periodic keyframes. This does not delay a requested
+recovery frame. Lower profiles restore the normal two-second interval.
+If the driver locks that setting during streaming, Air replaces the encoder
+for that transition and keeps rate changes available on the replacement.
+At fixed dimensions the capture session coalesces frame-rate changes and
+bitrate changes rejected by the live control until the next surface.
+It flushes the transform, clears invalidated input requests
+with bounded nonblocking reads, renegotiates both media types and restarts the
+stream. Only a new keyframe can complete the change. A driver failure or
+dependent first frame causes replacement on the same surface and disables
+in-place rate changes for that capture session. Dimension changes always
+replace the transform. Recovery remains pending until a keyframe is encoded. After a rejected video send the coordinator
 withholds dependent pictures until the peer accepts a keyframe. Each quality
 profile starts with a fresh count of sender pressure events. On a capture timeout the converter can
 reuse its NV12 output or render the cached desktop at new dimensions. The capture
-session releases each acquired DXGI frame. Optional low-latency and
+session releases each acquired DXGI frame. During each hardware encode the
+host requests 4 ms Windows timer resolution for its process to reduce delays
+waiting for transform events. A successful request is released on return or
+failure, before waiting for another desktop frame. Pacing and the two-second
+deadline per frame still apply when Windows declines the request. A silent event queue causes shutdown of that
+transform and enters bounded capture recovery on the existing peer.
+Optional low-latency and
 peak-constrained rate controls preserve existing budgets and driver fallback.
 A bundled libdatachannel peer sends
 the Annex-B access units as H.264 RTP and owns DTLS-SRTP, direct or relay-only ICE,

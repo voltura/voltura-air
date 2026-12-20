@@ -23,20 +23,12 @@ internal sealed record PairBootstrapProofRequest(
 
 internal static class ClientMessageValidator
 {
-    private static readonly FrozenSet<string> PairHelloProperties = new[]
-    {
-        "type", "clientId", "deviceName", "pairTokenId", "clientNonce", "reconnectPublicKey", "platform", "browser", "displayMode"
-    }.ToFrozenSet(StringComparer.Ordinal);
-    private static readonly FrozenSet<string> PairBootstrapProofProperties = new[]
-    {
-        "type", "clientId", "proof"
-    }.ToFrozenSet(StringComparer.Ordinal);
-    private static readonly FrozenSet<string> PairProofProperties = new[]
-    {
-        "type", "clientId", "signature"
-    }.ToFrozenSet(StringComparer.Ordinal);
-    private static readonly FrozenDictionary<string, FrozenSet<string>> AuthenticatedMessageProperties =
-        new Dictionary<string, FrozenSet<string>>(StringComparer.Ordinal)
+    private static readonly byte[][] PairHelloProperties = Fields(
+        "type", "clientId", "deviceName", "pairTokenId", "clientNonce", "reconnectPublicKey", "platform", "browser", "displayMode");
+    private static readonly byte[][] PairBootstrapProofProperties = Fields("type", "clientId", "proof");
+    private static readonly byte[][] PairProofProperties = Fields("type", "clientId", "signature");
+    private static readonly FrozenDictionary<string, byte[][]> AuthenticatedMessageProperties =
+        new Dictionary<string, byte[][]>(StringComparer.Ordinal)
         {
             ["pair.disconnect"] = Fields("type"),
             ["device.rename"] = Fields("type", "deviceName"),
@@ -171,7 +163,10 @@ internal static class ClientMessageValidator
             return false;
         }
 
-        type = typeProperty.GetString();
+        // The two continuous movement commands can reuse their canonical names.
+        type = typeProperty.ValueEquals("pointer.move"u8) ? "pointer.move" :
+            typeProperty.ValueEquals("screen.pointer.move"u8) ? "screen.pointer.move" :
+            typeProperty.GetString();
         return !string.IsNullOrEmpty(type);
     }
 
@@ -622,16 +617,16 @@ internal static class ClientMessageValidator
             return false;
         }
 
-        context = property.GetString() switch
+        context = property switch
         {
-            "trackpad" => InputCommandContext.Trackpad,
-            "keyboard" => InputCommandContext.Keyboard,
-            "dictation" => InputCommandContext.Dictation,
-            "media-controls" => InputCommandContext.MediaControls,
-            "presentation" => InputCommandContext.Presentation,
-            "custom-screens" => InputCommandContext.CustomScreens,
-            "screen-view" => InputCommandContext.ScreenView,
-            "gyro-mouse" => InputCommandContext.GyroMouse,
+            _ when property.ValueEquals("trackpad"u8) => InputCommandContext.Trackpad,
+            _ when property.ValueEquals("screen-view"u8) => InputCommandContext.ScreenView,
+            _ when property.ValueEquals("gyro-mouse"u8) => InputCommandContext.GyroMouse,
+            _ when property.ValueEquals("keyboard"u8) => InputCommandContext.Keyboard,
+            _ when property.ValueEquals("dictation"u8) => InputCommandContext.Dictation,
+            _ when property.ValueEquals("media-controls"u8) => InputCommandContext.MediaControls,
+            _ when property.ValueEquals("presentation"u8) => InputCommandContext.Presentation,
+            _ when property.ValueEquals("custom-screens"u8) => InputCommandContext.CustomScreens,
             _ => null
         };
         return context is not null;
@@ -873,25 +868,30 @@ internal static class ClientMessageValidator
 
     private static bool IsValidFileSelection(JsonElement root) =>
         root.TryGetProperty("selectionAll", out var all) && all.ValueKind is JsonValueKind.True or JsonValueKind.False &&
-        TryGetRequiredStringArray(root, "entryIds", FileManagerProtocol.MaxSelectionItems, MaxCredentialLength, out var entryIds) &&
-        TryGetRequiredStringArray(root, "excludedEntryIds", FileManagerProtocol.MaxSelectionItems, MaxCredentialLength, out var excluded) &&
-        (all.GetBoolean() || entryIds.Length > 0) &&
-        (!all.GetBoolean() || entryIds.Length == 0) &&
-        (!all.GetBoolean() || excluded.Length <= FileManagerProtocol.MaxSelectionItems);
+        HasValidSelectionIds(root, "entryIds", out var entryCount) &&
+        all.GetBoolean() == (entryCount == 0) &&
+        HasValidSelectionIds(root, "excludedEntryIds", out _);
 
-    private static FrozenSet<string> Fields(params string[] names) => names.ToFrozenSet(StringComparer.Ordinal);
-
-    private static bool HasOnlyUniqueProperties(JsonElement root, FrozenSet<string> allowedProperties)
+    private static byte[][] Fields(params string[] names)
     {
-        var seenProperties = new HashSet<string>(StringComparer.Ordinal);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(names.Length, 64);
+        return Array.ConvertAll(names, static name => System.Text.Encoding.UTF8.GetBytes(name));
+    }
+
+    private static bool HasOnlyUniqueProperties(JsonElement root, byte[][] allowedProperties)
+    {
+        // NameEquals compares decoded JSON names, including escapes, without
+        // allocating strings or a per-command hash set for these small schemas.
+        ulong seen = 0;
         foreach (var property in root.EnumerateObject())
         {
-            if (!allowedProperties.Contains(property.Name) || !seenProperties.Add(property.Name))
-            {
-                return false;
-            }
+            int index = 0;
+            while (index < allowedProperties.Length && !property.NameEquals(allowedProperties[index])) index++;
+            if (index == allowedProperties.Length) return false;
+            ulong bit = 1UL << index;
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
         }
-
         return true;
     }
 
@@ -979,55 +979,55 @@ internal static class ClientMessageValidator
             return false;
         }
 
-        var items = new List<string>(Math.Min(maxItems, property.GetArrayLength()));
+        var count = property.GetArrayLength();
+        if (count == 0 || count > maxItems)
+        {
+            return false;
+        }
+
+        var items = new string[count];
+        var index = 0;
         foreach (var item in property.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String)
-            {
-                return false;
-            }
-
-            var value = item.GetString();
+            var value = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
             if (string.IsNullOrEmpty(value) || value.Length > maxItemLength)
             {
                 return false;
             }
-
-            items.Add(value);
-            if (items.Count > maxItems)
-            {
-                return false;
-            }
+            items[index++] = value;
         }
 
-        values = [.. items];
-        return values.Length > 0;
+        values = items;
+        return true;
     }
 
-    private static bool TryGetRequiredStringArray(
-        JsonElement root,
-        string propertyName,
-        int maxItems,
-        int maxItemLength,
-        out string[] values)
+    private static bool HasValidSelectionIds(JsonElement root, string propertyName, out int count)
     {
-        values = [];
+        count = 0;
         if (!root.TryGetProperty(propertyName, out var property) || property.ValueKind != JsonValueKind.Array)
         {
             return false;
         }
-        var items = new List<string>(Math.Min(maxItems, property.GetArrayLength()));
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        count = property.GetArrayLength();
+        if (count > FileManagerProtocol.MaxSelectionItems)
+        {
+            return false;
+        }
+        if (count == 0)
+        {
+            return true;
+        }
+
+        var seen = new HashSet<string>(count, StringComparer.Ordinal);
         foreach (var item in property.EnumerateArray())
         {
             var value = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
-            if (string.IsNullOrEmpty(value) || value.Length > maxItemLength || !seen.Add(value) || items.Count >= maxItems)
+            if (string.IsNullOrEmpty(value) || value.Length > MaxCredentialLength || !seen.Add(value))
             {
                 return false;
             }
-            items.Add(value);
         }
-        values = [.. items];
         return true;
     }
 

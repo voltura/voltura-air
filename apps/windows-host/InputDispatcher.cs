@@ -175,11 +175,6 @@ public sealed class InputDispatcher(IInputInjector inputInjector)
         return InputDispatchOutcome.Executed;
     }
 
-    public InputDispatchOutcome DispatchShortcut(string key, IReadOnlyList<string> modifiers)
-    {
-        return DispatchShortcut(key, modifiers, AppClientControlSettings.IsEnabled());
-    }
-
     internal InputDispatchOutcome DispatchShortcut(
         string key,
         IReadOnlyList<string> modifiers,

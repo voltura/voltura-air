@@ -9,7 +9,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- Vite injects generated apple-touch-startup-image links from assets/branding. -->
     <title>Voltura Air</title>
@@ -84,12 +85,20 @@
     </style>
     <script>
       (() => {
-        const theme = localStorage.getItem("voltura-air.themeMode");
-        if (theme === "light" || theme === "dark") {
-          document.documentElement.dataset.theme = theme;
-        }
         try {
-          const cached = JSON.parse(localStorage.getItem("voltura-air.accentPalette.v1") ?? "null");
+          const theme = localStorage.getItem("voltura-air.themeMode");
+          if (theme === "light" || theme === "dark") {
+            document.documentElement.dataset.theme = theme;
+          }
+          const raw = localStorage.getItem("voltura-air.accentPalette.v1");
+          if (!raw) return;
+          let cached;
+          try {
+            cached = JSON.parse(raw);
+          } catch {
+            localStorage.removeItem("voltura-air.accentPalette.v1");
+            return;
+          }
           const resolvedTheme =
             theme === "light" || theme === "dark"
               ? theme
@@ -117,7 +126,7 @@
             style.setProperty("--app-gradient-primary", palette.gradient);
           }
         } catch {
-          localStorage.removeItem("voltura-air.accentPalette.v1");
+          // A blocked storage area must not interrupt startup.
         }
       })();
     </script>

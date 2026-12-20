@@ -19,10 +19,6 @@ internal static partial class LibDataChannelNative
     }
 
     internal const int Success = 0;
-    internal const int ErrorInvalid = -1;
-    internal const int ErrorFailure = -2;
-    internal const int ErrorNotAvailable = -3;
-    internal const int ErrorBufferTooSmall = -4;
 
     internal enum PeerState
     {
@@ -234,7 +230,7 @@ internal static partial class LibDataChannelNative
     internal static partial int rtcSetMessageCallback(int id, MessageCallback callback);
 
     [LibraryImport(LibraryName)]
-    internal static partial int rtcSendMessage(int id, byte[] data, int size);
+    internal static partial int rtcSendMessage(int id, ReadOnlySpan<byte> data, int size);
 
     [LibraryImport(LibraryName, EntryPoint = "rtcSendMessage")]
     internal static partial int rtcSendTextMessage(int id, nint data, int size);
@@ -261,6 +257,5 @@ internal static partial class LibDataChannelNative
     internal static partial int rtcRequestKeyframe(int track);
 
     [LibraryImport(LibraryName)]
-    internal static partial int rtcGetSelectedCandidatePair(int peer, nint local, int localSize, nint remote, int remoteSize);
-
+    internal static partial int rtcRequestBitrate(int track, uint bitrate);
 }

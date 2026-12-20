@@ -550,7 +550,7 @@ public sealed class WebHostScreenViewTests : WebHostServiceTestBase
         public IScreenViewSystemAudioCapture Create() => this;
 
         public Task RunAsync(
-            Func<ScreenViewEncodedAudioFrame, bool> send,
+            ScreenViewAudioSender send,
             Action<ScreenViewAudioAvailability> reportAvailability,
             Func<ScreenViewSoundQuality> getSoundQuality,
             CancellationToken cancellationToken) => Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);

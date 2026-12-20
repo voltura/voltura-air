@@ -1,36 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  CustomScreenBrowserPreview,
-  readCustomScreenPreviewControlDepth,
-  readCustomScreenPreviewId,
-} from "./CustomScreenBrowserPreview";
+import { CustomScreenBrowserPreview } from "./CustomScreenBrowserPreview";
 
 describe("CustomScreenBrowserPreview", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it("accepts only bounded opaque custom-screen IDs", () => {
-    expect(
-      readCustomScreenPreviewId("http://127.0.0.1/?customScreenPreview=screen.preview-1"),
-    ).toBe("screen.preview-1");
-    expect(
-      readCustomScreenPreviewId("http://127.0.0.1/?customScreenPreview=../../private"),
-    ).toBeNull();
-  });
-
-  it("reads the selected device control-depth preference", () => {
-    expect(
-      readCustomScreenPreviewControlDepth(
-        "http://127.0.0.1/?customScreenPreview=screen.preview-1&controlDepth=true",
-      ),
-    ).toBe(true);
-    expect(
-      readCustomScreenPreviewControlDepth(
-        "http://127.0.0.1/?customScreenPreview=screen.preview-1&controlDepth=false",
-      ),
-    ).toBe(false);
   });
 
   it("loads the sanitized preview definition from the loopback API", async () => {

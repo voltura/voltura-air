@@ -153,16 +153,14 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
         pauseSpeechDestination(target);
       }
       current.observedThrough = event.results.length - 1;
-      if (!accepting) {
-        // A withdrawn interim result no longer occupies an index when listening resumes.
-        current.discardThrough = current.observedThrough;
-      }
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      // The browser may withdraw a paused interim even after listening resumes.
+      current.discardThrough = accepting
+        ? Math.min(current.discardThrough, current.observedThrough)
+        : current.observedThrough;
+      const start = Math.max(event.resultIndex, current.finalizedThrough + 1);
+      for (let index = start; index < event.results.length; index += 1) {
         const result = event.results[index];
         if (!result) {
-          continue;
-        }
-        if (index <= current.finalizedThrough) {
           continue;
         }
         session.record(result.isFinal ? "final-result" : "interim-result");

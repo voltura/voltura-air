@@ -71,6 +71,8 @@ interface SecureSocketAttachment {
 }
 
 const secureNegotiationTimeoutMs = 10_000;
+const frameEncoder = new TextEncoder();
+const frameDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export default {
   async fetch(request: Request, env: Environment): Promise<Response> {
@@ -228,7 +230,7 @@ export class RelayRoomObject extends DurableObject<Environment> {
       return new Response("Unauthorized", { status: 401 });
     const purpose =
       value.purpose === "file-transfer" || value.purpose === "terminal" ? value.purpose : undefined;
-    const transcript = new TextEncoder().encode(
+    const transcript = frameEncoder.encode(
       purpose
         ? `voltura-air-relay-turn-v2\n${routeId}\n${value.timestamp}\n${value.nonce}\n${purpose}`
         : `voltura-air-relay-turn-v1\n${routeId}\n${value.timestamp}\n${value.nonce}`,
@@ -255,7 +257,7 @@ export class RelayRoomObject extends DurableObject<Environment> {
         return socket.close(relayClose.conflict, "Host authentication superseded or expired");
       if (typeof message !== "string")
         return socket.close(relayClose.invalid, "Host authentication requires text");
-      if (new TextEncoder().encode(message).length > maximumControlMessageBytes) {
+      if (frameEncoder.encode(message).length > maximumControlMessageBytes) {
         return socket.close(relayClose.tooLarge, "Host authentication message is too large");
       }
       const result = await processHostAuthentication(
@@ -290,7 +292,7 @@ export class RelayRoomObject extends DurableObject<Environment> {
     }
 
     const receivedText = typeof message === "string";
-    const bytes = receivedText ? new TextEncoder().encode(message) : new Uint8Array(message);
+    const bytes = receivedText ? frameEncoder.encode(message) : new Uint8Array(message);
     const rate = consumeRelayRate(attachment.rate, attachment.role, bytes.length);
     attachment.rate = rate.state;
     socket.serializeAttachment(attachment);
@@ -327,7 +329,7 @@ export class RelayRoomObject extends DurableObject<Environment> {
     )
       return socket.close(relayClose.invalid, "Invalid relay control envelope");
     if (envelope.kind === relayEnvelopeKind.authenticated) {
-      const device = this.findDevice(envelope.sessionId);
+      const device = findDevice(this.ctx.getWebSockets("device"), envelope.sessionId);
       if (device) {
         const deviceAttachment = device.deserializeAttachment() as SocketAttachment;
         deviceAttachment.authenticated = true;
@@ -335,13 +337,13 @@ export class RelayRoomObject extends DurableObject<Environment> {
       }
       return;
     }
-    const device = this.findDevice(envelope.sessionId);
+    const device = findDevice(this.ctx.getWebSockets("device"), envelope.sessionId);
     if (device) {
       if (envelope.kind === relayEnvelopeKind.closeDevice) {
         device.close(1000, "Host closed session");
       } else if (envelope.kind === relayEnvelopeKind.text) {
         try {
-          sendBounded(device, new TextDecoder("utf-8", { fatal: true }).decode(envelope.payload));
+          sendBounded(device, frameDecoder.decode(envelope.payload), envelope.payload.byteLength);
         } catch {
           socket.close(relayClose.invalid, "Invalid relay text");
         }
@@ -448,20 +450,6 @@ export class RelayRoomObject extends DurableObject<Environment> {
     if (deadline === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(deadline);
   }
-
-  private findDevice(sessionId: Uint8Array): WebSocket | null {
-    const key = Array.from(sessionId).join(",");
-    return (
-      this.ctx
-        .getWebSockets("device")
-        .find(
-          (socket) =>
-            socket.readyState === WebSocket.OPEN &&
-            ((socket.deserializeAttachment() as SocketAttachment).sessionId ?? []).join(",") ===
-              key,
-        ) ?? null
-    );
-  }
 }
 
 export class SecureDirectRoomObject extends DurableObject<Environment> {
@@ -553,7 +541,7 @@ export class SecureDirectRoomObject extends DurableObject<Environment> {
     if (attachment.role === "secure-host" && !attachment.authenticated) {
       if (
         typeof message !== "string" ||
-        new TextEncoder().encode(message).length > maximumControlMessageBytes
+        frameEncoder.encode(message).length > maximumControlMessageBytes
       ) {
         return socket.close(relayClose.tooLarge, "Host authentication message is too large");
       }
@@ -591,7 +579,7 @@ export class SecureDirectRoomObject extends DurableObject<Environment> {
     }
 
     const bytes =
-      typeof message === "string" ? new TextEncoder().encode(message) : new Uint8Array(message);
+      typeof message === "string" ? frameEncoder.encode(message) : new Uint8Array(message);
     if (attachment.role === "secure-device" && bytes.length > maximumInnerMessageBytes) {
       return socket.close(relayClose.tooLarge, "Secure answer is too large");
     }
@@ -623,7 +611,7 @@ export class SecureDirectRoomObject extends DurableObject<Environment> {
       ) {
         return socket.close(relayClose.invalid, "Invalid signaling control envelope");
       }
-      const device = this.findDevice(envelope.sessionId);
+      const device = findDevice(this.ctx.getWebSockets("secure-device"), envelope.sessionId);
       if (!device) return;
       const deviceAttachment = device.deserializeAttachment() as SecureSocketAttachment;
       if (expireSecureNegotiation(device, deviceAttachment.negotiationExpiresAt ?? 0)) return;
@@ -749,21 +737,6 @@ export class SecureDirectRoomObject extends DurableObject<Environment> {
     );
   }
 
-  private findDevice(sessionId: Uint8Array): WebSocket | null {
-    const key = Array.from(sessionId).join(",");
-    return (
-      this.ctx
-        .getWebSockets("secure-device")
-        .find(
-          (socket) =>
-            socket.readyState === WebSocket.OPEN &&
-            ((socket.deserializeAttachment() as SecureSocketAttachment).sessionId ?? []).join(
-              ",",
-            ) === key,
-        ) ?? null
-    );
-  }
-
   private async scheduleAlarm(): Promise<void> {
     const now = Date.now();
     const deadlines: number[] = [];
@@ -801,10 +774,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function sendBounded(socket: WebSocket, value: string | ArrayBuffer | Uint8Array): boolean {
+function findDevice(sockets: WebSocket[], sessionId: Uint8Array): WebSocket | null {
+  for (const socket of sockets) {
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    const id = (socket.deserializeAttachment() as SocketAttachment | SecureSocketAttachment)
+      .sessionId;
+    if (!id || id.length !== sessionId.length) continue;
+    let index = 0;
+    while (index < id.length && id[index] === sessionId[index]) index++;
+    if (index === id.length) return socket;
+  }
+  return null;
+}
+
+function sendBounded(
+  socket: WebSocket,
+  value: string | ArrayBuffer | Uint8Array,
+  encodedLength?: number,
+): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false;
   const byteLength =
-    typeof value === "string" ? new TextEncoder().encode(value).length : value.byteLength;
+    encodedLength ??
+    (typeof value === "string" ? frameEncoder.encode(value).length : value.byteLength);
   try {
     if (socket.bufferedAmount + byteLength > maximumBufferedBytes) {
       socket.close(relayClose.overloaded, "Relay backpressure limit exceeded");

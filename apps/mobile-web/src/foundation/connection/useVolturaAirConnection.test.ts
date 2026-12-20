@@ -1578,7 +1578,18 @@ describe("useVolturaAirConnection", () => {
     }
   });
 
-  it("keeps sending health pings while presentation status is pushed repeatedly", async () => {
+  it.each([
+    { type: "status", connected: true, pcName: "PC" },
+    { type: "file.jobs.status", jobs: [] },
+    {
+      type: "file.transfer.status",
+      transferId: "transfer-a",
+      direction: "download",
+      state: "transferring",
+      bytesCompleted: 6,
+      bytesTotal: 12,
+    },
+  ])("keeps sending health pings while the host repeatedly pushes $type", async (push) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const pcUrl = "http://pc.local:51395";
@@ -1604,21 +1615,18 @@ describe("useVolturaAirConnection", () => {
         }),
       });
 
-      for (let second = 0; second < 125; second += 1) {
+      for (let second = 0; second < 310; second += 1) {
+        dispatchSocketEvent(socket, "message", { data: JSON.stringify(push) });
+        if (second === 0) {
+          await vi.dynamicImportSettled();
+        }
         await act(() => vi.advanceTimersByTime(1000));
-        dispatchSocketEvent(socket, "message", {
-          data: JSON.stringify({
-            type: "status",
-            connected: true,
-            pcName: "PC",
-          }),
-        });
       }
 
       const healthPings = socket.send.mock.calls
         .map(([payload]) => JSON.parse(payload as string) as { type?: string })
         .filter((payload) => payload.type === "health.ping");
-      expect(healthPings.length).toBeGreaterThanOrEqual(2);
+      expect(healthPings.length).toBeGreaterThanOrEqual(5);
       expect(result.current.state).toBe("paired");
       expect(socket.close).not.toHaveBeenCalled();
     } finally {

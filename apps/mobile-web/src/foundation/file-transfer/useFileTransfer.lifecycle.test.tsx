@@ -560,7 +560,7 @@ describe("useFileTransfer download lifecycle", () => {
       publishFileManagerResult({ ...completion, direction: "upload" });
       await Promise.resolve();
     });
-    expect(uploaded).toHaveBeenCalledWith("left", "report.txt");
+    expect(uploaded).toHaveBeenCalledWith("left", "report.txt", target.revision);
   });
   it("opens at most one share operation for a ready transfer", async () => {
     const hook = await ready();

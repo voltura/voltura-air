@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace VolturaAir.Host;
 
 internal sealed class ScreenViewFramePacer(long timestampFrequency)
@@ -5,6 +7,13 @@ internal sealed class ScreenViewFramePacer(long timestampFrequency)
     private long _nextTimestamp;
     private int _framesPerSecond;
     private bool _hasDeadline;
+
+    public uint WaitMilliseconds(long timestamp, int framesPerSecond)
+    {
+        if (!_hasDeadline || _framesPerSecond != framesPerSecond || timestamp >= _nextTimestamp)
+            return 0;
+        return (uint)Math.Clamp(Math.Ceiling((_nextTimestamp - timestamp) * 1000d / timestampFrequency), 1, 250);
+    }
 
     public bool ShouldEncode(long timestamp, int framesPerSecond)
     {
@@ -37,4 +46,33 @@ internal sealed class ScreenViewFramePacer(long timestampFrequency)
         _framesPerSecond = 0;
         _hasDeadline = false;
     }
+}
+
+// Scope the hint to the synchronous encode. Windows can decline it, in which
+// case the normal encoder deadline and capture pacing still apply.
+internal ref partial struct ScreenViewEncodeTimer
+{
+    private const uint PeriodMilliseconds = 4;
+    private Func<uint, uint>? _release;
+
+    internal static ScreenViewEncodeTimer Request() =>
+        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)
+            ? new(BeginPeriod, EndPeriod)
+            : default;
+
+    internal ScreenViewEncodeTimer(Func<uint, uint> request, Func<uint, uint> release) =>
+        _release = request(PeriodMilliseconds) == 0 ? release : null;
+
+    public void Dispose()
+    {
+        var release = _release;
+        _release = null;
+        release?.Invoke(PeriodMilliseconds);
+    }
+
+    [LibraryImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static partial uint BeginPeriod(uint period);
+
+    [LibraryImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static partial uint EndPeriod(uint period);
 }

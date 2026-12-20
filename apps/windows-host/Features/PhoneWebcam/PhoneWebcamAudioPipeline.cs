@@ -11,8 +11,8 @@ namespace VolturaAir.Host.Features.PhoneWebcam;
 [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "The shared retirement task disposes the cancellation source after the decoder and device stop.")]
 internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
 {
-    private const int SampleRate = 48000;
-    private const int Channels = 2;
+    private const int SampleRate = OpusCodecs.SampleRate;
+    private const int Channels = OpusCodecs.Channels;
     private const int MaximumFrameSamplesPerChannel = 5760;
     private const int OpusFrameStep = SampleRate / 400; // 2.5 milliseconds
     private const int MaximumConcealmentSamples = SampleRate * 60 / 1000;
@@ -130,7 +130,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
                 // and the decoder observes the local skip via the packet number.
                 DiscardPendingPackets();
             }
-            _packets.Writer.TryWrite(new EncodedAudioPacket(payload, header.Timestamp, number, _receivedSamples, _transportGap));
+            _packets.Writer.TryWrite(new EncodedAudioPacket(payload, header.Timestamp, number, _receivedSamples, samples, _transportGap));
             _receivedSamples += samples;
             _transportGap = false;
         }
@@ -140,7 +140,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
     {
         try
         {
-            using IOpusDecoder decoder = OpusCodecFactory.CreateDecoder(SampleRate, Channels);
+            using var decoder = OpusCodecs.CreateMicrophoneDecoder();
             var pcm = new short[MaximumFrameSamplesPerChannel * Channels];
             long previousPacket = 0;
             bool haveTimestamp = false;
@@ -166,7 +166,11 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
                     {
                         int concealedSamples = RecoverMissingSamples(decoder, packet.Payload.Span, pcm, gap);
                         // An empty device buffer has already begun supplying silence for the gap.
-                        if (_buffer.BufferedBytes > 0) WritePcm(pcm, concealedSamples);
+                        // Never let concealment crowd out the real packet and flush queued speech.
+                        int buffered = _buffer.BufferedBytes;
+                        int needed = (concealedSamples + packet.Samples) * Channels * sizeof(short);
+                        if (buffered > 0 && needed <= _buffer.BufferLength - buffered)
+                            WritePcm(pcm, concealedSamples);
                         concealedSinceDecodedPacket += gap;
                         expectedTimestamp = packet.Timestamp;
                     }
@@ -236,7 +240,7 @@ internal sealed class PhoneWebcamAudioPipeline : IAsyncDisposable
     }
 
     private readonly record struct EncodedAudioPacket(
-        ReadOnlyMemory<byte> Payload, uint Timestamp, long Number, long StartSample, bool TransportGap);
+        ReadOnlyMemory<byte> Payload, uint Timestamp, long Number, long StartSample, int Samples, bool TransportGap);
 
     private void OnPlaybackStopped(object? sender, PhoneWebcamAudioStoppedEventArgs args)
     {

@@ -3,13 +3,11 @@ import type {
   ensureDeviceFileStorageInitialized as EnsureDeviceFileStorageInitialized,
   prepareDeviceFileStorage as PrepareDeviceFileStorage,
   saveOrShareDeviceFile as SaveOrShareDeviceFile,
-  sweepDeviceFileStorage as SweepDeviceFileStorage,
 } from "./fileTransferDeviceStorage";
 
 let ensureDeviceFileStorageInitialized: typeof EnsureDeviceFileStorageInitialized;
 let prepareDeviceFileStorage: typeof PrepareDeviceFileStorage;
 let saveOrShareDeviceFile: typeof SaveOrShareDeviceFile;
-let sweepDeviceFileStorage: typeof SweepDeviceFileStorage;
 
 function availableLockManager(): LockManager {
   return {
@@ -82,7 +80,6 @@ describe("device file storage", () => {
     ensureDeviceFileStorageInitialized = storageModule.ensureDeviceFileStorageInitialized;
     prepareDeviceFileStorage = storageModule.prepareDeviceFileStorage;
     saveOrShareDeviceFile = storageModule.saveOrShareDeviceFile;
-    sweepDeviceFileStorage = storageModule.sweepDeviceFileStorage;
   });
 
   afterEach(() => {
@@ -180,7 +177,7 @@ describe("device file storage", () => {
     const storage = storageWithEstimate(() => Promise.resolve({}));
     vi.stubGlobal("sessionStorage", { getItem: vi.fn(() => "tab-a"), setItem: vi.fn() });
 
-    await sweepDeviceFileStorage();
+    await ensureDeviceFileStorageInitialized();
 
     expect(storage.root.getDirectoryHandle).toHaveBeenCalledWith("voltura-air-transfers");
     expect(storage.transfers.removeEntry).toHaveBeenCalledWith("tab-a", { recursive: true });

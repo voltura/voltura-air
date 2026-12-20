@@ -1,13 +1,18 @@
+import { decodeServerFrame, type ServerFrame } from "./serverFrame";
 import type { TerminalServerMessage } from "../protocol/messages";
 
 export function parseTerminalServerMessage(data: unknown): TerminalServerMessage | null {
-  if (typeof data !== "string" || data.length > 96 * 1024) {
-    return null;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
+  const frame = decodeServerFrame(data, maximumLength);
+  return frame ? validateTerminalServerMessage(frame) : null;
+}
+
+const maximumLength = 96 * 1024;
+
+export function validateTerminalServerMessage({
+  value,
+  length,
+}: ServerFrame): TerminalServerMessage | null {
+  if (length > maximumLength) {
     return null;
   }
   if (!record(value) || typeof value.type !== "string") {

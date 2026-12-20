@@ -384,7 +384,7 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await time.TimerReady.Task.WaitAsync(deadline.Token);
 
-        time.Advance(TimeSpan.FromSeconds(4));
+        time.Advance(TimeSpan.FromSeconds(1));
         await peer.KeyFrameRequested.Reader.ReadAsync(deadline.Token);
         byte[] frame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
         peer.CaptureReceiver()(frame, 200, false);
@@ -410,6 +410,56 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
             Detail: null
         });
         await WaitUntilAsync(() => time.TimerDisposed);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OnlyRepeatedIsolatedCopiesOfTheSameKeyFrameFailToResetVideoIdle(
+        bool continuous, bool changingPicture)
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var time = new WebcamTimeProvider();
+        var peer = new FakePhoneWebcamPeer();
+        var feature = new InstalledPhoneWebcamFeature();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: feature, phoneWebcamPeerFactory: new FakePhoneWebcamPeerFactory(peer),
+            phoneWebcamTimeProvider: time);
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+        await CompleteSessionAsync(control, key, "webcam-recovery");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await time.TimerReady.Task.WaitAsync(deadline.Token);
+
+        byte[] still = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        byte[] changed = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-frame-1.h264.b64");
+        // A frozen camera can answer a request with the cached picture at a new RTP time.
+        for (uint i = 1; i <= 4; i++)
+        {
+            time.Advance(TimeSpan.FromSeconds(5));
+            await peer.KeyFrameRequested.Reader.ReadAsync(deadline.Token);
+            uint timestamp = i * 450_000;
+            peer.CaptureReceiver()(changingPicture && i == 3 ? changed : still, timestamp, false);
+            Assert.Equal(timestamp, await feature.PublishedVideo.Reader.ReadAsync(deadline.Token));
+            if (continuous)
+            {
+                peer.CaptureReceiver()(still, timestamp + 3_000, false);
+                Assert.Equal(timestamp + 3_000, await feature.PublishedVideo.Reader.ReadAsync(deadline.Token));
+            }
+        }
+
+        time.Advance(TimeSpan.FromSeconds(3));
+        if (continuous || changingPicture)
+        {
+            await peer.KeyFrameRequested.Reader.ReadAsync(deadline.Token);
+            Assert.False(peer.Disposed);
+            time.Advance(TimeSpan.FromSeconds(18));
+        }
+        JsonElement ended = await ReceiveUntilTypeAsync(control, "phone.webcam.ended").WaitAsync(deadline.Token);
+        Assert.Equal("decoder-failed", ended.GetProperty("reason").GetString());
+        Assert.True(peer.Disposed);
     }
 
     [Fact]
@@ -950,7 +1000,7 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
         {
             await PairAsync(control, fixture.Manager, key);
             await CompleteSessionAsync(control, key, "retiring-video");
-            Action<byte[], uint, bool> receiveLate = oldPeer.CaptureReceiver();
+            Action<ReadOnlySpan<byte>, uint, bool> receiveLate = oldPeer.CaptureReceiver();
             byte[] frame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
             receiveLate(frame, 100, false);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -1410,8 +1460,8 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
     {
         internal const string Offer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n";
         internal const string Answer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n";
-        public event Action<byte[], uint, bool>? AccessUnitReceived;
-        internal Action<byte[], uint, bool> CaptureReceiver() =>
+        public event Action<ReadOnlySpan<byte>, uint, bool>? AccessUnitReceived;
+        internal Action<ReadOnlySpan<byte>, uint, bool> CaptureReceiver() =>
             AccessUnitReceived ?? throw new InvalidOperationException("The video receiver has not been subscribed.");
         private EventHandler? _stopped;
         public event EventHandler? Stopped

@@ -14,11 +14,15 @@ public sealed class PhoneWebcamPreviewSessionTests
         new Random(73).NextBytes(source);
         byte[] expected = new byte[PhoneWebcamPreviewSession.PreviewStride * PhoneWebcamPreviewSession.PreviewHeight];
         int i = 0;
-        for (int y = 0; y < height; y += 3)
+        for (int y = 0; y < height; y += 2)
         {
-            for (int x = 0; x < width; x += 3)
+            for (int x = 0; x < width; x += 2)
             {
-                int luma = Math.Max(0, source[y * width + x] - 16);
+                int total = 0;
+                for (int dy = 0; dy < 2; dy++)
+                    for (int dx = 0; dx < 2; dx++)
+                        total += source[(y + dy) * width + x + dx];
+                int luma = Math.Max(0, (total + 2) / 4 - 16);
                 int uv = width * height + y / 2 * width + (x & ~1);
                 int u = source[uv] - 128;
                 int v = source[uv + 1] - 128;

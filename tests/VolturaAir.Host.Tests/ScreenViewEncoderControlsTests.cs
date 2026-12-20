@@ -23,7 +23,7 @@ public sealed class ScreenViewEncoderControlsTests
             calls.Add((property, value, boolean));
             return true;
         });
-        controls.Configure(4_000_000);
+        Assert.True(controls.TryConfigure(4_000_000, 30));
         calls.Clear();
         Assert.True(controls.TryRequestKeyFrame());
         Assert.True(controls.TrySetBitrate(2_000_000));
@@ -36,6 +36,39 @@ public sealed class ScreenViewEncoderControlsTests
     }
 
     [Fact]
+    public void LargePictureIntervalOnlyAppliesToHighRateVideoAndAllowsImmediateRecovery()
+    {
+        var groups = new List<uint>();
+        using var controls = new ScreenViewEncoderControls((property, value, _) =>
+        {
+            if (property == ScreenViewEncoderControls.GroupSize) groups.Add(value);
+            return true;
+        });
+        Assert.True(controls.TryConfigure(16_000_000, 60));
+        Assert.True(controls.TryConfigure(32_000_000, 20));
+        Assert.Empty(groups);
+        Assert.True(controls.TryConfigure(32_000_000, 30));
+        Assert.True(controls.TryRequestKeyFrame());
+        Assert.True(controls.TryConfigure(64_000_000, 60));
+        Assert.True(controls.TryConfigure(16_000_000, 15));
+        Assert.True(controls.TryConfigure(8_000_000, 7));
+        Assert.Equal([360u, 360u, 30u], groups);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyFailureToRestoreAnAppliedIntervalRequiresReplacement(bool applied)
+    {
+        int calls = 0;
+        using var controls = new ScreenViewEncoderControls((property, _, _) =>
+            property != ScreenViewEncoderControls.GroupSize || (++calls == 1 && applied));
+        Assert.True(controls.TryConfigure(40_000_000, 30));
+        Assert.Equal(!applied, controls.TryConfigure(8_000_000, 7));
+        Assert.Equal(applied ? 2 : 1, calls);
+    }
+
+    [Fact]
     public void FailedPeakUpdateRequiresReplacementBeforeAnyMoreFrames()
     {
         bool reject = false;
@@ -45,7 +78,7 @@ public sealed class ScreenViewEncoderControlsTests
             if (property == ScreenViewEncoderControls.MeanBitrate) meanCalls++;
             return property != ScreenViewEncoderControls.MaximumBitrate || !reject;
         });
-        controls.Configure(4_000_000);
+        Assert.True(controls.TryConfigure(4_000_000, 30));
         reject = true;
         Assert.False(controls.TrySetBitrate(2_000_000));
         Assert.False(controls.TrySetBitrate(2_000_000));

@@ -23,7 +23,7 @@ public sealed class ScreenViewSystemAudioTests
         capture[8] = 41;
         capture[8 + size - 1] = 42;
 
-        var block = ScreenViewSystemAudioCapture.CopyAudioBlock(capture, 0, TimeSpan.TicksPerSecond, 5);
+        using var block = ScreenViewSystemAudioCapture.CopyAudioBlock(capture, 0, TimeSpan.TicksPerSecond, 5);
 
         Assert.NotNull(block);
         Assert.Equal(size, block.Bytes.Length);
@@ -38,7 +38,7 @@ public sealed class ScreenViewSystemAudioTests
     public void AudioBlocksRespectWindowsDiscontinuityTimestampAndSilenceFlags()
     {
         byte[] capture = [2, 3, 4, 5];
-        var block = ScreenViewSystemAudioCapture.CopyAudioBlock(
+        using var block = ScreenViewSystemAudioCapture.CopyAudioBlock(
             capture,
             AudioClientBufferFlags.Silent | AudioClientBufferFlags.DataDiscontinuity | AudioClientBufferFlags.TimestampError,
             TimeSpan.TicksPerSecond,
@@ -51,18 +51,38 @@ public sealed class ScreenViewSystemAudioTests
     }
 
     [Fact]
+    public void UnflaggedDigitalSilenceSharesTheSilentBufferWithoutDiscardingQuietSamples()
+    {
+        var input = new byte[3840];
+        using var silence = ScreenViewSystemAudioCapture.CopyAudioBlock(input, AudioClientBufferFlags.Silent, 0, 0)!;
+        using var quiet = ScreenViewSystemAudioCapture.CopyAudioBlock(input, 0, 0, 0)!;
+        Assert.True(silence.Bytes.Equals(quiet.Bytes));
+        input[^1] = 1;
+        using var sound = ScreenViewSystemAudioCapture.CopyAudioBlock(input, 0, 0, 0)!;
+        Array.Clear(input);
+        Assert.Equal(1, sound.Bytes.Span[^1]);
+        Assert.Equal(0, quiet.Bytes.Span[^1]);
+    }
+
+    [Fact]
     public void AudioQueueKeepsNewBlocksAndIdentifiesLossAtTheCorrectBoundary()
     {
         var queue = ScreenViewSystemAudioCapture.CreatePendingAudioQueue();
+        var blocks = Enumerable.Range(0, 6).Select(index => Block(1, 0, index)).ToArray();
         for (int index = 0; index < 6; index++)
-            Assert.True(queue.Writer.TryWrite(new(new byte[4], 0, index, false)));
+            Assert.True(queue.Writer.TryWrite(blocks[index]));
+        Assert.Throws<ObjectDisposedException>(() => blocks[0].Bytes);
 
         Assert.True(queue.Reader.TryRead(out var first));
         Assert.Equal(1, first.SamplePosition);
         Assert.True(queue.Reader.TryRead(out var second));
         Assert.Equal(2, second.SamplePosition);
         queue.Writer.TryComplete();
+        first.Dispose();
+        second.Dispose();
         Assert.False(queue.Writer.TryWrite(first));
+        ScreenViewSystemAudioCapture.DiscardPendingAudio(queue.Reader);
+        Assert.All(blocks, block => Assert.Throws<ObjectDisposedException>(() => block.Bytes));
     }
 
     [Fact]
@@ -76,15 +96,33 @@ public sealed class ScreenViewSystemAudioTests
         int sent = 0;
         var clock = new ScreenViewSystemAudioCapture.AudioFrameClock();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, clock, _ =>
+            ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, clock, (_, _) =>
             {
                 sent++;
                 stop.Cancel();
                 return true;
             }, () => ScreenViewSoundQuality.High, stop.Token));
 
+        ScreenViewSystemAudioCapture.DiscardPendingAudio(queue.Reader);
         Assert.Equal(1, sent);
         Assert.Equal(10_960u, clock.TakeFrame());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EncoderReleasesCapturedAudioOnSendAndFailure(bool fail)
+    {
+        var queue = ScreenViewSystemAudioCapture.CreatePendingAudioQueue();
+        var first = Block(960, 500, 0);
+        Assert.True(queue.Writer.TryWrite(first));
+        queue.Writer.Complete();
+        Task encode = ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, new(),
+            (_, _) => fail ? throw new IOException("Send failed.") : true,
+            () => ScreenViewSoundQuality.High, TestContext.Current.CancellationToken);
+        if (fail) await Assert.ThrowsAsync<IOException>(() => encode);
+        else await encode;
+        Assert.Throws<ObjectDisposedException>(() => first.Bytes);
     }
 
     [Fact]
@@ -107,9 +145,9 @@ public sealed class ScreenViewSystemAudioTests
             }
             queue.Writer.Complete();
             List<byte[]> packets = [];
-            await ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, new(), frame =>
+            await ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, new(), (packet, _) =>
             {
-                packets.Add(frame.Bytes);
+                packets.Add(packet.ToArray());
                 return true;
             }, () => ScreenViewSoundQuality.High, TestContext.Current.CancellationToken);
             Assert.Equal(4, packets.Count);
@@ -210,10 +248,10 @@ public sealed class ScreenViewSystemAudioTests
         queue.Writer.Complete();
 
         List<uint> timestamps = [];
-        await ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, clock, frame =>
+        await ScreenViewSystemAudioCapture.EncodeAsync(queue.Reader, clock, (packet, timestamp) =>
         {
-            Assert.NotEmpty(frame.Bytes);
-            timestamps.Add(frame.RtpTimestamp);
+            Assert.False(packet.IsEmpty);
+            timestamps.Add(timestamp);
             return true;
         }, () => ScreenViewSoundQuality.High, TestContext.Current.CancellationToken);
         return [.. timestamps];

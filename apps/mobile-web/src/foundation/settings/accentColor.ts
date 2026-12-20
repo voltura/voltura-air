@@ -76,10 +76,6 @@ export async function applyAccentColor(
   applyPalette(cache[theme]);
 }
 
-export function loadCachedAccentColor(): string | null {
-  return readCachedPalette()?.seed ?? null;
-}
-
 export function applyCachedAccentColor(theme: ResolvedTheme): string | null {
   applyRevision += 1;
   const cached = readCachedPalette();

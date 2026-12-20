@@ -60,7 +60,7 @@ export function useFileTransfer(
   clientId: string,
   enabled: boolean,
   send: (message: ClientMessage) => boolean | void,
-  onUploadCompleted?: (panel: "left" | "right", fileName: string) => void,
+  onUploadCompleted?: (panel: "left" | "right", fileName: string, revision: string) => void,
   onTransferNotice?: (message: string, tone: "success" | "error" | "neutral") => void,
 ) {
   const canSaveToDevice = supportsDeviceFileStorage();
@@ -543,7 +543,7 @@ export function useFileTransfer(
       }
       setPresentation(idlePresentation(message.message));
       if (runtime.target.kind === "file") {
-        onUploadCompleted?.(runtime.target.panel, message.fileName);
+        onUploadCompleted?.(runtime.target.panel, message.fileName, runtime.target.revision);
       }
     },
     [closeRuntime, fail, onUploadCompleted],

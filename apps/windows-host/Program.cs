@@ -151,7 +151,6 @@ internal static class Program
         foreach (var relativePath in new[]
         {
             "installer-payload.sha256",
-            "datachannel.dll",
             Path.Combine("PhoneWebcam", "VolturaAir.WebcamSetup.exe"),
             Path.Combine("wwwroot", "index.html")
         })
@@ -159,10 +158,12 @@ internal static class Program
             if (!File.Exists(Path.Combine(AppContext.BaseDirectory, relativePath)))
                 throw new FileNotFoundException("The installed payload is incomplete.", relativePath);
         }
-        var nativePath = Path.Combine(AppContext.BaseDirectory, "datachannel.dll");
-        if (!NativeLibrary.TryLoad(nativePath, out var handle))
-            throw new DllNotFoundException("The installed Screen View native dependency could not be loaded.");
-        NativeLibrary.Free(handle);
+        foreach (var name in new[] { "datachannel.dll", "opus.dll" })
+        {
+            if (!NativeLibrary.TryLoad(Path.Combine(AppContext.BaseDirectory, name), out var handle))
+                throw new DllNotFoundException($"The installed Screen View dependency {name} could not be loaded.");
+            NativeLibrary.Free(handle);
+        }
     }
 
     private static async Task InitializeAsync(

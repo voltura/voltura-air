@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 
 namespace VolturaAir.Host;
@@ -11,17 +13,33 @@ internal static class CursorTemplateBitmap
     private const int MaximumDimension = 256;
     private const int MaximumFileSize = 1024 * 1024;
 
-    internal static Bitmap Load(string path, string name, out (uint X, uint Y) hotspot)
-    {
-        using var stream = File.OpenRead(path);
-        long length = stream.Length;
-        if (length < DirectorySize || length > MaximumFileSize)
-        {
-            throw InvalidTemplate(name);
-        }
+    internal static ZipArchive OpenTemplates() => new(
+        typeof(CursorTemplateBitmap).Assembly.GetManifestResourceStream("CustomPointerTemplates.zip") ??
+            throw new InvalidOperationException("The built-in cursor templates are missing."), ZipArchiveMode.Read);
 
-        var bytes = new byte[(int)length];
-        stream.ReadExactly(bytes);
+    internal static Bitmap Load(ZipArchive templates, string name, out (uint X, uint Y) hotspot)
+    {
+        ZipArchiveEntry entry = templates.GetEntry(name + ".cur") ?? throw InvalidTemplate(name);
+        if (entry.Length is < DirectorySize or > MaximumFileSize) throw InvalidTemplate(name);
+
+        int length = (int)entry.Length;
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            using Stream stream = entry.Open();
+            stream.ReadExactly(bytes.AsSpan(0, length));
+            if (stream.ReadByte() != -1) throw InvalidTemplate(name);
+            return Decode(bytes, length, name, out hotspot);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    // The rented array can exceed the payload. Bounds must use the actual entry length.
+    private static Bitmap Decode(byte[] bytes, int length, string name, out (uint X, uint Y) hotspot)
+    {
         if (BitConverter.ToUInt16(bytes, 0) != 0 || BitConverter.ToUInt16(bytes, 2) != 2 || BitConverter.ToUInt16(bytes, 4) == 0)
         {
             throw InvalidTemplate(name);
@@ -31,7 +49,7 @@ internal static class CursorTemplateBitmap
         int height = bytes[7] == 0 ? MaximumDimension : bytes[7];
         int imageLength = BitConverter.ToInt32(bytes, 14);
         int imageOffset = BitConverter.ToInt32(bytes, 18);
-        if (width != height || imageOffset < DirectorySize || imageLength < BitmapHeaderSize || imageLength > bytes.Length - imageOffset)
+        if (width != height || imageOffset < DirectorySize || imageLength < BitmapHeaderSize || imageLength > length - imageOffset)
         {
             throw InvalidTemplate(name);
         }

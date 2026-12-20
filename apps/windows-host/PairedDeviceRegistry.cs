@@ -2,6 +2,18 @@ using System.Security;
 
 namespace VolturaAir.Host;
 
+internal readonly record struct ControllerStatusProfile(
+    HostPermissionSet Permissions,
+    bool HasCurrentHostIdentity,
+    bool IsMyDevice,
+    int PointerSpeed,
+    bool ShowModeButtons,
+    bool ControlDepth,
+    string? AccentColor,
+    bool AccentColorOverridden,
+    ScreenViewSoundQuality ScreenSoundQuality,
+    bool ScreenSoundQualityOverridden);
+
 internal sealed class PairedDeviceRegistry
 {
     private readonly PairingStore _store;
@@ -47,8 +59,11 @@ internal sealed class PairedDeviceRegistry
     public bool HasActivePendingInitialAccessNotice => _records.Any(record =>
         record.InitialAccessNoticePending == true && _activeConnections.ContainsKey(record.ClientId));
 
-    public PairingRecord? Find(string clientId) =>
-        _records.FirstOrDefault(record => string.Equals(record.ClientId, clientId, StringComparison.Ordinal));
+    public PairingRecord? Find(string clientId)
+    {
+        int index = FindIndex(clientId);
+        return index < 0 ? null : _records[index];
+    }
 
     public IReadOnlyList<PairedDeviceStatus> GetDevices() => [.. BuildDeviceStatuses()
         .OrderByDescending(device => device.LatestActivityAt)
@@ -65,12 +80,21 @@ internal sealed class PairedDeviceRegistry
     }
 
     public HostPermissionSet GetEffectivePermissions(string clientId, HostPermissionSet globalPermissions) =>
-        Find(clientId) is { } record
-            ? GetEffectivePermissions(record, globalPermissions)
-            : DeviceAccessProfiles.AllBlocked with
-            {
-                HideProtectedFileSystemItems = globalPermissions.HideProtectedFileSystemItems
-            };
+        GetEffectivePermissions(Find(clientId), globalPermissions);
+
+    internal static ControllerStatusProfile CreateControllerProfile(
+        PairingRecord? record, string hostFingerprint, HostPermissionSet globalPermissions) =>
+        new(
+            GetEffectivePermissions(record, globalPermissions),
+            string.Equals(record?.HostIdentityFingerprint, hostFingerprint, StringComparison.Ordinal),
+            record?.AccessProfile == DeviceAccessProfile.MyDevice,
+            GetEffectivePointerSpeed(record),
+            GetEffectiveShowModeButtons(record),
+            GetEffectiveControlDepth(record),
+            GetEffectiveAccentColor(record),
+            record?.AccentColorOverride is not null,
+            GetEffectiveScreenSoundQuality(record),
+            record?.ScreenSoundQualityOverride is not null);
 
     public DeviceAccessProfile GetAccessProfile(string clientId) =>
         Find(clientId)?.AccessProfile ?? DeviceAccessProfile.Invalid;
@@ -504,14 +528,22 @@ internal sealed class PairedDeviceRegistry
         _records.AddRange(next);
     }
 
-    private int FindIndex(string clientId) =>
-        _records.FindIndex(record => string.Equals(record.ClientId, clientId, StringComparison.Ordinal));
+    private int FindIndex(string clientId)
+    {
+        for (int i = 0; i < _records.Count; i++)
+        {
+            if (string.Equals(_records[i].ClientId, clientId, StringComparison.Ordinal)) return i;
+        }
+        return -1;
+    }
 
-    private static HostPermissionSet GetEffectivePermissions(PairingRecord record, HostPermissionSet globalPermissions) =>
-        HostPermissions.Resolve(
-            record.AccessProfile ?? DeviceAccessProfile.Custom,
-            record.PermissionOverrides,
-            globalPermissions);
+    private static HostPermissionSet GetEffectivePermissions(PairingRecord? record, HostPermissionSet globalPermissions) =>
+        record is null
+            ? DeviceAccessProfiles.AllBlocked with { HideProtectedFileSystemItems = globalPermissions.HideProtectedFileSystemItems }
+            : HostPermissions.Resolve(
+                record.AccessProfile ?? DeviceAccessProfile.Custom,
+                record.PermissionOverrides,
+                globalPermissions);
 
     private static bool IsRecoverablePersistenceFailure(Exception exception) =>
         exception is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException;

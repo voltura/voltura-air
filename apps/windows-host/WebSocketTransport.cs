@@ -21,98 +21,58 @@ internal sealed class WebSocketTransport : IDisposable
     public WebSocket[] TakeRevoked(string? clientId) => _connections.TakeRevoked(clientId);
     public (string ClientId, WebSocket Socket)[] Snapshot() => _connections.Snapshot();
 
-    internal static async Task<BoundedMessage?> ReceiveBoundedMessageAsync(
+    private static async ValueTask<(int Count, WebSocketCloseStatus? Closure)> ReadMessageAsync(
+        WebSocket socket,
+        ArraySegment<byte> buffer,
+        WebSocketMessageType expectedType,
+        CancellationToken cancellationToken)
+    {
+        int count = 0;
+        var remaining = buffer;
+        while (true)
+        {
+            var result = await socket.ReceiveAsync(remaining, cancellationToken).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close) return (0, WebSocketCloseStatus.NormalClosure);
+            if (result.MessageType != expectedType) return (0, WebSocketCloseStatus.InvalidMessageType);
+            if (result.Count > buffer.Count - count) return (0, WebSocketCloseStatus.MessageTooBig);
+            count += result.Count;
+            if (result.EndOfMessage) return (count, null);
+
+            // An exact-limit message may still end with an empty continuation.
+            // Read one byte to distinguish it from overflow without overwriting the payload.
+            remaining = remaining.Slice(result.Count);
+            if (remaining.Count == 0) remaining = new byte[1];
+        }
+    }
+
+    internal static async ValueTask<ReadOnlyMemory<byte>?> ReceiveBoundedMessageAsync(
         WebSocket socket,
         byte[] buffer,
         WebSocketMessageType expectedType,
         int maximumBytes,
         CancellationToken cancellationToken)
     {
-        var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
-        if (result.MessageType == WebSocketMessageType.Close) return null;
-        if (result.MessageType != expectedType || result.Count > maximumBytes) throw new InvalidDataException();
-        if (result.EndOfMessage) return new BoundedMessage(buffer, result.Count);
-
-        using var stream = new MemoryStream(Math.Min(maximumBytes, Math.Max(result.Count * 2, 256)));
-        // MemoryStream writes are in-memory and cannot block on I/O.
-#pragma warning disable CA1849
-        stream.Write(buffer.AsSpan(0, result.Count));
-#pragma warning restore CA1849
-        while (!result.EndOfMessage)
-        {
-            result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
-            if (result.MessageType == WebSocketMessageType.Close) return null;
-            if (result.MessageType != expectedType || stream.Length + result.Count > maximumBytes)
-            {
-                throw new InvalidDataException();
-            }
-#pragma warning disable CA1849
-            stream.Write(buffer.AsSpan(0, result.Count));
-#pragma warning restore CA1849
-        }
-        return new BoundedMessage(stream.GetBuffer(), checked((int)stream.Length));
+        var (count, closure) = await ReadMessageAsync(
+            socket, new ArraySegment<byte>(buffer, 0, maximumBytes), expectedType, cancellationToken).ConfigureAwait(false);
+        if (closure == WebSocketCloseStatus.NormalClosure) return null;
+        if (closure is not null) throw new InvalidDataException();
+        return buffer.AsMemory(0, count);
     }
 
-    internal readonly record struct BoundedMessage(byte[] Buffer, int Count);
-
-    public static async Task<JsonDocument?> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken cancellationToken)
+    public static async ValueTask<JsonDocument?> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken cancellationToken)
     {
-        var result = await socket.ReceiveAsync(buffer, cancellationToken);
-        if (result.MessageType == WebSocketMessageType.Close)
+        var (count, closure) = await ReadMessageAsync(
+            socket, new ArraySegment<byte>(buffer, 0, MaxMessageBytes), WebSocketMessageType.Text, cancellationToken).ConfigureAwait(false);
+        if (closure is null) return JsonDocument.Parse(buffer.AsMemory(0, count));
+
+        string reason = closure switch
         {
-            await CloseAsync(socket, "Closing", cancellationToken);
-            return null;
-        }
-
-        if (result.MessageType != WebSocketMessageType.Text)
-        {
-            await CloseAsync(socket, "Text messages are required", WebSocketCloseStatus.InvalidMessageType, cancellationToken);
-            return null;
-        }
-
-        if (result.Count > MaxMessageBytes)
-        {
-            await CloseAsync(socket, "Message is too large", WebSocketCloseStatus.MessageTooBig, cancellationToken);
-            return null;
-        }
-
-        if (result.EndOfMessage)
-        {
-            return JsonDocument.Parse(buffer.AsMemory(0, result.Count));
-        }
-
-        using var stream = new MemoryStream(Math.Min(MaxMessageBytes, result.Count * 2));
-        // MemoryStream writes are in-memory and cannot block on I/O.
-#pragma warning disable CA1849
-        stream.Write(buffer.AsSpan(0, result.Count));
-#pragma warning restore CA1849
-        while (!result.EndOfMessage)
-        {
-            result = await socket.ReceiveAsync(buffer, cancellationToken);
-            if (result.MessageType == WebSocketMessageType.Close)
-            {
-                await CloseAsync(socket, "Closing", cancellationToken);
-                return null;
-            }
-
-            if (result.MessageType != WebSocketMessageType.Text)
-            {
-                await CloseAsync(socket, "Text messages are required", WebSocketCloseStatus.InvalidMessageType, cancellationToken);
-                return null;
-            }
-
-            if (stream.Length + result.Count > MaxMessageBytes)
-            {
-                await CloseAsync(socket, "Message is too large", WebSocketCloseStatus.MessageTooBig, cancellationToken);
-                return null;
-            }
-
-#pragma warning disable CA1849
-            stream.Write(buffer.AsSpan(0, result.Count));
-#pragma warning restore CA1849
-        }
-
-        return JsonDocument.Parse(stream.GetBuffer().AsMemory(0, checked((int)stream.Length)));
+            WebSocketCloseStatus.InvalidMessageType => "Text messages are required",
+            WebSocketCloseStatus.MessageTooBig => "Message is too large",
+            _ => "Closing"
+        };
+        await CloseAsync(socket, reason, closure.Value, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
     public static Task CloseAsync(WebSocket socket, string reason, CancellationToken cancellationToken) =>
@@ -178,7 +138,7 @@ internal sealed class WebSocketTransport : IDisposable
 
     private static async Task SendDirectAsync(WebSocket socket, object payload, CancellationToken cancellationToken)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Wire);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(SendTimeout);
         await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);

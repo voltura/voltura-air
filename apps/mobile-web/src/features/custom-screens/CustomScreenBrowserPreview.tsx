@@ -4,7 +4,6 @@ import { defaultTrackpadSettings } from "../../foundation/input/gestures";
 import type { CustomScreenDefinition } from "../../foundation/protocol/messages";
 import { CustomScreenWorkspace } from "./CustomScreenWorkspace";
 
-const validScreenId = /^[A-Za-z0-9._-]{1,64}$/;
 const ignorePreviewAction = () => undefined;
 const leavePreview = () => {
   if (window.history.length > 1) {
@@ -13,23 +12,6 @@ const leavePreview = () => {
     window.location.assign("/");
   }
 };
-
-export function readCustomScreenPreviewId(url: string): string | null {
-  try {
-    const screenId = new URL(url).searchParams.get("customScreenPreview");
-    return screenId !== null && validScreenId.test(screenId) ? screenId : null;
-  } catch {
-    return null;
-  }
-}
-
-export function readCustomScreenPreviewControlDepth(url: string): boolean {
-  try {
-    return new URL(url).searchParams.get("controlDepth") === "true";
-  } catch {
-    return false;
-  }
-}
 
 export function CustomScreenBrowserPreview({
   controlDepth,

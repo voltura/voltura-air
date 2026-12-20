@@ -4,10 +4,13 @@
 #include <mferror.h>
 #include <ks.h>
 #include <ksproxy.h>
+#include <array>
 #include <bit>
+#include <chrono>
 #include <cstdio>
 #include <future>
 #include <stdexcept>
+#include <thread>
 #include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
@@ -17,11 +20,112 @@ static void Check(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
+static ComPtr<IMFMediaEvent> TakeEvent(IMFMediaEventGenerator* sender, MediaEventType expected)
+{
+    ComPtr<IMFMediaEvent> event;
+    Check(SUCCEEDED(sender->GetEvent(MF_EVENT_FLAG_NO_WAIT, &event)), "Missing media event");
+    MediaEventType type{};
+    Check(SUCCEEDED(event->GetType(&type)) && type == expected, "Unexpected media event");
+    return event;
+}
+
+template<class T>
+static ComPtr<T> TakeObject(IMFMediaEventGenerator* sender, MediaEventType type)
+{
+    PROPVARIANT value{};
+    Check(SUCCEEDED(TakeEvent(sender, type)->GetValue(&value)), "Missing event payload");
+    ComPtr<T> object;
+    HRESULT result = value.vt == VT_UNKNOWN && value.punkVal
+        ? value.punkVal->QueryInterface(IID_PPV_ARGS(&object)) : E_UNEXPECTED;
+    PropVariantClear(&value);
+    Check(SUCCEEDED(result), "Invalid media event payload");
+    return object;
+}
+
+static void CheckSlowConsumer(IMFMediaStream2* stream, IMFVideoSampleAllocator* allocator)
+{
+    using namespace std::chrono_literals;
+    std::array<ComPtr<IMFSample>, 10> held;
+    for (auto& sample : held)
+        Check(SUCCEEDED(allocator->AllocateSample(&sample)), "Cannot hold allocator sample");
+    // Hold all ten images past the Windows allocator's first timeout.
+    auto release = std::async(std::launch::async, [&held]
+    {
+        std::this_thread::sleep_for(1250ms);
+        held.front().Reset();
+    });
+    const auto result = stream->RequestSample(stream);
+    release.get();
+    Check(SUCCEEDED(result), "A slow camera consumer permanently stopped sample delivery");
+    auto resumed = TakeObject<IMFSample>(stream, MEMediaSample);
+    ComPtr<IMFMediaStream2> token;
+    Check(SUCCEEDED(resumed->GetUnknown(MFSampleExtension_Token, IID_PPV_ARGS(&token))) && token.Get() == stream,
+        "Recovery lost the request token");
+
+    // The returned sample and nine unreleased ones still occupy the pool.
+    std::promise<void> requesting;
+    auto pending = std::async(std::launch::async, [&]
+    {
+        requesting.set_value();
+        return stream->RequestSample(nullptr);
+    });
+    requesting.get_future().wait();
+    Check(pending.wait_for(60ms) == std::future_status::timeout, "Exhaustion did not wait for a sample");
+    Check(SUCCEEDED(stream->SetStreamState(MF_STREAM_STATE_PAUSED)), "Pause during allocation failed");
+    Check(SUCCEEDED(stream->SetStreamState(MF_STREAM_STATE_RUNNING)), "Resume during allocation failed");
+    resumed.Reset();
+    Check(pending.get() == MF_E_MEDIA_SOURCE_WRONGSTATE, "A retired request survived pause and resume");
+    ComPtr<IMFMediaEvent> unexpected;
+    Check(stream->GetEvent(MF_EVENT_FLAG_NO_WAIT, &unexpected) == MF_E_NO_EVENTS_AVAILABLE,
+        "A retired request published a stale sample");
+
+    Check(SUCCEEDED(allocator->AllocateSample(&held.front())), "Cannot refill the sample pool");
+    Check(stream->RequestSample(nullptr) == MF_E_SAMPLEALLOCATOR_EMPTY,
+        "Persistent exhaustion must fail the request after a bounded retry");
+}
+
+static void CheckSampleDelivery(IMFMediaSource* source, IMFPresentationDescriptor* presentation,
+    IMFSampleAllocatorControl* control)
+{
+    ComPtr<IMFVideoSampleAllocatorEx> allocator;
+    Check(SUCCEEDED(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&allocator))), "Cannot create sample allocator");
+    Check(SUCCEEDED(control->SetDefaultAllocator(0, allocator.Get())), "Cannot set sample allocator");
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        PROPVARIANT start{};
+        Check(SUCCEEDED(source->Start(presentation, nullptr, &start)), "Camera start failed");
+        auto stream = TakeObject<IMFMediaStream2>(source, MENewStream);
+        TakeEvent(source, MESourceStarted);
+        TakeEvent(stream.Get(), MEStreamStarted);
+        if (pass == 0) CheckSlowConsumer(stream.Get(), allocator.Get());
+        LONGLONG previous = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            if (i == 6)
+            {
+                Check(SUCCEEDED(stream->SetStreamState(MF_STREAM_STATE_PAUSED)), "Pause failed");
+                Check(stream->RequestSample(nullptr) == MF_E_MEDIA_SOURCE_WRONGSTATE, "Pause emitted a sample");
+                Check(SUCCEEDED(stream->SetStreamState(MF_STREAM_STATE_RUNNING)), "Resume failed");
+            }
+            Check(SUCCEEDED(stream->RequestSample(nullptr)), "Sample request failed");
+            auto sample = TakeObject<IMFSample>(stream.Get(), MEMediaSample);
+            LONGLONG timestamp = 0, duration = 0;
+            Check(SUCCEEDED(sample->GetSampleTime(&timestamp)) && timestamp > previous, "Non-advancing sample");
+            Check(SUCCEEDED(sample->GetSampleDuration(&duration)) && duration == 333333, "Wrong 30 fps duration");
+            previous = timestamp;
+        }
+        Check(SUCCEEDED(source->Stop()), "Camera stop failed");
+        TakeEvent(stream.Get(), MEStreamStopped);
+        TakeEvent(source, MESourceStopped);
+        Check(stream->RequestSample(nullptr) == MF_E_MEDIA_SOURCE_WRONGSTATE, "Retired stream emitted a sample");
+    }
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     try
     {
-        Check(argc == 2, "Specify the built media-source DLL");
+        Check(argc == 3 && wcscmp(argv[2], L"--isolated-test-mode") == 0, "Specify an isolated media-source DLL");
         struct MediaFoundationScope
         {
             MediaFoundationScope() { Check(SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)), "MFStartup failed"); }
@@ -86,11 +190,36 @@ int wmain(int argc, wchar_t** argv)
         ComPtr<IMFSampleAllocatorControl> allocatorControl;
         Check(SUCCEEDED(source.As(&allocatorControl)), "Camera allocator control is unavailable");
         Check(allocatorControl->SetDefaultAllocator(0, nullptr) == E_POINTER, "Null allocator was accepted");
+        CheckSampleDelivery(source.Get(), presentation.Get(), allocatorControl.Get());
         ComPtr<IKsControl> ksControl;
         Check(SUCCEEDED(source.As(&ksControl)), "Camera property control is unavailable");
         ULONG bytes = 0;
         Check(ksControl->KsProperty(nullptr, sizeof(KSPROPERTY), nullptr, 0, &bytes) == E_POINTER,
             "Null camera property was accepted");
+
+        KSPROPERTY color{};
+        color.Set = { 0x0ce2ef73, 0x4800, 0x4f53, { 0x9b,0x8e,0x8c,0x06,0x79,0x0f,0xc0,0xc7 } };
+        color.Flags = KSPROPERTY_TYPE_GET;
+        ULONG value = 0;
+        auto property = [&](void* data, ULONG size) {
+            return ksControl->KsProperty(&color, sizeof(color), data, size, &bytes);
+        };
+        Check(property(nullptr, 0) == HRESULT_FROM_WIN32(ERROR_MORE_DATA) && bytes == sizeof(value),
+            "Camera property size query failed");
+        Check(property(&value, 1) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && bytes == sizeof(value),
+            "Camera property accepted a short buffer");
+        Check(SUCCEEDED(property(&value, sizeof(value))) && value == 0xff && bytes == sizeof(value),
+            "Unexpected initial camera property");
+        color.Flags = KSPROPERTY_TYPE_SET;
+        value = 0xff00;
+        Check(SUCCEEDED(property(&value, sizeof(value))) && bytes == 0, "Camera property write failed");
+        color.Flags = KSPROPERTY_TYPE_GET;
+        value = 0;
+        Check(SUCCEEDED(property(&value, sizeof(value))) && value == 0xff00, "Camera property read failed");
+        color.Flags = 0;
+        Check(property(&value, sizeof(value)) == E_INVALIDARG, "Invalid property flags accepted");
+        color.Id = 1;
+        Check(property(nullptr, 0) == HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND), "Unknown property accepted");
 
         Check(SUCCEEDED(activate->ShutdownObject()), "Camera activation shutdown failed");
         DWORD characteristics = 0;

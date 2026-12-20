@@ -51,3 +51,18 @@ Other bundled source and licenses
 The adjacent files contain the full licenses for libdatachannel, libjuice,
 libsrtp, OpenSSL, usrsctp, plog, and nlohmann JSON. Upstream dependency URLs are
 also recorded in the repository-level THIRD-PARTY-NOTICES.md.
+
+Separate Screen audio library
+-----------------------------
+
+File: opus.dll (independent of datachannel.dll)
+Target: Windows x64
+SHA-256: ba03dbb9dabeb5e944f56b260634e3bd9904c091da1243251b6d8cb8e70059da
+Source: https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+Archive SHA-256: 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+License: ../libopus/libopus-LICENSE.txt
+
+The unmodified libopus 1.6.1 source was built with scripts/build-libopus.ps1,
+Visual Studio 2026, MSVC 19.52.37032 and CMake 4.3.1-msvc1. MinSizeRel uses
+fixed-point coding, runtime SIMD dispatch, hardening and the static MSVC
+runtime. DRED and OSCE are disabled. The DLL imports only KERNEL32.dll.

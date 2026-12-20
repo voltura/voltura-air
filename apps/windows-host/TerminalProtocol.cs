@@ -25,7 +25,6 @@ internal static class TerminalProtocol
     internal const int MaximumQueuedInputBytes = 256 * 1024;
     internal const int MaximumUnacknowledgedOutputBytes = 1024 * 1024;
     internal const int MaximumBufferedAmountBytes = 1024 * 1024;
-    internal const int MaximumPasteBytes = 64 * 1024;
     internal const int OffsetHeaderBytes = 9;
     internal const int ResizeRecordBytes = 5;
     internal const int MaximumRecordBytes = OffsetHeaderBytes + MaximumPayloadBytes;

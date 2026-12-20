@@ -7,7 +7,7 @@ namespace VolturaAir.Host.Features.PhoneWebcam;
 
 internal interface IPhoneWebcamWebRtcPeer : IAsyncDisposable
 {
-    event Action<byte[], uint, bool>? AccessUnitReceived;
+    event Action<ReadOnlySpan<byte>, uint, bool>? AccessUnitReceived;
     event Action<byte[]>? OpusPacketReceived
     {
         add { }
@@ -39,7 +39,6 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
 {
     internal const int MaximumAudioRtpPacketBytes = 2048;
     private const int MaximumSdpLength = 32 * 1024;
-    private const int CandidateBufferLength = 4096;
     private const int H264PayloadType = 102;
     internal const int OpusPayloadType = 111;
     private const string H264Profile = "profile-level-id=42e028;packetization-mode=1;level-asymmetry-allowed=1";
@@ -56,6 +55,8 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     private readonly LibDataChannelNative.ErrorCallback _errorCallback;
     private readonly LibDataChannelNative.MessageCallback _messageCallback;
     private readonly H264RtpDepacketizer _depacketizer = new();
+    private readonly int _maximumBitrate;
+    private PhoneWebcamReceiveRate? _receiveRate;
     private readonly bool _relayOnly;
     private readonly bool _useMicrophone;
     private readonly List<ITurnTlsBridge> _turnTlsBridges = [];
@@ -75,6 +76,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         _mediaOpen = _audioTrackOpen is null ? _trackOpen.Task : Task.WhenAll(_trackOpen.Task, _audioTrackOpen.Task);
         _useMicrophone = useMicrophone;
         _relayOnly = relay is not null;
+        _maximumBitrate = relay?.MaximumBitrate ?? PhoneWebcamReceiveRate.DirectMaximumBitrate;
         _descriptionCallback = OnDescription;
         _stateCallback = OnState;
         _gatheringCallback = OnGathering;
@@ -120,7 +122,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
             using var name = new Utf8String("phone-video");
             using var stream = new Utf8String("voltura-webcam");
             using var trackId = new Utf8String("phone-video");
-            using var profile = new Utf8String(H264Profile);
+            using var profile = new Utf8String(VideoProfile(_maximumBitrate));
             var initialization = new LibDataChannelNative.TrackInit
             {
                 Direction = LibDataChannelNative.Direction.ReceiveOnly,
@@ -173,12 +175,16 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         }
     }
 
-    public event Action<byte[], uint, bool>? AccessUnitReceived;
+    public event Action<ReadOnlySpan<byte>, uint, bool>? AccessUnitReceived;
     public event Action<byte[]>? OpusPacketReceived;
     public event EventHandler? Stopped;
     public Task TrackOpen => _trackOpen.Task;
     public Task MediaOpen => _mediaOpen;
     public bool TransportStopped => Volatile.Read(ref _transportStopped) != 0;
+
+    // A starting estimate in kbps for browsers that support it. Never set a minimum.
+    internal static string VideoProfile(int maximumBitrate) =>
+        FormattableString.Invariant($"{H264Profile};x-google-start-bitrate={maximumBitrate / 3000}");
 
     public void RequestKeyFrame()
     {
@@ -215,31 +221,22 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     public void ApplyAnswer(string answerSdp)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (SupportsBitrateFeedback(answerSdp))
+            Volatile.Write(ref _receiveRate, new PhoneWebcamReceiveRate(_maximumBitrate));
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply browser answer");
     }
 
-    internal string GetSelectedRouteDescription()
+    internal static bool SupportsBitrateFeedback(string answerSdp)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        nint local = Marshal.AllocHGlobal(CandidateBufferLength);
-        nint remote = Marshal.AllocHGlobal(CandidateBufferLength);
-        try
+        bool video = false;
+        foreach (var line in answerSdp.AsSpan().EnumerateLines())
         {
-            int result = LibDataChannelNative.rtcGetSelectedCandidatePair(
-                _peer,
-                local,
-                CandidateBufferLength,
-                remote,
-                CandidateBufferLength);
-            return result < 0
-                ? $"unavailable (native error {result})"
-                : $"local {Marshal.PtrToStringUTF8(local)}; remote {Marshal.PtrToStringUTF8(remote)}";
+            if (line.StartsWith("m=", StringComparison.Ordinal))
+                video = line.StartsWith("m=video ", StringComparison.Ordinal);
+            if (video && (line.TrimEnd().Equals("a=rtcp-fb:102 goog-remb", StringComparison.OrdinalIgnoreCase) ||
+                line.TrimEnd().Equals("a=rtcp-fb:* goog-remb", StringComparison.OrdinalIgnoreCase))) return true;
         }
-        finally
-        {
-            Marshal.FreeHGlobal(local);
-            Marshal.FreeHGlobal(remote);
-        }
+        return false;
     }
 
     public ValueTask DisposeAsync()
@@ -250,25 +247,34 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
 
     private void ReceiveRtp(nint message, int size)
     {
-        Action<byte[], uint, bool>? receive = AccessUnitReceived;
+        Action<ReadOnlySpan<byte>, uint, bool>? receive = AccessUnitReceived;
         if (receive is null) return;
-        H264DepacketizeResult result = DepacketizeVideoRtpPacket(_depacketizer, message, size, receive);
+        H264DepacketizeResult result;
+        int bitrate;
+        lock (_depacketizer)
+        {
+            result = DepacketizeVideoRtpPacket(_depacketizer, message, size, out var header, receive);
+            bitrate = header.PayloadOffset == 0 ? 0 : Volatile.Read(ref _receiveRate)?.Observe(
+                header.Sequence, size, result.RequestKeyFrame, Environment.TickCount64) ?? 0;
+        }
+        // Send feedback after releasing the packet lock, before asking for a recovery frame.
+        int track = Volatile.Read(ref _track);
+        if (bitrate > 0 && track > 0) _ = LibDataChannelNative.rtcRequestBitrate(track, (uint)bitrate);
         if (result.RequestKeyFrame) RequestKeyFrame();
     }
 
     internal static H264DepacketizeResult DepacketizeVideoRtpPacket(
-        H264RtpDepacketizer depacketizer, nint message, int size, Action<byte[], uint, bool>? receive = null)
+        H264RtpDepacketizer depacketizer, nint message, int size, out RtpPacketHeader header,
+        Action<ReadOnlySpan<byte>, uint, bool>? receive = null)
     {
+        header = default;
         if (message == 0 || size <= 0 || size > 64 * 1024) return default;
-        lock (depacketizer)
-        {
-            // Push copies accepted payloads into its owned access unit before this callback returns.
-            H264DepacketizeResult result;
-            unsafe { result = depacketizer.Push(new ReadOnlySpan<byte>(message.ToPointer(), size)); }
-            if (result is { AccessUnit: { } accessUnit, RtpTimestamp: { } timestamp })
-                receive?.Invoke(accessUnit, timestamp, result.Discontinuity);
-            return result;
-        }
+        // Push copies accepted payloads into its owned access unit before this callback returns.
+        H264DepacketizeResult result;
+        unsafe { result = depacketizer.Push(new ReadOnlySpan<byte>(message.ToPointer(), size), out header); }
+        if (result is { AccessUnit: { } accessUnit, RtpTimestamp: { } timestamp })
+            receive?.Invoke(accessUnit.Span, timestamp, result.Discontinuity);
+        return result;
     }
 
     private void ReceiveAudioRtp(nint message, int size)
@@ -316,7 +322,6 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         if (_selfHandle.IsAllocated) _selfHandle.Free();
         foreach (ITurnTlsBridge bridge in _turnTlsBridges) bridge.Dispose();
         _turnTlsBridges.Clear();
-        _depacketizer.Dispose();
     }
 
     private void CompleteOffer()

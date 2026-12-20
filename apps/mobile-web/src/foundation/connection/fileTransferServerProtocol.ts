@@ -1,13 +1,18 @@
+import { decodeServerFrame, type ServerFrame } from "./serverFrame";
 import type { FileTransferServerMessage } from "../protocol/messages";
 
 export function parseFileTransferServerMessage(data: unknown): FileTransferServerMessage | null {
-  if (typeof data !== "string" || data.length > 96 * 1024) {
-    return null;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
+  const frame = decodeServerFrame(data, maximumLength);
+  return frame ? validateFileTransferServerMessage(frame) : null;
+}
+
+const maximumLength = 96 * 1024;
+
+export function validateFileTransferServerMessage({
+  value,
+  length,
+}: ServerFrame): FileTransferServerMessage | null {
+  if (length > maximumLength) {
     return null;
   }
   if (!record(value) || typeof value.type !== "string") {

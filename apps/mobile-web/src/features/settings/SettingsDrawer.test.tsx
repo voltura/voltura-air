@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultAppSettings } from "../../foundation/settings/appSettings";
 import { defaultTrackpadSettings } from "../../foundation/input/gestures";
 import { defaultKeyboardSettings } from "../../foundation/settings/keyboardSettings";
@@ -166,13 +166,11 @@ function arrangeClippedAppSection(targetBottom: number) {
     .getByRole("dialog", { name: "Menu" })
     .querySelector<HTMLElement>(".settings-drawer-scroll-region")!;
   const summary = screen.getByText("App").closest("summary")!;
-  const section = summary.closest("details")!;
-  const firstControl = section.querySelector("select")!;
   const scrollBy = vi.fn();
 
   vi.spyOn(drawer, "getBoundingClientRect").mockReturnValue(createRect(0, 600));
   vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(createRect(520, 568));
-  vi.spyOn(firstControl, "getBoundingClientRect").mockReturnValue(
+  vi.spyOn(HTMLSelectElement.prototype, "getBoundingClientRect").mockReturnValue(
     createRect(targetBottom - 58, targetBottom),
   );
   Object.defineProperty(drawer, "scrollBy", { configurable: true, value: scrollBy });
@@ -192,6 +190,28 @@ describe("SettingsDrawer", () => {
       vi.fn(() => ({ matches: false })),
     );
     Object.defineProperty(navigator, "vibrate", { configurable: true, value: vi.fn(() => true) });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("mounts only the active controls while keeping the QR picker available outside Menu", () => {
+    const pairingQrInputRef = { current: null };
+    const view = render(<SettingsDrawer {...baseProps} isOpen={false} pairingQrInputRef={pairingQrInputRef} />);
+    const picker = pairingQrInputRef.current;
+    expect(picker).toBeInstanceOf(HTMLInputElement);
+    const mounted = () => Array.from(
+      view.container.querySelectorAll(".settings-section-body"),
+      (node) => node.closest("details")?.dataset.settingsSection,
+    );
+    expect(mounted()).toEqual(["connection"]);
+    view.rerender(<SettingsDrawer {...baseProps} pairingQrInputRef={pairingQrInputRef} />);
+    fireEvent.click(screen.getByText("Keyboard"));
+    expect(mounted()).toEqual(["connection", "keyboard"]);
+    fireEvent.click(screen.getByText("Trackpad"));
+    expect(mounted()).toEqual(["connection", "trackpad"]);
+    expect(pairingQrInputRef.current).toBe(picker);
   });
 
   it("groups settings into folded accordions by default", () => {
@@ -425,11 +445,10 @@ describe("SettingsDrawer", () => {
       .querySelector<HTMLElement>(".settings-drawer-scroll-region")!;
     const trackpadSummary = screen.getByText("Trackpad").closest("summary")!;
     const trackpadSection = trackpadSummary.closest("details")!;
-    const firstControl = trackpadSection.querySelector("input")!;
     const scrollBy = vi.fn();
     vi.spyOn(drawer, "getBoundingClientRect").mockReturnValue(createRect(0, 600));
     vi.spyOn(trackpadSummary, "getBoundingClientRect").mockReturnValue(createRect(-120, -72));
-    vi.spyOn(firstControl, "getBoundingClientRect").mockReturnValue(createRect(-38, -10));
+    vi.spyOn(HTMLInputElement.prototype, "getBoundingClientRect").mockReturnValue(createRect(-38, -10));
     Object.defineProperty(drawer, "scrollBy", { configurable: true, value: scrollBy });
     trackpadSummary.focus();
 

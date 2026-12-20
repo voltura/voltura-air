@@ -184,8 +184,10 @@ public sealed class RelayHostRecoveryTests
         }
     }
 
-    [Fact]
-    public async Task StalledSharedSendAbortsItsSocketAndReconnects()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedSharedSendAbortsItsSocketAndReconnects(bool ioFailure)
     {
         using var relay = CreateRelayServer();
         var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -213,12 +215,50 @@ public sealed class RelayHostRecoveryTests
         await connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
         connection.ProcessRelayEnvelope(new RelayEnvelope(RelayEnvelopeKind.Text, Guid.NewGuid(), [1]), CancellationToken.None);
         await sendStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (ioFailure) releaseSend.SetException(new IOException("The upstream write failed."));
         await recovered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        using var drain = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        while (connection.PendingDeviceCloseCount != 0) await Task.Delay(10, drain.Token);
         Assert.Equal(RelayConnectionState.Connected, connection.State);
         Assert.Equal(2, Volatile.Read(ref connections));
     }
 
-    private static IHost CreateRelayServer() => new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app =>
+    [Theory]
+    [InlineData("bad-challenge")]
+    [InlineData("io")]
+    [InlineData("cancel")]
+    [InlineData("authentication-timeout")]
+    public async Task SecureDirectResumesSignalingAfterTransportOrHandshakeFailure(string failure)
+    {
+        using var relay = CreateRelayServer(firstChallenge: failure == "bad-challenge" ? "[]" : null);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        WebSocket? failed = null;
+        await using var connection = new SecureDirectHostConnection(
+            new RelayEndpointDescriptor("test", new Uri("https://relay.test"), new Uri("wss://relay.test"), true),
+            RelayRoutingIdentity.CreateEphemeral(), System.Net.IPAddress.Parse("192.168.1.10"),
+            (_, _, _, _) => Task.CompletedTask, NullAppLog.Instance,
+            connectSocket: async (uri, cancellationToken) =>
+            {
+                var socket = await relay.GetTestServer().CreateWebSocketClient().ConnectAsync(uri, cancellationToken);
+                if (Interlocked.Increment(ref attempts) > 1)
+                    return new CancelledReceiveSocket(socket, reading, waiting);
+                failed = socket;
+                if (failure == "bad-challenge") return socket;
+                var fault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (failure != "authentication-timeout") fault.SetResult();
+                return new CancelledReceiveSocket(socket, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                    fault, failure, failRead: failure == "authentication-timeout" ? 1 : 3);
+            });
+        connection.Start();
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(16));
+        Assert.Equal(2, Volatile.Read(ref attempts));
+        Assert.NotNull(failed);
+        Assert.NotEqual(WebSocketState.Open, failed.State);
+    }
+
+    private static IHost CreateRelayServer(string? firstChallenge = null) => new HostBuilder().ConfigureWebHost(web => web.UseTestServer().Configure(app =>
     {
         app.UseWebSockets();
         app.Run(async context =>
@@ -230,6 +270,11 @@ public sealed class RelayHostRecoveryTests
                 var hello = await socket.ReceiveAsync(buffer, context.RequestAborted);
                 using var helloJson = JsonDocument.Parse(buffer.AsMemory(0, hello.Count));
                 Assert.Equal("relay.host.hello", helloJson.RootElement.GetProperty("type").GetString());
+                if (Interlocked.Exchange(ref firstChallenge, null) is { } reply)
+                {
+                    await socket.SendAsync(Encoding.UTF8.GetBytes(reply), WebSocketMessageType.Text, true, context.RequestAborted);
+                    return;
+                }
                 await socket.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
                 {
                     type = "relay.host.challenge",

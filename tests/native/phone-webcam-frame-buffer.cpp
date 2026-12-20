@@ -210,6 +210,33 @@ static void CheckStalledFrameTimesOut()
     Check(SendRecord(generator, pipe, Header(2), payload, FrameBytes), "Canceled frame read left pending I/O");
 }
 
+static void CheckFrameCadence()
+{
+    constexpr auto duration = CameraFrameCadence::Duration;
+    for (const int age : { 10'000, 150'000, 250'000, 330'000 })
+    {
+        CameraFrameCadence cadence;
+        int64_t total = 0;
+        for (int i = 1; i <= 900; ++i)
+        {
+            cadence.Arrive(i * duration);
+            const auto interval = cadence.NextInterval(i * duration + age, i == 1);
+            Check(interval >= duration - 5'000 && interval <= duration + 5'000, "Large pacing step");
+            total += interval - duration;
+            Check(total >= -duration / 2 && total <= duration / 2, "Unbounded clock drift");
+        }
+        Check(age == 150'000 ? total == 0 : age == 250'000 ? total < 0 : total > 0, "Incorrect pacing direction");
+        Check(cadence.NextInterval(902 * duration, false) == duration, "Stalled input changed sample pacing");
+    }
+
+    CameraFrameCadence slow;
+    for (int i = 1; i <= 60; ++i)
+    {
+        slow.Arrive(i * duration * 2);
+        Check(slow.NextInterval(i * duration * 2, false) == duration, "Slower input changed sample pacing");
+    }
+}
+
 int main()
 {
     try
@@ -251,6 +278,7 @@ int main()
         Check(generator.CopyLatestFrame(packed.data(), FrameWidth), "Interrupted read lost the last good frame");
         Check(packed == payload, "Interrupted read changed published pixels");
         Check(frameAllocations == 2, "Recovery allocated additional frame storage");
+        CheckFrameCadence();
         CheckPendingReadCancellation();
         CheckDisconnectClearsPublishedFrame();
         CheckMediaBufferUnlock();

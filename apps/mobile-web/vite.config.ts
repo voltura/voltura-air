@@ -65,7 +65,7 @@ export default defineConfig({
     offlineShellWorker(),
     webBuildIdFile(webBuildId, buildOutputDirectory),
     hostedManifest(appBase, buildOutputDirectory),
-    compressedJavaScriptAssets(buildOutputDirectory),
+    compressedStaticAssets(buildOutputDirectory),
   ],
 });
 
@@ -214,16 +214,16 @@ function webBuildIdFile(buildId: string, outputDirectory: string): Plugin {
   };
 }
 
-function compressedJavaScriptAssets(outputDirectory: string): Plugin {
+function compressedStaticAssets(outputDirectory: string): Plugin {
   return {
-    name: "compressed-javascript-assets",
+    name: "compressed-static-assets",
     apply: "build",
     closeBundle() {
       if (!existsSync(outputDirectory)) {
         return;
       }
 
-      for (const file of findJavaScriptFiles(outputDirectory)) {
+      for (const file of findCompressibleFiles(outputDirectory)) {
         const source = readFileSync(file);
         const brotli = brotliCompressSync(source, {
           params: {
@@ -238,16 +238,22 @@ function compressedJavaScriptAssets(outputDirectory: string): Plugin {
   };
 }
 
-function findJavaScriptFiles(directory: string): string[] {
+function findCompressibleFiles(directory: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const fullPath = join(directory, entry.name);
     if (entry.isDirectory()) {
-      files.push(...findJavaScriptFiles(fullPath));
+      files.push(...findCompressibleFiles(fullPath));
       continue;
     }
 
-    if (entry.isFile() && fullPath.endsWith(".js")) {
+    // The local host negotiates CSS and HTML too. Hosted deployments own
+    // compression of those files and never serve the extra sidecars.
+    if (
+      entry.isFile() &&
+      (entry.name.endsWith(".js") ||
+        (!isHosted && (entry.name.endsWith(".css") || entry.name === "index.html")))
+    ) {
       files.push(fullPath);
     }
   }

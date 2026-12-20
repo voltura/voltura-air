@@ -72,14 +72,6 @@ internal sealed class ConnectPageController(
         requestViewRefresh();
     }
 
-    public void UpdateServerUrl(string serverUrl)
-    {
-        if (_pairingLinks.UpdateServerUrl(serverUrl))
-        {
-            requestViewRefresh();
-        }
-    }
-
     private string GetVisiblePairingUrl()
     {
         return usePublicScreenshotPairingUrl ? ProductWebsite.Url : _pairingLinks.Url;
@@ -89,18 +81,4 @@ internal sealed class ConnectPageController(
         mode == ConnectionTransportMode.Relay
             ? "Pair a phone, tablet, or browser from any internet connection."
             : "Pair a phone, tablet, or browser on the same network.";
-
-    private string GetConnectionStatus()
-    {
-        if (!pairingManager.IsPaired)
-        {
-            return "Waiting for a phone or tablet on the same network";
-        }
-
-        return pairingManager.HasActiveController
-            ? $"Connected to {pairingManager.ActiveDeviceSummary}"
-            : $"{pairingManager.PairedDeviceCount} paired device{Plural(pairingManager.PairedDeviceCount)}. Ready for another.";
-    }
-
-    private static string Plural(int count) => count == 1 ? string.Empty : "s";
 }

@@ -4,7 +4,6 @@ interface SpeechRecognition {
   continuous: boolean;
   interimResults: boolean;
   abort: () => void;
-  stop: () => void;
   start: () => void;
   onstart: (() => void) | null;
   onaudiostart: (() => void) | null;
@@ -40,24 +39,17 @@ type SpeechEvent =
   | "text-resumed"
   | "result-discarded"
   | "error"
-  | "stop-requested"
-  | "stop-failed"
-  | "stop-timeout"
   | "abort-requested"
   | "abort-failed"
   | "end"
   | "end-timeout";
 
 export interface SpeechSession {
-  ended: Promise<boolean>;
   start: () => void;
-  stop: () => void;
   abort: () => void;
-  finish: (ended: boolean) => void;
   record: (event: SpeechEvent, error?: string) => void;
 }
 
-let activeSession: SpeechSession | null = null;
 let nextSession = 0;
 const events: { session: number; event: SpeechEvent; elapsedMs: number; error?: string }[] = [];
 const errorCodes = new Set([
@@ -72,8 +64,6 @@ const errorCodes = new Set([
   "start-failed",
 ]);
 
-export const getActiveSpeechSession = () => activeSession;
-
 // Bounded, memory-only metadata. Never store audio, transcripts, or browser messages.
 // Included only when the user requests the existing mobile diagnostics export.
 export function getSpeechDiagnostics() {
@@ -86,48 +76,21 @@ export function createSpeechSession(
 ): SpeechSession {
   const id = ++nextSession;
   const startedAt = performance.now();
-  let resolve!: (ended: boolean) => void;
   let finished = false;
   let recognitionStarted = false;
-  let ending: "stop" | "abort" | null = null;
+  let aborting = false;
   let endTimer: ReturnType<typeof setTimeout> | undefined;
-  const requestEnd = (method: "stop" | "abort") => {
-    if (finished || ending === "abort" || (method === "stop" && ending === "stop")) {
+  const finish = () => {
+    if (finished) {
       return;
     }
-    ending = method;
+    finished = true;
     clearTimeout(endTimer);
-    session.record(method === "stop" ? "stop-requested" : "abort-requested");
-    if (!recognitionStarted) {
-      session.finish(true);
-      return;
-    }
-    // Normal completion first. A stalled completion may be cancelled, but no
-    // new recognition starts until end; missing end fails the queued attempt.
-    endTimer = setTimeout(() => {
-      if (method === "stop") {
-        session.record("stop-timeout");
-        session.abort();
-      } else {
-        session.record("end-timeout");
-        session.finish(false);
-      }
-    }, 2000);
-    try {
-      recognition[method]();
-    } catch {
-      session.record(method === "stop" ? "stop-failed" : "abort-failed");
-      if (method === "stop") {
-        session.abort();
-      } else {
-        session.finish(false);
-      }
-    }
+    recognition.onstart = recognition.onaudiostart = recognition.onaudioend = null;
+    recognition.onspeechstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    onFinish();
   };
   const session: SpeechSession = {
-    ended: new Promise<boolean>((done) => {
-      resolve = done;
-    }),
     start() {
       if (finished || recognitionStarted) {
         return;
@@ -156,34 +119,35 @@ export function createSpeechSession(
         events.shift();
       }
     },
-    finish(ended) {
-      if (finished) {
+    abort() {
+      if (finished || aborting) {
         return;
       }
-      finished = true;
-      clearTimeout(endTimer);
-      recognition.onstart = recognition.onaudiostart = recognition.onaudioend = null;
-      recognition.onspeechstart =
-        recognition.onresult =
-        recognition.onerror =
-        recognition.onend =
-          null;
-      if (activeSession === session) {
-        activeSession = null;
+      aborting = true;
+      session.record("abort-requested");
+      if (!recognitionStarted) {
+        finish();
+        return;
       }
-      onFinish();
-      resolve(ended);
+      // A browser may omit the end event even after accepting an abort.
+      endTimer = setTimeout(() => {
+        session.record("end-timeout");
+        finish();
+      }, 2000);
+      try {
+        recognition.abort();
+      } catch {
+        session.record("abort-failed");
+        finish();
+      }
     },
-    stop: () => requestEnd("stop"),
-    abort: () => requestEnd("abort"),
   };
   recognition.onstart = () => session.record("started");
   recognition.onaudioend = () => session.record("audio-end");
   recognition.onspeechstart = () => session.record("speech-start");
   recognition.onend = () => {
     session.record("end");
-    session.finish(true);
+    finish();
   };
-  activeSession = session;
   return session;
 }

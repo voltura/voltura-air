@@ -125,9 +125,18 @@ internal sealed class WebSocketConnectionRegistry : IDisposable
     {
         lock (_gate)
         {
-            return [.. _activeSockets.SelectMany(pair => pair.Value
-                .Where(socket => _sendGates.TryGetValue(socket, out var state) && state.BroadcastsEnabled)
-                .Select(socket => (pair.Key, socket)))];
+            if (_activeSockets.Count == 0) return [];
+            var targets = new (string, WebSocket)[_sendGates.Count];
+            int count = 0;
+            foreach (var (clientId, sockets) in _activeSockets)
+            {
+                foreach (var socket in sockets)
+                {
+                    if (_sendGates.TryGetValue(socket, out var state) && state.BroadcastsEnabled)
+                        targets[count++] = (clientId, socket);
+                }
+            }
+            return count == targets.Length ? targets : targets[..count];
         }
     }
 

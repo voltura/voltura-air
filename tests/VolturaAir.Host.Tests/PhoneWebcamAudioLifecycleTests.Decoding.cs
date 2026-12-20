@@ -10,6 +10,34 @@ namespace VolturaAir.Host.Tests;
 public sealed partial class PhoneWebcamAudioLifecycleTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MicrophoneDecoderHandlesSpeechLossAndResetWithAndWithoutTheBundledCodec(bool native)
+    {
+        using var decoder = OpusCodecs.CreateMicrophoneDecoder(
+            native ? null : Path.Combine(AppContext.BaseDirectory, "missing-codec", "opus.dll"));
+        Assert.Equal(!native, decoder is OpusDecoder);
+        using var encoder = OpusCodecFactory.CreateEncoder(48_000, 1, OpusApplication.OPUS_APPLICATION_VOIP);
+        encoder.Bitrate = 24_000;
+        encoder.UseInbandFEC = true;
+        encoder.PacketLossPercent = 10;
+        var packet = new byte[1275];
+        var pcm = new short[960];
+        for (int i = 0; i < pcm.Length; i++)
+            pcm[i] = (short)(Math.Sin(i * Math.PI / 75) * 10_000);
+        var output = new short[1920];
+        for (int i = 0; i < 10; i++)
+        {
+            int length = encoder.Encode(pcm, 960, packet, packet.Length);
+            if (i == 3) Assert.Equal(960, decoder.Decode([], output, 960, false));
+            if (i == 6) Assert.Equal(960, decoder.Decode(packet.AsSpan(0, length), output, 960, true));
+            if (i == 8) decoder.ResetState();
+            Assert.Equal(960, decoder.Decode(packet.AsSpan(0, length), output, 960, false));
+            Assert.Contains(output, sample => Math.Abs((int)sample) > 500);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PipelineCopiesOnlyDecodedSamplesBeforeReusingItsPcmBuffer(bool startNearCapacity)
@@ -18,7 +46,7 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         await using PhoneWebcamAudioPipeline pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
         var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
         using IOpusEncoder encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
-        using IOpusDecoder decoder = OpusCodecFactory.CreateDecoder(48000, 2);
+        using var decoder = OpusCodecs.CreateMicrophoneDecoder();
         if (startNearCapacity)
         {
             buffer.AddSamples(new byte[buffer.BufferLength - buffer.WaveFormat.BlockAlign]);
@@ -146,6 +174,35 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
     }
 
     [Fact]
+    public async Task ConcealmentDoesNotEvictQueuedSpeechWhenOnlyTheLiveFrameFits()
+    {
+        const int samples = 960;
+        const int frameBytes = samples * 2 * sizeof(short);
+        var factory = new FakeDeviceFactory(new FakeRecorder());
+        await using var pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
+        var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
+        using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_VOIP);
+        using var reference = OpusCodecs.CreateMicrophoneDecoder();
+        var decoded = new short[samples * 2];
+        var expected = new byte[buffer.BufferLength];
+        pipeline.Start();
+        for (ushort i = 0; i <= 10; i++)
+        {
+            byte[] frame = Encode(encoder, samples);
+            if (i == 9) continue; // Lost 20 ms while 180 ms of real speech is pending.
+            if (i == 10) reference.Decode(frame, decoded, samples, true);
+            Assert.Equal(samples, reference.Decode(frame, decoded, samples, false));
+            int length = (Math.Min((int)i, 9) + 1) * frameBytes;
+            Buffer.BlockCopy(decoded, 0, expected, length - frameBytes, frameBytes);
+            pipeline.Submit(CreateRtpPacket(i, (uint)i * samples, frame));
+            await AssertBufferedAudioAsync(buffer, length);
+        }
+        byte[] played = new byte[buffer.BufferLength];
+        Assert.Equal(played.Length, buffer.Read(played));
+        Assert.Equal(expected, played);
+    }
+
+    [Fact]
     public async Task RecentDuplicateOrLatePacketsDoNotReplaySpeech()
     {
         const int samples = 960;
@@ -177,7 +234,7 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         await using var pipeline = await PhoneWebcamAudioPipeline.CreateAsync(new FakeTarget(), factory);
         var buffer = Assert.IsType<BufferedWaveProvider>(factory.CableSource);
         using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
-        using var reference = OpusCodecFactory.CreateDecoder(48000, 2);
+        using var reference = OpusCodecs.CreateMicrophoneDecoder();
         var expected = new short[retained * samples * 2];
         int written = 0;
         ushort sequence = ushort.MaxValue - 1;
@@ -218,8 +275,8 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         encoder.ForceChannels = 1;
         encoder.UseInbandFEC = true;
         encoder.PacketLossPercent = 15;
-        using var reference = OpusCodecFactory.CreateDecoder(48000, 2);
-        using var concealment = OpusCodecFactory.CreateDecoder(48000, 2);
+        using var reference = OpusCodecs.CreateMicrophoneDecoder();
+        using var concealment = OpusCodecs.CreateMicrophoneDecoder();
         var expected = new short[samples * 2 * 3];
         var predicted = new short[samples * 2];
         pipeline.Start();
@@ -314,7 +371,7 @@ public sealed partial class PhoneWebcamAudioLifecycleTests
         pipeline.Submit(CreateRtpPacket(6, 29_600, newest));
         await AssertBufferedAudioAsync(buffer, frameBytes * 2);
 
-        using IOpusDecoder fresh = OpusCodecFactory.CreateDecoder(48000, 2);
+        using var fresh = OpusCodecs.CreateMicrophoneDecoder();
         var expected = new short[5760 * 2];
         int decodedSamples = fresh.Decode(newest, expected, 5760, false);
         Assert.Equal(samples * 2, decodedSamples);

@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 // guarded browser storage, destructive-action confirmation, result routing,
 // explicit secure-context clipboard actions, capability-gated input context,
 // and the bounded diagnostics, Terminal, AI Assistant, Apps, and host-synchronized
-// appearance routing. Remote controls, Kodi's advanced Functions grid, other
-// substantial workspaces, and the color picker remain in lazy chunks.
+// appearance routing. Presentation, custom screens, Remote controls, Kodi's
+// advanced Functions grid, other workspaces and the color picker load on demand.
 // Introduction playback stays lazy. Only its eligibility, replay wiring and
 // cached permission projection belong in the initial shell.
-const maximumRawJavaScriptBytes = 647 * 1024;
-const maximumBrotliJavaScriptBytes = 160 * 1024;
+const maximumRawJavaScriptBytes = 590 * 1024;
+const maximumBrotliJavaScriptBytes = 150 * 1024;
 const distDirectory = fileURLToPath(new URL("../apps/mobile-web/dist/", import.meta.url));
 const assetsDirectory = fileURLToPath(new URL("../apps/mobile-web/dist/assets/", import.meta.url));
 const indexHtml = await readFile(path.join(distDirectory, "index.html"), "utf8");

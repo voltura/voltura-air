@@ -1,8 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screenViewQualityFromStats, startScreenViewQualityMonitor } from "./screenViewQuality";
+import { preferLowDelayVideo, screenViewQualityFromStats, startScreenViewQualityMonitor } from "./screenViewQuality";
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("preferLowDelayVideo", () => {
+  it("requests minimum video buffering only when the receiver supports it", () => {
+    const receiver = { jitterBufferTarget: 40 };
+    preferLowDelayVideo(receiver);
+    expect(receiver.jitterBufferTarget).toBe(0);
+    const unsupported = {};
+    preferLowDelayVideo(unsupported);
+    expect(unsupported).toEqual({});
+    expect(() => preferLowDelayVideo(Object.freeze({ jitterBufferTarget: 50 }))).not.toThrow();
+  });
 });
 
 describe("screenViewQualityFromStats", () => {
@@ -51,6 +63,23 @@ describe("screenViewQualityFromStats", () => {
       framesDropped: 2,
       freezeCount: 1,
       packetsLost: 3,
+    });
+  });
+
+  it("takes a baseline during a slow first picture only when video bytes arrive", () => {
+    const stats = (bytesReceived: number, framesDecoded?: number) =>
+      new Map([["video", {
+        id: "in", type: "inbound-rtp", kind: "video", bytesReceived, framesDecoded,
+      }]]) as unknown as RTCStatsReport;
+    expect(screenViewQualityFromStats(stats(0, 0), null, null, 250)).toBeNull();
+    expect(screenViewQualityFromStats(stats(1024), null, null, 250)).toBeNull();
+    const first = screenViewQualityFromStats(stats(1024, 0), null, null, 250);
+    expect(first?.text).toBe("");
+    expect(first?.feedback).toBeUndefined();
+    const second = screenViewQualityFromStats(stats(2048, 0), null, first!.sample, 500);
+    expect(second?.feedback).toEqual({
+      width: 0, height: 0, framesPerSecond: 0, framesDecoded: 0,
+      framesDropped: 0, freezeCount: 0, packetsLost: 0,
     });
   });
 
@@ -235,6 +264,23 @@ function qualityPeer(getStats: () => Promise<RTCStatsReport>, connectionState: R
 }
 
 describe("startScreenViewQualityMonitor", () => {
+  it("ends rapid startup sampling once video starts, or after eight attempts", async () => {
+    vi.useFakeTimers();
+    for (const limit of [2, 8]) {
+      const getStats = vi.fn().mockResolvedValue(new Map() as unknown as RTCStatsReport);
+      const onReport = vi.fn();
+      const stop = startScreenViewQualityMonitor(qualityPeer(getStats), onReport,
+        () => limit === 8 || onReport.mock.calls.length < limit);
+      await vi.advanceTimersByTimeAsync(limit * 250);
+      expect(getStats).toHaveBeenCalledTimes(limit);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(getStats).toHaveBeenCalledTimes(limit);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(getStats).toHaveBeenCalledTimes(limit + 1);
+      stop();
+    }
+  });
+
   it("keeps at most one browser statistics request in flight", async () => {
     vi.useFakeTimers();
     let resolveFirst: ((report: RTCStatsReport) => void) | undefined;

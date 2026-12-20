@@ -307,82 +307,42 @@ namespace winrt::WindowsSample::implementation
             return E_INVALIDARG;
         }
 
-        // ERROR_SET_NOT_FOUND is the standard error code returned
-        // by the AV Stream driver framework when a miniport
-        // driver does not register a handler for a KS operation.
-        // We want to mimic the driver behavior here if we don't
-        // support controls.
-        if (!IsEqualCLSID(pProperty->Set, PROPSETID_SIMPLEMEDIASOURCE_CUSTOMCONTROL) || (pProperty->Id >= KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_END))
+        if (!IsEqualCLSID(pProperty->Set, PROPSETID_SIMPLEMEDIASOURCE_CUSTOMCONTROL) ||
+            pProperty->Id != KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORING)
         {
             return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
         }
 
-        if (pPropertyData == NULL && ulDataLength == 0)
+        constexpr ULONG required = sizeof(uint32_t);
+        if (!pPropertyData && !ulDataLength)
         {
-            //
-            // If both PropertyData and DataLength, this function needs
-            // to return set BytesReturns to buffer size and
-            // return HRESULT_FROM_WIN32(ERROR_MORE_DATA)
-            // https://docs.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-ikscontrol-ksproperty
-            //
             RETURN_HR_IF_NULL(E_POINTER, pBytesReturned);
-
-            switch (pProperty->Id)
-            {
-            case KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORING:
-                *pBytesReturned = sizeof(KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S);
-                break;
-
-            default:
-                return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
-                break;
-            }
+            *pBytesReturned = required;
             return HRESULT_FROM_WIN32(ERROR_MORE_DATA);
         }
-        else
+        RETURN_HR_IF_NULL(E_POINTER, pPropertyData);
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), ulDataLength == 0);
+        RETURN_HR_IF_NULL(E_POINTER, pBytesReturned);
+        if (ulDataLength < required)
         {
-            RETURN_HR_IF_NULL(E_POINTER, pPropertyData);
-            RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), ulDataLength == 0);
-            RETURN_HR_IF_NULL(E_POINTER, pBytesReturned);
-
-            // validate properyData length
-            switch (pProperty->Id)
-            {
-            case KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORING:
-            {
-                if (ulDataLength < sizeof(KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S))
-                {
-                    *pBytesReturned = sizeof(KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S);
-                    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-                }
-
-                PKSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S pPayload = (PKSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S)pPropertyData;
-
-                // Set operation
-                if (0 != (pProperty->Flags & (KSPROPERTY_TYPE_SET)))
-                {
-                    DEBUG_MSG(L"Set filter level KSProperty");
-                    *pBytesReturned = 0;
-                    m_stream->SetRGBMask(pPayload->ColorMode);
-                }
-                // Get operation
-                else if (0 != (pProperty->Flags & (KSPROPERTY_TYPE_GET)))
-                {
-                    DEBUG_MSG(L"Get filter level KSProperty");
-                    pPayload->ColorMode = m_stream->GetRGBMask();
-                    *pBytesReturned = sizeof(KSPROPERTY_SIMPLEMEDIASOURCE_CUSTOMCONTROL_COLORMODE_S);
-                }
-                else
-                {
-                    return E_INVALIDARG;
-                }
-            }
-                break;
-
-            default:
-                break;
-            }
+            *pBytesReturned = required;
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
         }
+
+        uint32_t colorMode;
+        if (pProperty->Flags & KSPROPERTY_TYPE_SET)
+        {
+            memcpy(&colorMode, pPropertyData, required);
+            m_stream->SetRGBMask(colorMode);
+            *pBytesReturned = 0;
+        }
+        else if (pProperty->Flags & KSPROPERTY_TYPE_GET)
+        {
+            colorMode = m_stream->GetRGBMask();
+            memcpy(pPropertyData, &colorMode, required);
+            *pBytesReturned = required;
+        }
+        else return E_INVALIDARG;
 
         return S_OK;
     }
@@ -501,24 +461,16 @@ namespace winrt::WindowsSample::implementation
             MF_DEVICEMFT_SENSORPROFILE_COLLECTION,
             profileCollection.get()));
 
-        // The MF_VIRTUALCAMERA_CONFIGURATION_APP_PACKAGE_FAMILY_NAME attribute specifies the
-        // virtual camera configuration app's PFN (Package Family Name).
-        // Below we query programmatically the current application info (knowing that the app
-        // that activates the virtual camera registers it on the system and also acts as its
-        // configuration app).
-        // If the MediaSource is associated with a specific UWP only, you may instead hardcode
-        // a particular PFN.
+        // A packaged activation may supply its camera configuration app.
         try
         {
             winrt::Windows::ApplicationModel::AppInfo appInfo = winrt::Windows::ApplicationModel::AppInfo::Current();
-            DEBUG_MSG(L"AppInfo: %p ", winrt::get_abi(appInfo));
             if (appInfo != nullptr)
             {
-                DEBUG_MSG(L"PFN: %s \n", appInfo.PackageFamilyName().data());
                 RETURN_IF_FAILED(m_spAttributes->SetString(MF_VIRTUALCAMERA_CONFIGURATION_APP_PACKAGE_FAMILY_NAME, appInfo.PackageFamilyName().data()));
             }
         }
-        catch (...) { DEBUG_MSG(L"Not running in app package"); }
+        catch (...) { /* Unpackaged activation has no AppInfo. */ }
 
         return S_OK;
     }

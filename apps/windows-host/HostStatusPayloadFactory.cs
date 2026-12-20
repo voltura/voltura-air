@@ -11,7 +11,7 @@ internal sealed class HostStatusPayloadFactory(
     IAppLaunchService appLaunchService,
     CustomScreenService customScreenService,
     ITextDestinationService textDestinationService,
-    Func<HostNetworkSnapshot> getNetwork,
+    HostNetworkSnapshot network,
     Func<bool> isInputBlockedByElevation,
     Func<bool> isPresentationLaserPointerEnabled,
     Func<PresentationLaserColor?> getPresentationLaserPointerColor,
@@ -32,21 +32,21 @@ internal sealed class HostStatusPayloadFactory(
 
     public object CreateConnectedStatus(string clientId)
     {
-        var permissions = GetEffectivePermissions(clientId);
+        var profile = pairingManager.GetControllerProfile(clientId);
         return new
         {
             type = "status",
             connected = true,
             message = "Connected",
             pcName = ProtocolStringLimits.Limit(Environment.MachineName, ProtocolStringLimits.PcName),
-            capabilities = CreateCapabilities(clientId, permissions),
-            host = CreateHostStatus(clientId, permissions)
+            capabilities = CreateCapabilities(clientId, profile.Permissions, profile.HasCurrentHostIdentity, profile.IsMyDevice),
+            host = CreateHostStatus(profile)
         };
     }
 
     public object CreatePairAccepted(string clientId)
     {
-        var permissions = GetEffectivePermissions(clientId);
+        var profile = pairingManager.GetControllerProfile(clientId);
         return new
         {
             type = "pair.accepted",
@@ -54,22 +54,8 @@ internal sealed class HostStatusPayloadFactory(
             pcName = ProtocolStringLimits.Limit(Environment.MachineName, ProtocolStringLimits.PcName),
             paired = true,
             hostIdentity = new { publicKey = pairingManager.HostIdentity.PublicKey, fingerprint = pairingManager.HostIdentity.Fingerprint },
-            capabilities = CreateCapabilities(clientId, permissions),
-            host = CreateHostStatus(clientId, permissions)
-        };
-    }
-
-    public object CreateDisconnectedStatus(string clientId, string message)
-    {
-        var permissions = GetEffectivePermissions(clientId);
-        return new
-        {
-            type = "status",
-            connected = false,
-            message = ProtocolStringLimits.Limit(message, ProtocolStringLimits.HumanMessage),
-            pcName = ProtocolStringLimits.Limit(Environment.MachineName, ProtocolStringLimits.PcName),
-            capabilities = CreateCapabilities(clientId, permissions),
-            host = CreateHostStatus(clientId, permissions)
+            capabilities = CreateCapabilities(clientId, profile.Permissions, profile.HasCurrentHostIdentity, profile.IsMyDevice),
+            host = CreateHostStatus(profile)
         };
     }
 
@@ -118,7 +104,7 @@ internal sealed class HostStatusPayloadFactory(
     public HostPermissionSet GetEffectivePermissions(string clientId) =>
         pairingManager.GetEffectivePermissions(clientId, AppPermissionSettings.Load());
 
-    private object CreateCapabilities(string clientId, HostPermissionSet permissions) => new
+    private object CreateCapabilities(string clientId, HostPermissionSet permissions, bool hasIdentity, bool myDevice) => new
     {
         sleep = permissions.AllowPcSleep,
         remoteInput = permissions.AllowRemoteInput,
@@ -151,12 +137,11 @@ internal sealed class HostStatusPayloadFactory(
         {
             enabled = true,
             permissionGranted = permissions.AllowAppsControl,
-            canUse = permissions.AllowAppsControl && pairingManager.HasCurrentHostIdentity(clientId),
-            previewAvailable = permissions.AllowAppsControl && permissions.AllowScreenViewing &&
-                pairingManager.HasCurrentHostIdentity(clientId)
+            canUse = permissions.AllowAppsControl && hasIdentity,
+            previewAvailable = permissions.AllowAppsControl && permissions.AllowScreenViewing && hasIdentity
         },
-        terminal = CreateTerminalCapability(clientId, permissions),
-        aiAssistant = CreateAiAssistantCapability(clientId),
+        terminal = CreateTerminalCapability(clientId, permissions, hasIdentity),
+        aiAssistant = CreateAiAssistantCapability(clientId, hasIdentity, myDevice),
         gestureDebug = AppDeveloperSettings.EnableGestureDebug(),
         inputAck = true,
         inputContextV1 = true,
@@ -165,8 +150,8 @@ internal sealed class HostStatusPayloadFactory(
         {
             enabled = true,
             permissionGranted = permissions.AllowScreenViewing,
-            canView = permissions.AllowScreenViewing && pairingManager.HasCurrentHostIdentity(clientId),
-            requiresRepair = !pairingManager.HasCurrentHostIdentity(clientId),
+            canView = permissions.AllowScreenViewing && hasIdentity,
+            requiresRepair = !hasIdentity,
             encrypted = true,
             maxWidth = LegacyScreenViewWidthMarker,
             maxHeight = LegacyScreenViewHeightMarker,
@@ -182,7 +167,7 @@ internal sealed class HostStatusPayloadFactory(
             },
             screenshot = new
             {
-                transferPermissionGranted = permissions.AllowFileTransfer && pairingManager.HasCurrentHostIdentity(clientId),
+                transferPermissionGranted = permissions.AllowFileTransfer && hasIdentity,
                 format = ScreenViewScreenshotLimits.Format,
                 maxPixels = ScreenViewScreenshotLimits.MaximumPixels,
                 maxBytes = ScreenViewScreenshotLimits.MaximumEncodedBytes
@@ -192,21 +177,20 @@ internal sealed class HostStatusPayloadFactory(
                 permissionGranted = permissions.AllowRemoteInput
             }
         },
-        phoneWebcam = CreatePhoneWebcamCapability(clientId, permissions.AllowPhoneWebcam),
+        phoneWebcam = CreatePhoneWebcamCapability(hasIdentity, permissions.AllowPhoneWebcam),
         fileManager = new
         {
             canBrowse = permissions.AllowFileBrowsing,
             canModify = permissions.AllowFileBrowsing && permissions.AllowFileChanges,
-            canTransfer = permissions.AllowFileTransfer && pairingManager.HasCurrentHostIdentity(clientId),
+            canTransfer = permissions.AllowFileTransfer && hasIdentity,
             hidesProtectedSystemItems = permissions.HideProtectedFileSystemItems,
             maxPageSize = FileManagerProtocol.PageSize
         }
     };
 
-    private object CreatePhoneWebcamCapability(string clientId, bool permissionGranted)
+    private object CreatePhoneWebcamCapability(bool hostIdentityPinned, bool permissionGranted)
     {
         bool enabled = getPhoneWebcamStatus?.Invoke().IsInstalled == true;
-        bool hostIdentityPinned = pairingManager.HasCurrentHostIdentity(clientId);
         return new
         {
             enabled,
@@ -220,15 +204,15 @@ internal sealed class HostStatusPayloadFactory(
         };
     }
 
-    private object CreateTerminalCapability(string clientId, HostPermissionSet permissions)
+    private object CreateTerminalCapability(string clientId, HostPermissionSet permissions, bool hasIdentity)
     {
         TerminalCapabilityState state = getTerminalStatus?.Invoke(clientId) ?? new(false, false, null, null);
         return new
         {
             enabled = true,
             permissionGranted = permissions.AllowTerminal,
-            canUse = permissions.AllowTerminal && pairingManager.HasCurrentHostIdentity(clientId),
-            requiresRepair = !pairingManager.HasCurrentHostIdentity(clientId),
+            canUse = permissions.AllowTerminal && hasIdentity,
+            requiresRepair = !hasIdentity,
             active = state.Active,
             ownedByClient = state.OwnedByClient,
             terminalId = state.TerminalId,
@@ -237,11 +221,9 @@ internal sealed class HostStatusPayloadFactory(
         };
     }
 
-    private object CreateAiAssistantCapability(string clientId)
+    private object CreateAiAssistantCapability(string clientId, bool hasIdentity, bool myDevice)
     {
         AiAssistantCapabilityState state = getAiAssistantStatus?.Invoke(clientId) ?? new(false, false, false, false, false, null);
-        bool hasIdentity = pairingManager.HasCurrentHostIdentity(clientId);
-        bool myDevice = pairingManager.GetDeviceAccessProfile(clientId) == DeviceAccessProfile.MyDevice;
         return new
         {
             enabled = state.Enabled,
@@ -338,31 +320,29 @@ internal sealed class HostStatusPayloadFactory(
         };
     }
 
-    private HostStatusMetadata CreateHostStatus(string clientId, HostPermissionSet permissions)
+    private HostStatusMetadata CreateHostStatus(ControllerStatusProfile profile)
     {
-        var network = getNetwork();
         var developerMode = AppDeveloperSettings.DeveloperMode();
-        var webClientBuildId = WebHostStaticFiles.ReadWebClientBuildId(WebHostStaticFiles.ResolveStaticRoot());
         var textDestination = textDestinationService.GetMetadata();
         return new HostStatusMetadata(
             ProtocolStringLimits.Limit(AppVersion.Display, ProtocolStringLimits.BuildOrSessionId),
-            ProtocolStringLimits.LimitOptional(webClientBuildId, ProtocolStringLimits.BuildOrSessionId),
+            ProtocolStringLimits.LimitOptional(network.WebClientBuildId, ProtocolStringLimits.BuildOrSessionId),
             ProtocolStringLimits.Limit(Environment.MachineName, ProtocolStringLimits.PcName),
             ProtocolStringLimits.Limit(network.SelectedAdapterName, ProtocolStringLimits.AdapterName),
             ProtocolStringLimits.Limit(network.AdvertisedHostAddress, ProtocolStringLimits.IpAddress),
             network.Port,
             ProtocolStringLimits.Limit(network.WebSocketUrl, ProtocolStringLimits.Url),
             AppRemoteSettings.ToProtocolId(AppRemoteSettings.GetDefaultRemoteMode()),
-            permissions.AllowRemoteAppLaunch ? appLaunchService.GetActions() : [],
+            profile.Permissions.AllowRemoteAppLaunch ? appLaunchService.GetActions() : [],
             new TextTransferTargetMetadata(textDestination.Mode, textDestination.DisplayName, textDestination.Available),
-            pairingManager.GetDevicePointerSpeed(clientId),
+            profile.PointerSpeed,
             AppPointerSettings.GetCustomPointer().Enabled,
-            pairingManager.GetDeviceShowModeButtons(clientId),
-            pairingManager.GetDeviceControlDepth(clientId),
-            pairingManager.GetDeviceAccentColor(clientId),
-            pairingManager.GetDeviceAccentColorOverridden(clientId),
-            ScreenViewSoundQualityProfile.ToProtocolId(pairingManager.GetDeviceScreenSoundQuality(clientId)),
-            pairingManager.GetDeviceScreenSoundQualityOverridden(clientId),
+            profile.ShowModeButtons,
+            profile.ControlDepth,
+            profile.AccentColor,
+            profile.AccentColorOverridden,
+            ScreenViewSoundQualityProfile.ToProtocolId(profile.ScreenSoundQuality),
+            profile.ScreenSoundQualityOverridden,
             developerMode,
             developerMode ? DeveloperSessionId : null,
             isInputBlockedByElevation());
@@ -380,4 +360,5 @@ internal sealed record HostNetworkSnapshot(
     string SelectedAdapterName,
     string AdvertisedHostAddress,
     int Port,
-    string WebSocketUrl);
+    string WebSocketUrl,
+    string? WebClientBuildId);

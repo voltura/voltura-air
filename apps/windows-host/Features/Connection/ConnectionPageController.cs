@@ -143,17 +143,6 @@ internal sealed class ConnectionPageController : IDisposable
         return true;
     }
 
-    public void DiscardPendingChanges()
-    {
-        if (_state is null)
-        {
-            return;
-        }
-
-        _state.DiscardPendingChanges();
-        Render();
-    }
-
     private void OpenAdapterChooser()
     {
         if (_state is null)
@@ -458,5 +447,4 @@ internal sealed class ConnectionPageController : IDisposable
 
         ConnectionPagePresenter.Apply(_page, _state, _webHost, _portInput.GetValidation());
     }
-
 }

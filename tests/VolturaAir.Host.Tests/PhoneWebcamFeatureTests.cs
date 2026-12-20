@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Security.Principal;
@@ -102,88 +101,6 @@ public sealed class PhoneWebcamFeatureTests
     }
 
     [Fact]
-    public async Task LatestFrameQueueDisposesTheDisplacedFrameInsteadOfBuildingBacklog()
-    {
-        using var queue = new PhoneWebcamLatestFrameQueue();
-        var firstOwner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        var secondOwner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-
-        queue.Publish(new PhoneWebcamFrame(1, 10, firstOwner));
-        queue.Publish(new PhoneWebcamFrame(2, 20, secondOwner));
-
-        Assert.True(firstOwner.IsDisposed);
-        Assert.False(secondOwner.IsDisposed);
-        using PhoneWebcamFrame latest = Assert.IsType<PhoneWebcamFrame>(await queue.TakeAsync(CancellationToken.None));
-        Assert.Equal((ulong)2, latest.Sequence);
-        Assert.Equal((ulong)20, latest.SourceTimestamp90Khz);
-    }
-
-    [Fact]
-    public async Task ExplicitClearDisplacesTheLastFrameAndProducesAWaitingRecord()
-    {
-        using var queue = new PhoneWebcamLatestFrameQueue();
-        var owner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        queue.Publish(new PhoneWebcamFrame(1, 10, owner));
-
-        queue.Clear();
-
-        Assert.True(owner.IsDisposed);
-        Assert.Null(await queue.TakeAsync(CancellationToken.None));
-    }
-
-    [Fact]
-    public void LatestFrameQueueDisposesItsPendingFrameOnShutdown()
-    {
-        var owner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        var queue = new PhoneWebcamLatestFrameQueue();
-        queue.Publish(new PhoneWebcamFrame(1, 10, owner));
-
-        queue.Dispose();
-
-        Assert.True(owner.IsDisposed);
-    }
-
-    [Fact]
-    public async Task LatestFrameQueueDisposalReleasesAnActiveWaiterAndIsIdempotent()
-    {
-        var queue = new PhoneWebcamLatestFrameQueue();
-        Task<PhoneWebcamFrame?> waiting = queue.TakeAsync(CancellationToken.None);
-
-        queue.Dispose();
-        queue.Dispose();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await waiting.WaitAsync(TimeSpan.FromSeconds(2)));
-    }
-
-    [Fact]
-    public void LatestFrameQueueDisposesFramesPublishedAfterShutdown()
-    {
-        var owner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        var queue = new PhoneWebcamLatestFrameQueue();
-        queue.Dispose();
-
-        queue.Publish(new PhoneWebcamFrame(1, 10, owner));
-
-        Assert.True(owner.IsDisposed);
-    }
-
-    [Fact]
-    public void LatestFrameQueueRejectsAndDisposesNonMonotonicFrames()
-    {
-        var firstOwner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        var staleOwner = new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes);
-        using var queue = new PhoneWebcamLatestFrameQueue();
-        queue.Publish(new PhoneWebcamFrame(2, 20, firstOwner));
-
-        Assert.Throws<InvalidDataException>(() =>
-            queue.Publish(new PhoneWebcamFrame(1, 10, staleOwner)));
-
-        Assert.True(staleOwner.IsDisposed);
-        Assert.False(firstOwner.IsDisposed);
-    }
-
-    [Fact]
     public unsafe void PreviewConversionProducesOpaqueNeutralWhiteBgra()
     {
         byte[] source = new byte[PhoneWebcamFrameContract.FrameBytes];
@@ -224,41 +141,24 @@ public sealed class PhoneWebcamFeatureTests
     }
 
     [Fact]
-    public async Task FrameSequenceRemainsMonotonicAcrossProducerPipelines()
-    {
-        var feature = new RecordingPhoneWebcamFeature();
-        var sequence = new PhoneWebcamFrameSequence();
-        await using var first = new PhoneWebcamVideoPipeline(feature.Publish, sequence);
-        await using var second = new PhoneWebcamVideoPipeline(feature.Publish, sequence);
-        using var queue = new PhoneWebcamLatestFrameQueue();
-        queue.Publish(new PhoneWebcamFrame(
-            first.AllocateFrameSequence(),
-            10,
-            new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes)));
-        queue.Publish(new PhoneWebcamFrame(
-            second.AllocateFrameSequence(),
-            20,
-            new TrackingMemoryOwner(PhoneWebcamFrameContract.FrameBytes)));
-
-        using PhoneWebcamFrame latest = Assert.IsType<PhoneWebcamFrame>(await queue.TakeAsync(CancellationToken.None));
-        Assert.Equal((ulong)2, latest.Sequence);
-    }
-
-    [Fact]
     public async Task WebcamPipelineRequestsRecoveryUntilACompleteKeyFrameArrives()
     {
-        var feature = new RecordingPhoneWebcamFeature();
-        await using var pipeline = new PhoneWebcamVideoPipeline(feature.Publish, new PhoneWebcamFrameSequence());
+        var published = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var pipeline = new PhoneWebcamVideoPipeline(frame =>
+        {
+            using (frame)
+                published.TrySetResult(frame.Sequence);
+        }, new PhoneWebcamFrameSequence());
         var recoveryRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         pipeline.KeyFrameRequested += (_, _) => recoveryRequested.TrySetResult();
         pipeline.Start();
 
         pipeline.Submit(ReadAccessUnit("chromium-bear-320x192-baseline-frame-1.h264.b64"), 10);
         await recoveryRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.False(feature.FramePublished.Task.IsCompleted);
+        Assert.False(published.Task.IsCompleted);
 
         pipeline.Submit(ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64"), 20);
-        Assert.Equal(1UL, await feature.FramePublished.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1UL, await published.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     internal static byte[] ReadAccessUnit(string name)
@@ -419,32 +319,5 @@ public sealed class PhoneWebcamFeatureTests
         {
             await Task.Delay(10, timeout.Token);
         }
-    }
-
-    private sealed class RecordingPhoneWebcamFeature : IPhoneWebcamFeature
-    {
-        public TaskCompletionSource<ulong> FramePublished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public PhoneWebcamFeatureStatus Status { get; } = new(PhoneWebcamFeatureState.Installed, "Installed.");
-        public PhoneWebcamActivity Activity { get; } = new("idle");
-        public event EventHandler? ActivityChanged { add { } remove { } }
-        public event EventHandler? StatusChanged { add { } remove { } }
-        public Task<PhoneWebcamFeatureStatus> EnableAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status);
-        public Task<PhoneWebcamFeatureStatus> RemoveAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status);
-        public void Publish(PhoneWebcamFrame frame)
-        {
-            using (frame)
-                FramePublished.TrySetResult(frame.Sequence);
-        }
-    }
-
-    private sealed class TrackingMemoryOwner(int length) : IMemoryOwner<byte>
-    {
-        private byte[]? _buffer = new byte[length];
-
-        internal bool IsDisposed => _buffer is null;
-
-        public Memory<byte> Memory => _buffer ?? throw new ObjectDisposedException(nameof(TrackingMemoryOwner));
-
-        public void Dispose() => _buffer = null;
     }
 }

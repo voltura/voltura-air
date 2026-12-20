@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = path.join(repoRoot, "apps", "mobile-web", "public", "third-party-notices.txt");
 const checkOnly = process.argv.includes("--check");
-const nativeBinarySha256 = "c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638";
+const nativeHashes = {
+  "datachannel.dll": "c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638",
+  "opus.dll": "ba03dbb9dabeb5e944f56b260634e3bd9904c091da1243251b6d8cb8e70059da",
+};
 
 const components = await collectMobileProductionComponents();
 
@@ -153,6 +156,7 @@ async function verifyMaintainedInventory() {
   const centralPackages = await readFile(path.join(repoRoot, "Directory.Packages.props"), "utf8");
   const requiredInventoryText = [
     "libdatachannel 0.24.5",
+    "libopus 1.6.1",
     "OpenSSL 3.6.3",
     "Microsoft WebView2 SDK | 1.0.4370.26",
     "Markdig | 1.6.0",
@@ -207,17 +211,19 @@ async function verifyMaintainedInventory() {
     }
   }
 
-  const nativeBinary = await readFile(
-    path.join(repoRoot, "apps", "windows-host", "Native", "win-x64", "datachannel.dll"),
-  );
-  const actualSha256 = createHash("sha256").update(nativeBinary).digest("hex");
-  if (actualSha256 !== nativeBinarySha256) {
-    throw new Error("datachannel.dll changed without an updated source, hash, and notice record.");
+  const host = path.join(repoRoot, "apps", "windows-host");
+  const source = await readFile(path.join(host, "ThirdPartyNotices", "libdatachannel", "SOURCE.txt"), "utf8");
+  for (const [file, hash] of Object.entries(nativeHashes)) {
+    const binary = await readFile(path.join(host, "Native", "win-x64", file));
+    if (createHash("sha256").update(binary).digest("hex") !== hash ||
+        !inventory.includes(hash) || !source.includes(hash)) {
+      throw new Error(file + " changed without an updated source, hash, and notice record.");
+    }
   }
 
   const requiredNoticePaths = [
     ["apps", "windows-host", "ThirdPartyNotices", "README.txt"],
-    ["apps", "windows-host", "ThirdPartyNotices", "libdatachannel", "SOURCE.txt"],
+    ["apps", "windows-host", "ThirdPartyNotices", "libopus", "libopus-LICENSE.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "libdatachannel", "configuration.cpp.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "managed", "Microsoft.Web.WebView2-LICENSE.txt"],
     ["apps", "windows-host", "ThirdPartyNotices", "managed", "Microsoft.Web.WebView2-NOTICE.txt"],

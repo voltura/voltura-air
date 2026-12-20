@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Text.Json;
 
 namespace VolturaAir.Host.Features.Apps;
 
@@ -128,20 +129,29 @@ internal sealed class AppsCommandHandler : IAsyncDisposable
                     }
                 }
 
-                foreach (AppsWindowSnapshot window in discoveredWindows.Take(AppsProtocol.MaximumWindows))
+                int count = Math.Min(discoveredWindows.Count, AppsProtocol.MaximumWindows);
+                // Keep every card even when JSON escaping expands non-ASCII window titles.
+                int labelBudget = (WebSocketTransport.MaxMessageBytes - 2048) / Math.Max(1, count) - 224;
+                foreach (AppsWindowSnapshot window in discoveredWindows.Take(count))
                 {
                     string windowId = previousWindows.TryGetValue(window.Handle, out var previous) &&
                         WindowsAppsWindowAdapter.HasSameIdentity(previous.Window, window)
                             ? previous.Id
                             : NewId();
                     handles.Add(windowId, window);
+                    string title = ProtocolStringLimits.Limit(window.Title, AppsProtocol.MaximumWindowTitleLength);
+                    string applicationName = ProtocolStringLimits.Limit(window.ApplicationName, AppsProtocol.MaximumApplicationNameLength);
+                    if (6 * (title.Length + applicationName.Length) > labelBudget &&
+                        JsonEncodedText.Encode(title).EncodedUtf8Bytes.Length + JsonEncodedText.Encode(applicationName).EncodedUtf8Bytes.Length > labelBudget)
+                    {
+                        applicationName = ProtocolStringLimits.Limit(applicationName, labelBudget / 18);
+                        title = ProtocolStringLimits.Limit(title, labelBudget / 6 - applicationName.Length);
+                    }
                     entries.Add(new
                     {
                         windowId,
-                        title = ProtocolStringLimits.Limit(window.Title, AppsProtocol.MaximumWindowTitleLength),
-                        applicationName = ProtocolStringLimits.Limit(
-                            window.ApplicationName,
-                            AppsProtocol.MaximumApplicationNameLength),
+                        title,
+                        applicationName,
                         active = window.Active,
                         minimized = window.Minimized,
                         maximizeSupported = window.MaximizeSupported,

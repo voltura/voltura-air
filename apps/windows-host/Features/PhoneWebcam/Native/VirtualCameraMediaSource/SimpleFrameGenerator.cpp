@@ -6,7 +6,12 @@
 
 namespace
 {
+#ifdef VOLTURA_AIR_ISOLATED_CAMERA_TEST
+    // An unregistered test source must never attach to a running user's pipe.
+    constexpr wchar_t PipePath[] = L"";
+#else
     constexpr wchar_t PipePath[] = L"\\\\.\\pipe\\VolturaAirWebcam-v1";
+#endif
     constexpr wchar_t OwnerKey[] = L"SOFTWARE\\Classes\\CLSID\\{50AAB70E-38BA-403E-A55B-58F2BCABE4FB}";
     constexpr DWORD ProtocolVersion = 1;
     constexpr DWORD Nv12Format = 1;
@@ -194,6 +199,8 @@ bool SimpleFrameGenerator::ReadFrame(HANDLE pipe)
     {
         std::lock_guard guard(m_frameLock);
         m_latestFrame.swap(m_readFrame);
+        if (!m_hasFrame) m_cadence = {};
+        m_cadence.Arrive(MFGetSystemTime());
         m_hasFrame = true;
         m_latestSequence = sequence;
     }
@@ -271,6 +278,12 @@ bool SimpleFrameGenerator::CompleteIo(HANDLE pipe, OVERLAPPED& operation, BOOL c
         }
     }
     return GetOverlappedResult(pipe, &operation, &transferred, FALSE) != FALSE;
+}
+
+LONGLONG SimpleFrameGenerator::NextSampleInterval(bool restart)
+{
+    std::lock_guard guard(m_frameLock);
+    return m_hasFrame ? m_cadence.NextInterval(MFGetSystemTime(), restart) : CameraFrameCadence::Duration;
 }
 
 bool SimpleFrameGenerator::CopyLatestFrame(BYTE* buffer, LONG pitch)

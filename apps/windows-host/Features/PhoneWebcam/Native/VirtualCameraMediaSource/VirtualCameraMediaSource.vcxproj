@@ -29,10 +29,10 @@
     <Link><ModuleDefinitionFile>VirtualCameraMediaSource.def</ModuleDefinitionFile><AdditionalDependencies>advapi32.lib;onecoreuap.lib;ucrt.lib;%(AdditionalDependencies)</AdditionalDependencies><IgnoreSpecificDefaultLibraries>libucrt.lib;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="dllmain.cpp" /><ClCompile Include="EventHandler.cpp" /><ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile><ClCompile Include="SimpleFrameGenerator.cpp" /><ClCompile Include="SimpleMediaSource.cpp" /><ClCompile Include="SimpleMediaStream.cpp" /><ClCompile Include="VirtualCameraMediaSourceActivate.cpp" /><ClCompile Include="winrtCommon.cpp" />
+    <ClCompile Include="dllmain.cpp" /><ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile><ClCompile Include="SimpleFrameGenerator.cpp" /><ClCompile Include="SimpleMediaSource.cpp" /><ClCompile Include="SimpleMediaStream.cpp" /><ClCompile Include="VirtualCameraMediaSourceActivate.cpp" /><ClCompile Include="winrtCommon.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="EventHandler.h" /><ClInclude Include="pch.h" /><ClInclude Include="SimpleFrameGenerator.h" /><ClInclude Include="SimpleMediaSource.h" /><ClInclude Include="SimpleMediaStream.h" /><ClInclude Include="VirtualCameraMediaSource.h" /><ClInclude Include="VirtualCameraMediaSourceActivate.h" />
+    <ClInclude Include="pch.h" /><ClInclude Include="CameraFrameCadence.h" /><ClInclude Include="SimpleFrameGenerator.h" /><ClInclude Include="SimpleMediaSource.h" /><ClInclude Include="SimpleMediaStream.h" /><ClInclude Include="VirtualCameraMediaSource.h" /><ClInclude Include="VirtualCameraMediaSourceActivate.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="VirtualCameraMediaSource.def" />

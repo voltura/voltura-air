@@ -22,14 +22,27 @@ export interface ScreenViewQualityResult {
   };
 }
 
+export function preferLowDelayVideo(receiver: Partial<Pick<RTCRtpReceiver, "jitterBufferTarget">> | undefined) {
+  if (receiver && "jitterBufferTarget" in receiver) {
+    try {
+      receiver.jitterBufferTarget = 0;
+    } catch {
+      // Some engines expose the hint but reject changes. Keep normal playback.
+    }
+  }
+}
+
 export function startScreenViewQualityMonitor(
   peer: Pick<
     RTCPeerConnection,
     "connectionState" | "getStats" | "addEventListener" | "removeEventListener"
   >,
   onReport: (report: RTCStatsReport) => void,
-  intervalMilliseconds = 2_000,
+  waitingForVideo?: () => boolean,
 ): () => void {
+  // A large first picture can still be in flight when the next few arrive.
+  // Limit startup polling to two seconds, even if the browser lacks counters.
+  let startupSamples = 8;
   let canceled = false;
   let sampling = false;
   let generation = 0;
@@ -38,6 +51,8 @@ export function startScreenViewQualityMonitor(
     if (canceled || sampling || timeout !== undefined || peer.connectionState !== "connected") {
       return;
     }
+    const starting = startupSamples > 0 && waitingForVideo?.();
+    startupSamples = starting ? startupSamples - 1 : 0;
     timeout = window.setTimeout(async () => {
       timeout = undefined;
       sampling = true;
@@ -53,7 +68,7 @@ export function startScreenViewQualityMonitor(
         sampling = false;
         schedule();
       }
-    }, intervalMilliseconds);
+    }, starting ? 250 : 2_000);
   };
   const onConnectionStateChange = () => {
     generation += 1;
@@ -130,7 +145,8 @@ export function screenViewQualityFromStats(
     parts.push(`${bitrateMbps.toFixed(2)} Mbps`);
   }
   const text = parts.filter(Boolean).join(" · ");
-  if (!text) {
+  // Keep the first real packet count as a baseline before dimensions exist.
+  if (!text && !((bytesReceived ?? 0) > 0 && framesDecoded === 0)) {
     return null;
   }
   const sample: ScreenViewQualitySample = {

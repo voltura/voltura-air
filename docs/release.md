@@ -182,17 +182,20 @@ artifacts/publish/VolturaAir-Setup-<version>-win-x64.exe
 artifacts/publish/VolturaAir-Setup-<version>-win-x64-full.exe
 ```
 
-Every Windows artifact includes `datachannel.dll` beside the host executable,
+Every Windows artifact includes `datachannel.dll`, `opus.dll`, and one copy of
+`WebView2Loader.dll` beside the host executable,
 the PWA's `third-party-notices.txt`, and the complete native and managed runtime
 notices under `ThirdPartyNotices`. The self-contained ZIP/full installer also
 includes the .NET redistribution license and third-party notices copied from
-the exact SDK used to build it. Packaging validation must reject an artifact
+the exact SDK used to build it. Native WPF libraries ship beside the full host
+so the runtime does not extract them on first launch. Packaging validation must reject an artifact
 that omits any required notice. The component inventory, source links, and
 native build provenance are owned by `THIRD-PARTY-NOTICES.md` and
 `ThirdPartyNotices/libdatachannel/SOURCE.txt`; update both whenever the native
-binary, its source, or a production dependency changes. Rebuild the native DLL
-only with `scripts/build-libdatachannel.ps1`, then review its ABI/dependencies,
-run Screen-view tests, and update the recorded hash before packaging.
+binary, its source, or a production dependency changes. Rebuild each DLL using
+its pinned script, `scripts/build-libdatachannel.ps1` or `scripts/build-libopus.ps1`.
+Review the ABI and dependencies, run Screen-view and Phone webcam audio tests,
+and update the affected hash and notices before packaging.
 
 For explicit script options:
 

@@ -106,6 +106,49 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
         }
     }
 
+    [Theory]
+    [InlineData(ModeRotation.Identity)]
+    [InlineData(ModeRotation.Rotate90)]
+    public void DownscalingPreservesThinLinesAcrossSizeChanges(ModeRotation rotation)
+    {
+        Assert.SkipWhen(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VOLTURA_SCREEN_PROBE_DIRECTORY")),
+            "Set VOLTURA_SCREEN_PROBE_DIRECTORY for the isolated hardware probe.");
+        using IDXGIFactory1 factory = CreateDXGIFactory1<IDXGIFactory1>();
+        factory.EnumAdapters1(0, out IDXGIAdapter1 adapter).CheckError();
+        using (adapter)
+        {
+            D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
+                [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device device, out ID3D11DeviceContext context).CheckError();
+            using (device)
+            using (context)
+            using (var converter = new D3D11DesktopFrameConverter(device, context, rotation))
+            {
+                const int width = 384, height = 216;
+                uint[] lines = new uint[width * height];
+                for (int i = 0; i < lines.Length; i++)
+                    lines[i] = i % 4 == 0 ? 0x00ffffff : 0xff000000;
+                using ID3D11Texture2D source = device.CreateTexture2D<uint>(lines, Format.B8G8R8A8_UNorm,
+                    width, height, 1, 1, BindFlags.ShaderResource);
+                converter.CopyDesktopFrame(source);
+                Check(384, 216, [235, 16, 16, 16]);
+                Check(288, 162, [180, 16, 16]); // One white pixel covers 3/4 of the first output pixel.
+                Check(192, 108, [126, 16]);
+                Check(128, 72, [89, 89, 89, 16]);
+                Check(96, 54, [71]);
+                Check(384, 216, [235, 16, 16, 16]);
+
+                void Check(int w, int h, int[] expected)
+                {
+                    bool rotated = rotation == ModeRotation.Rotate90;
+                    var frame = converter.RenderLatestNv12(rotated ? h : w, rotated ? w : h)!;
+                    byte[] nv12 = ReadNv12(device, context, frame);
+                    for (int x = 0; x < w; x++)
+                        Assert.InRange((int)nv12[rotated ? x * h : x], expected[x % expected.Length] - 1, expected[x % expected.Length] + 1);
+                }
+            }
+        }
+    }
+
     // Opt-in: exercises the real local GPU, never a TCP server or a desktop capture.
     [Fact]
     public void SyntheticColorAndEncoderProbe()
@@ -139,6 +182,23 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
                     int offset = width * height + height / 4 * width + ((2 * i + 1) * width / (2 * colors.Length) & ~1);
                     return new[] { (int)converted[offset], (int)converted[offset + 1] };
                 }).ToArray();
+                // Each new rate must start a stream a fresh browser decoder can join.
+                using (var session = new ScreenViewEncoderSession(device))
+                {
+                    foreach (int rate in new[] { 30, 60, 30, 15, 30 })
+                    {
+                        session.Configure(width, height, rate, bitrate * rate / fps, false);
+                        var group = new List<byte[]>();
+                        for (int i = 0; i < 6; i++)
+                        {
+                            using var frame = session.Encode(nv12);
+                            if (i == 0) Assert.True(frame.IsKeyFrame);
+                            Assert.Equal(rate, frame.FramesPerSecond);
+                            group.Add(frame.Bytes.ToArray());
+                        }
+                        VerifyDecodedFrames(group, ySamples);
+                    }
+                }
                 using var encoder = new ScreenViewHardwareH264Encoder(device, width, height, fps, bitrate);
                 using var output = File.Create(Path.Combine(destination!, "stream.h264"));
                 var durations = new List<double>();
@@ -157,19 +217,19 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
                         nv12 = converter.RenderNv12(source, width, height);
                     }
                     long started = Stopwatch.GetTimestamp();
-                    ScreenViewEncodedFrame frame = encoder.Encode(nv12);
+                    using ScreenViewEncodedFrame frame = encoder.Encode(nv12);
                     durations.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                     sizes.Add(frame.Bytes.Length);
                     if (frame.IsKeyFrame) keyframes.Add(frameIndex);
                     output.Write(frame.Bytes);
-                    encodedFrames.Add(frame.Bytes);
+                    encodedFrames.Add(frame.Bytes.ToArray());
                 }
                 bool keyframeControl = encoder.TryRequestKeyFrame();
-                ScreenViewEncodedFrame requested = encoder.Encode(nv12);
+                using ScreenViewEncodedFrame requested = encoder.Encode(nv12);
                 if (keyframeControl) Assert.True(requested.IsKeyFrame);
                 bool bitrateControl = encoder.TrySetBitrate(bitrate / 2);
-                ScreenViewEncodedFrame updated = encoder.Encode(nv12);
-                Assert.NotEmpty(updated.Bytes);
+                using ScreenViewEncodedFrame updated = encoder.Encode(nv12);
+                Assert.False(updated.Bytes.IsEmpty);
                 var tuning = new List<object>();
                 foreach (bool enabled in new[] { false, true, false, true })
                 {
@@ -179,7 +239,7 @@ public sealed class ScreenViewGpuTests : IsolatedHostSettingsTest
                     for (int i = 0; i < 45; i++)
                     {
                         long started = Stopwatch.GetTimestamp();
-                        ScreenViewEncodedFrame frame = candidate.Encode(nv12);
+                        using ScreenViewEncodedFrame frame = candidate.Encode(nv12);
                         if (i >= 5) times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                         bytes += frame.Bytes.Length;
                     }

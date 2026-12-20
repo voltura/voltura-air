@@ -263,6 +263,33 @@ public sealed class PairingManagerTests
     }
 
     [Fact]
+    public void ControllerProfileCombinesOneDeviceRevisionAndNeverGrantsAccessToAnUnknownDevice()
+    {
+        using var store = new TempPairingStore();
+        using var key = new PairingTestKey();
+        var manager = new PairingManager(store.Store);
+        var unknown = manager.GetControllerProfile("client-a");
+        Assert.False(unknown.IsMyDevice);
+        Assert.False(unknown.HasCurrentHostIdentity);
+        Assert.False(unknown.Permissions.AllowRemoteInput);
+
+        manager.AcceptPairing("client-a", "Phone", manager.CreatePairingToken(), reconnectPublicKey: key.PublicKey);
+        Assert.True(manager.SetDeviceAccentColorOverride("client-a", "#5FC8B4"));
+        var first = manager.GetControllerProfile("client-a");
+        Assert.Equal(manager.HasCurrentHostIdentity("client-a"), first.HasCurrentHostIdentity);
+        Assert.Equal(manager.GetEffectivePermissions("client-a", AppPermissionSettings.Load()), first.Permissions);
+        Assert.True(manager.SetDeviceAccentColorOverride("client-a", null));
+        Assert.True(manager.SetDeviceScreenSoundQualityOverride("client-a", ScreenViewSoundQuality.Low));
+        var second = manager.GetControllerProfile("client-a");
+        Assert.Equal("#5FC8B4", first.AccentColor);
+        Assert.True(first.AccentColorOverridden);
+        Assert.False(first.ScreenSoundQualityOverridden);
+        Assert.False(second.AccentColorOverridden);
+        Assert.True(second.ScreenSoundQualityOverridden);
+        Assert.Equal(ScreenViewSoundQuality.Low, second.ScreenSoundQuality);
+    }
+
+    [Fact]
     public void DeviceModeButtonOverrideWinsOverTheGlobalDefaultAndPersists()
     {
         using var store = new TempPairingStore();

@@ -38,29 +38,38 @@ public sealed class HostUiInputGuardTests
     }
 
     [Theory]
-    [InlineData("""{ "key": "ArrowDown", "modifiers": ["Win"] }""", true)]
-    [InlineData("""{ "key": "arrowdown", "modifiers": ["win"] }""", true)]
-    [InlineData("""{ "key": "ArrowDown", "modifiers": ["Win", "Shift"] }""", false)]
-    [InlineData("""{ "key": "ArrowDown", "modifiers": ["Control"] }""", false)]
-    [InlineData("""{ "key": "D", "modifiers": ["Win"] }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "ArrowDown", "modifiers": ["Win"] }""", true)]
+    [InlineData("""{ "type": "keyboard.special", "key": "arrowdown", "modifiers": ["win"] }""", true)]
+    [InlineData("""{ "type": "keyboard.special", "key": "ArrowDown", "modifiers": ["Win", "Shift"] }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "ArrowDown", "modifiers": ["Control"] }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "D", "modifiers": ["Win"] }""", false)]
     public void MinimizeWindowShortcutRequiresOnlyWinArrowDown(string json, bool expected)
     {
         using var document = JsonDocument.Parse(json);
 
-        Assert.Equal(expected, HostUiInputGuard.IsMinimizeWindowShortcut(document.RootElement));
+        Assert.True(ClientMessageValidator.TryDecodeInputMessage(document.RootElement, "keyboard.special", out var command));
+        Assert.Equal(expected, HostUiInputGuard.IsMinimizeWindowShortcut(command));
     }
 
     [Theory]
-    [InlineData("""{ "key": "D", "modifiers": ["Win"] }""", true)]
-    [InlineData("""{ "key": "d", "modifiers": ["win"] }""", true)]
-    [InlineData("""{ "key": "D", "modifiers": ["Win", "Shift"] }""", false)]
-    [InlineData("""{ "key": "D", "modifiers": [] }""", false)]
-    [InlineData("""{ "key": "ArrowDown", "modifiers": ["Win"] }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "D", "modifiers": ["Win"] }""", true)]
+    [InlineData("""{ "type": "keyboard.special", "key": "d", "modifiers": ["win"] }""", true)]
+    [InlineData("""{ "type": "keyboard.special", "key": "D", "modifiers": ["Win", "Shift"] }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "D" }""", false)]
+    [InlineData("""{ "type": "keyboard.special", "key": "ArrowDown", "modifiers": ["Win"] }""", false)]
     public void ShowDesktopShortcutRequiresOnlyWinD(string json, bool expected)
     {
         using var document = JsonDocument.Parse(json);
 
-        Assert.Equal(expected, HostUiInputGuard.IsShowDesktopShortcut(document.RootElement));
+        Assert.True(ClientMessageValidator.TryDecodeInputMessage(document.RootElement, "keyboard.special", out var command));
+        Assert.Equal(expected, HostUiInputGuard.IsShowDesktopShortcut(command));
     }
 
+    [Fact]
+    public void ShortcutDetectionRejectsUnrelatedCommandsEvenWithMatchingKeyData()
+    {
+        var command = new ValidatedInputCommand(InputCommandKind.KeyboardText, null, Key: "D", ModifierValues: ["Win"]);
+        Assert.False(HostUiInputGuard.IsShowDesktopShortcut(command));
+        Assert.False(HostUiInputGuard.IsMinimizeWindowShortcut(command with { Key = "ArrowDown" }));
+    }
 }

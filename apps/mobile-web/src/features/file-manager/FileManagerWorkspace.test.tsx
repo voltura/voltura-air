@@ -13,9 +13,12 @@ vi.mock("./FileTransferMenu", () => ({
   FileTransferMenu: ({
     onUploadCompleted,
   }: {
-    onUploadCompleted: (panel: "left", name: string) => void;
+    onUploadCompleted: (panel: "left", name: string, revision: string) => void;
   }) => (
-    <button type="button" onClick={() => onUploadCompleted("left", "file-201.txt")}>
+    <button
+      type="button"
+      onClick={() => onUploadCompleted("left", "file-201.txt", "left-revision")}
+    >
       Complete test upload
     </button>
   ),
@@ -474,6 +477,9 @@ describe("FileManagerWorkspace pagination and selection", () => {
       }),
     );
 
+    const previousCount = sent.length;
+    fireEvent.click(screen.getByRole("button", { name: "Complete test upload" }));
+    expect(sent).toHaveLength(previousCount);
     expect(screen.queryByRole("button", { name: "file-0.txt" })).toBeNull();
     expect(
       screen.getByRole<HTMLInputElement>("checkbox", { name: "Select file-201.txt" }).checked,
@@ -798,6 +804,24 @@ describe("FileManagerWorkspace pagination and selection", () => {
     expect(
       sent.some((message) => message.type === "file.refresh" && message.panel === "left"),
     ).toBe(false);
+
+    const refresh = sent.find(
+      (message) => message.type === "file.refresh" && message.panel === "right",
+    );
+    if (refresh?.type !== "file.refresh") {
+      throw new Error("Expected a destination refresh.");
+    }
+    act(() =>
+      publishFileManagerResult({
+        type: "file.refresh.result",
+        operationId: refresh.operationId,
+        succeeded: true,
+        message: "Folder refreshed.",
+        page: page("right", entries(0, 100), "more"),
+      }),
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Copy failed.");
+    expect(sent.at(-1)?.type).toBe("file.refresh");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     const completedRequest = [...sent]

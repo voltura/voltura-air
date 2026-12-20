@@ -198,11 +198,6 @@ export async function removeDeviceFile(
   }
 }
 
-export async function sweepDeviceFileStorage(): Promise<void> {
-  const { ownerId } = await resolveDeviceFileStorageOwner();
-  await sweepDeviceFileStorageOwner(ownerId);
-}
-
 async function sweepDeviceFileStorageOwner(ownerId: string): Promise<void> {
   try {
     const root = await navigator.storage.getDirectory();

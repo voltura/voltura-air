@@ -22,10 +22,14 @@ internal sealed record RelayTurnConfiguration(
     long? WarningBytes = null,
     long? CutoffBytes = null)
 {
+    internal const int DataSaverBitrate = 2_000_000;
+    internal const int StandardBitrate = 4_000_000;
+    internal const int HighBitrate = 8_000_000;
+
     public int MaximumBitrate => EffectiveQuality switch
     {
-        RelayScreenQuality.DataSaver => 2_000_000,
-        RelayScreenQuality.High => 8_000_000,
-        _ => 4_000_000
+        RelayScreenQuality.DataSaver => DataSaverBitrate,
+        RelayScreenQuality.High => HighBitrate,
+        _ => StandardBitrate
     };
 }

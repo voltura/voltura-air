@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
 using System.Windows.Threading;
 
 namespace VolturaAir.Host;
@@ -25,37 +24,8 @@ internal static partial class HostUiInputGuard
     private static int _windowChromeCommandQueued;
     private static int _showDesktopInProgress;
 
-    public static bool ShouldBlockClientInput(string? messageType, JsonElement message)
-    {
-        return ShouldBlockClientInput(messageType, message, out _);
-    }
-
-    public static bool ShouldBlockTextTransfer()
-    {
-        return ShouldBlockTextTransfer(AppClientControlSettings.IsEnabled());
-    }
-
     internal static bool ShouldBlockTextTransfer(bool allowHostApplicationControl) =>
         !allowHostApplicationControl && IsForegroundVolturaHostWindow();
-
-    public static bool ShouldBlockClientInput(string? messageType, JsonElement message, out bool protectedCommandExecuted)
-    {
-        if (messageType is null || !ClientMessageValidator.TryDecodeInputMessage(message, messageType, out var command))
-        {
-            protectedCommandExecuted = false;
-            return false;
-        }
-
-        return ShouldBlockClientInput(command, out protectedCommandExecuted);
-    }
-
-    internal static bool ShouldBlockClientInput(ValidatedInputCommand command, out bool protectedCommandExecuted)
-    {
-        return ShouldBlockClientInput(
-            command,
-            AppClientControlSettings.IsEnabled(),
-            out protectedCommandExecuted);
-    }
 
     internal static bool ShouldBlockClientInput(
         ValidatedInputCommand command,
@@ -165,37 +135,11 @@ internal static partial class HostUiInputGuard
         }
     }
 
-    internal static bool IsMinimizeWindowShortcut(JsonElement message)
-    {
-        if (!message.TryGetProperty("key", out var keyProperty) ||
-            !string.Equals(keyProperty.GetString(), "ArrowDown", StringComparison.OrdinalIgnoreCase) ||
-            !message.TryGetProperty("modifiers", out var modifiers) ||
-            modifiers.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        return HasOnlyWinModifier(modifiers);
-    }
-
     internal static bool IsMinimizeWindowShortcut(ValidatedInputCommand command)
     {
         return command.Kind == InputCommandKind.KeyboardSpecial &&
             string.Equals(command.Key, "ArrowDown", StringComparison.OrdinalIgnoreCase) &&
             HasOnlyWinModifier(command.Modifiers);
-    }
-
-    internal static bool IsShowDesktopShortcut(JsonElement message)
-    {
-        if (!message.TryGetProperty("key", out var keyProperty) ||
-            !string.Equals(keyProperty.GetString(), "D", StringComparison.OrdinalIgnoreCase) ||
-            !message.TryGetProperty("modifiers", out var modifiers) ||
-            modifiers.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        return HasOnlyWinModifier(modifiers);
     }
 
     internal static bool IsShowDesktopShortcut(ValidatedInputCommand command)
@@ -240,14 +184,6 @@ internal static partial class HostUiInputGuard
         var length = GetClassName(foreground, name, capacity);
         return new ReadOnlySpan<char>(name, Math.Max(0, length)).SequenceEqual("WorkerW".AsSpan()) &&
             FindWindowEx(foreground, 0, "SHELLDLL_DefView", null) != 0;
-    }
-
-    private static bool HasOnlyWinModifier(JsonElement modifiers)
-    {
-        using var enumerator = modifiers.EnumerateArray();
-        return enumerator.MoveNext() &&
-            string.Equals(enumerator.Current.GetString(), "Win", StringComparison.OrdinalIgnoreCase) &&
-            !enumerator.MoveNext();
     }
 
     private static bool HasOnlyWinModifier(IReadOnlyList<string> modifiers)

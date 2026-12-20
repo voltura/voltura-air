@@ -2,14 +2,20 @@ using System.Buffers.Binary;
 
 namespace VolturaAir.Host.Features.PhoneWebcam;
 
+// Completed bytes belong to the assembler until the next Push. The peer
+// lends them only to the synchronous receiver under the same packet lock.
 internal readonly record struct H264DepacketizeResult(
-    byte[]? AccessUnit, bool RequestKeyFrame, uint? RtpTimestamp = null, bool Discontinuity = false);
+    ReadOnlyMemory<byte>? AccessUnit, bool RequestKeyFrame, uint? RtpTimestamp = null, bool Discontinuity = false);
 
-internal sealed class H264RtpDepacketizer : IDisposable
+internal sealed class H264RtpDepacketizer
 {
     internal const int MaximumAccessUnitBytes = 8 * 1024 * 1024;
-    private readonly MemoryStream _accessUnit = new();
+    private const int MaximumEarlyPayloadBytes = 2048;
+    private byte[] _accessUnit = [];
+    private int _length;
     private ushort? _expectedSequence;
+    private RtpPacketHeader? _earlyFragment;
+    private byte[]? _earlyPayload;
     private uint? _timestamp;
     private byte? _fragmentNalHeader;
     private int _fragmentBodyStart;
@@ -17,20 +23,61 @@ internal sealed class H264RtpDepacketizer : IDisposable
     private uint? _discardTimestamp;
     private bool _decoderDiscontinuity;
 
-    internal H264DepacketizeResult Push(ReadOnlySpan<byte> packet)
+    internal H264DepacketizeResult Push(ReadOnlySpan<byte> packet) => Push(packet, out _);
+
+    internal H264DepacketizeResult Push(ReadOnlySpan<byte> packet, out RtpPacketHeader header)
     {
-        if (!RtpPacket.TryRead(packet, out RtpPacketHeader header))
+        if (!RtpPacket.TryRead(packet, out header))
         {
+            _earlyFragment = null;
             _expectedSequence = null;
             return Reject(null);
         }
 
         int offset = RtpPacket.SequenceOffset(header.Sequence, _expectedSequence);
         if (RtpPacket.IsLate(offset)) return default;
+        ReadOnlySpan<byte> payload = packet.Slice(header.PayloadOffset, header.PayloadLength);
+        if (_earlyFragment is { } early)
+        {
+            if (header.Sequence == early.Sequence) return default;
+            _earlyFragment = null;
+            if (offset == 0 && !header.Marker && header.Timestamp == early.Timestamp)
+            {
+                PushOrdered(header, payload, 0);
+                return PushOrdered(early, _earlyPayload.AsSpan(0, early.PayloadLength), 0);
+            }
+
+            // The gap persisted. Drop the incomplete picture but allow a new
+            // picture immediately after the saved marker to reach the decoder.
+            Reject(early.Timestamp, early.Marker);
+            if (offset == 0)
+            {
+                _expectedSequence = unchecked((ushort)(early.Sequence + 1));
+                return new(null, true);
+            }
+            return PushOrdered(header, payload, offset - 2) with { RequestKeyFrame = true };
+        }
+
+        // The second FU-A fragment can arrive before the first. Hold only one
+        // continuation and let ordered assembly validate the matching start.
+        if (offset == 1 && !_discardUntilMarker && (_timestamp is null || header.Timestamp == _timestamp) &&
+            payload.Length is >= 2 and <= MaximumEarlyPayloadBytes && (payload[0] & 0x9f) == 28 &&
+            (payload[1] & 0x80) == 0 && (payload[1] & 0x1f) is >= 1 and <= 23 &&
+            (_fragmentNalHeader is null || ((payload[0] & 0x60) | (payload[1] & 0x1f)) == _fragmentNalHeader))
+        {
+            _earlyPayload ??= new byte[MaximumEarlyPayloadBytes];
+            payload.CopyTo(_earlyPayload);
+            _earlyFragment = header;
+            return default;
+        }
+        return PushOrdered(header, payload, offset);
+    }
+
+    private H264DepacketizeResult PushOrdered(RtpPacketHeader header, ReadOnlySpan<byte> payload, int offset)
+    {
         _expectedSequence = unchecked((ushort)(header.Sequence + 1));
         uint timestamp = header.Timestamp;
         bool marker = header.Marker;
-        ReadOnlySpan<byte> payload = packet.Slice(header.PayloadOffset, header.PayloadLength);
         // Padding carries no video. Its timestamp establishes a boundary only
         // when it agrees with the damaged access unit we had already identified.
         if (payload.IsEmpty)
@@ -58,27 +105,12 @@ internal sealed class H264RtpDepacketizer : IDisposable
 
         if ((payload[0] & 0x80) != 0) return Reject(timestamp, marker);
         int nalType = payload[0] & 0x1f;
-        if (marker && _accessUnit.Length == 0 && nalType is >= 1 and <= 23 &&
-            payload.Length <= MaximumAccessUnitBytes - 4)
-        {
-            // A complete single NAL only needs one copy from the native packet.
-            byte[] single = GC.AllocateUninitializedArray<byte>(4 + payload.Length);
-            BinaryPrimitives.WriteUInt32BigEndian(single, 1);
-            payload.CopyTo(single.AsSpan(4));
-            return Complete(single, loss, timestamp);
-        }
-
         if (!AppendPayload(payload, nalType)) return Reject(timestamp, marker);
         if (!marker) return new H264DepacketizeResult(null, loss);
-        if (_fragmentNalHeader.HasValue || _accessUnit.Length == 0) return Reject(timestamp, marker);
+        if (_fragmentNalHeader.HasValue || _length == 0) return Reject(timestamp, marker);
 
-        return Complete(_accessUnit.ToArray(), loss, timestamp);
-    }
-
-    private H264DepacketizeResult Complete(byte[] completed, bool loss, uint timestamp)
-    {
+        var result = new H264DepacketizeResult(_accessUnit.AsMemory(0, _length), loss, timestamp, _decoderDiscontinuity);
         ResetAccessUnit();
-        var result = new H264DepacketizeResult(completed, loss, timestamp, _decoderDiscontinuity);
         _decoderDiscontinuity = false;
         return result;
     }
@@ -121,7 +153,7 @@ internal sealed class H264RtpDepacketizer : IDisposable
             if (_fragmentNalHeader.HasValue) return false;
             _fragmentNalHeader = nalHeader;
             if (!AppendStartCode() || !AppendBytes([nalHeader])) return false;
-            _fragmentBodyStart = (int)_accessUnit.Length;
+            _fragmentBodyStart = _length;
         }
         else if (_fragmentNalHeader != nalHeader)
         {
@@ -130,7 +162,7 @@ internal sealed class H264RtpDepacketizer : IDisposable
         if (!AppendBytes(payload[2..])) return false;
         if (end)
         {
-            if (_accessUnit.Length == _fragmentBodyStart) return false;
+            if (_length == _fragmentBodyStart) return false;
             _fragmentNalHeader = null;
         }
         return true;
@@ -141,16 +173,15 @@ internal sealed class H264RtpDepacketizer : IDisposable
 
     private bool AppendBytes(ReadOnlySpan<byte> value)
     {
-        int length = (int)_accessUnit.Length;
-        if (value.Length > MaximumAccessUnitBytes - length) return false;
-        int required = length + value.Length;
-        if (required > _accessUnit.Capacity)
+        if (value.Length > MaximumAccessUnitBytes - _length) return false;
+        int required = _length + value.Length;
+        if (required > _accessUnit.Length)
         {
-            // MemoryStream's automatic doubling may allocate beyond the access-unit limit.
-            int nextCapacity = Math.Max(required, Math.Max(256, _accessUnit.Capacity * 2));
-            _accessUnit.Capacity = Math.Min(MaximumAccessUnitBytes, nextCapacity);
+            int capacity = Math.Max(required, Math.Max(2048, _accessUnit.Length * 2));
+            Array.Resize(ref _accessUnit, Math.Min(MaximumAccessUnitBytes, capacity));
         }
-        _accessUnit.Write(value);
+        value.CopyTo(_accessUnit.AsSpan(_length));
+        _length = required;
         return true;
     }
 
@@ -167,11 +198,8 @@ internal sealed class H264RtpDepacketizer : IDisposable
 
     private void ResetAccessUnit()
     {
-        _accessUnit.SetLength(0);
+        _length = 0;
         _timestamp = null;
         _fragmentNalHeader = null;
     }
-
-    public void Dispose() => _accessUnit.Dispose();
-
 }

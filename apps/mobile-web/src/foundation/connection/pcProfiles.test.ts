@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  addPcProfile,
   createPcProfile,
   forgetPcProfile,
   normalizePcProfile,
@@ -110,7 +109,7 @@ describe("pcProfiles", () => {
   });
 
   it("adds a manually entered PC profile", () => {
-    const profiles = addPcProfile([], "http://192.168.1.50:51395");
+    const profiles = upsertPcProfile([], createPcProfile("http://192.168.1.50:51395"));
 
     expect(profiles).toHaveLength(1);
     expect(profiles.at(0)!.id).toBe("http://192.168.1.50:51395");

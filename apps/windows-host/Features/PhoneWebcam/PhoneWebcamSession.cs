@@ -43,11 +43,10 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
     private static readonly TimeSpan SignalingLifetime = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan MicrophoneRetirementWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TransportOpenLifetime = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan VideoCheckInterval = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan VideoKeyFrameThreshold = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan VideoCheckInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan VideoKeyFrameRetryInterval = TimeSpan.FromSeconds(2);
     // Allow the phone's 10-second capture and 5-second sender update deadlines to finish.
     private static readonly TimeSpan VideoIdleLimit = TimeSpan.FromSeconds(18);
-    private const int DirectMaximumBitrate = 12_000_000;
     private readonly Lock _gate = new();
     private readonly PairingManager _pairingManager;
     private readonly HostStatusPayloadFactory _statusFactory;
@@ -203,7 +202,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 relay?.UsageBytes,
                 relay?.CheckedAt,
                 ToWireRelayQuality(relay?.EffectiveQuality),
-                relay?.MaximumBitrate ?? DirectMaximumBitrate,
+                relay?.MaximumBitrate ?? PhoneWebcamReceiveRate.DirectMaximumBitrate,
                 pending.Generation);
         }
         catch (Exception exception) when (exception is OperationCanceledException or TimeoutException or InvalidOperationException or
@@ -428,6 +427,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         }
 
         long openedAt = _timeProvider.GetTimestamp();
+        long? lastRequest = null;
         using var timer = new PeriodicTimer(VideoCheckInterval, _timeProvider);
         try
         {
@@ -439,8 +439,10 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 {
                     await StopSpecificAsync(active, "decoder-failed", lastFrame).ConfigureAwait(false);
                 }
-                else if (idle >= VideoKeyFrameThreshold && !retired.IsCancellationRequested)
+                else if (idle >= VideoCheckInterval && !retired.IsCancellationRequested &&
+                    (lastRequest is null || _timeProvider.GetElapsedTime(lastRequest.Value) >= VideoKeyFrameRetryInterval))
                 {
+                    lastRequest = _timeProvider.GetTimestamp();
                     active.RequestKeyFrame();
                 }
             }
@@ -704,7 +706,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         {
             if (_active is { } active && active.Generation == generation)
             {
-                active.NoteVideoPublished(_timeProvider.GetTimestamp());
+                if (!frame.IsRepeatedRecoveryFrame) active.NoteVideoPublished(_timeProvider.GetTimestamp());
                 _feature.Publish(frame);
                 return;
             }
@@ -935,7 +937,11 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
 
         internal void StartAudioPipeline() => _audioPipeline?.Start();
         internal void NoteVideoPublished(long timestamp) => Volatile.Write(ref _lastVideoTimestamp, timestamp);
-        internal void RequestKeyFrame() => _peer.RequestKeyFrame();
+        internal void RequestKeyFrame()
+        {
+            Pipeline.ExpectRecoveryFrame();
+            _peer.RequestKeyFrame();
+        }
 
         internal void RecordFailure(string reason) =>
             Interlocked.CompareExchange(ref _failureReason, reason, null);

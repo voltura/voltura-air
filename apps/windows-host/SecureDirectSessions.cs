@@ -124,9 +124,10 @@ internal sealed class SecureDirectSessions
         try
         {
             string offer = await session.Socket.CreateOfferAsync(session.Signaling.Token).ConfigureAwait(false);
-            byte[] offerPayload = JsonSerializer.SerializeToUtf8Bytes(new { type = "secure.offer", sdp = offer }, JsonOptions.Default);
+            byte[] offerPayload = JsonSerializer.SerializeToUtf8Bytes(new { type = "secure.offer", sdp = offer }, JsonOptions.Wire);
             await _sendEnvelope(new RelayEnvelope(RelayEnvelopeKind.Text, session.Id, offerPayload), session.Signaling.Token).ConfigureAwait(false);
             string answer = await session.Answer.Task.WaitAsync(session.Signaling.Token).ConfigureAwait(false);
+            session.Signaling.CancelAfter(Timeout.InfiniteTimeSpan);
             session.Socket.ApplyAnswer(answer);
 
             using var peerTimeout = CancellationTokenSource.CreateLinkedTokenSource(session.Owner.Token);
@@ -203,6 +204,7 @@ internal sealed class SecureDirectSessions
             RateLimitKey = rateLimitKey;
             Owner = CancellationTokenSource.CreateLinkedTokenSource(ownerToken);
             Signaling = CancellationTokenSource.CreateLinkedTokenSource(ownerToken);
+            Signaling.CancelAfter(PeerEstablishmentTimeout);
         }
         internal Guid Id { get; }
         internal SecureDirectWebSocket Socket { get; }

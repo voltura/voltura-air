@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -61,7 +61,7 @@ test(
   },
   () =>
     runNativeTest("phone-webcam-frame-buffer", (output, visualStudio) => {
-      for (const name of ["SimpleFrameGenerator.cpp", "SimpleFrameGenerator.h"]) {
+      for (const name of ["SimpleFrameGenerator.cpp", "SimpleFrameGenerator.h", "CameraFrameCadence.h"]) {
         copyFileSync(path.join(nativeRoot, name), path.join(output, name));
       }
       copyFileSync(
@@ -102,7 +102,7 @@ test(
 );
 
 test(
-  "native webcam activation and failed-start cleanup obey Media Foundation lifecycle",
+  "native webcam activation, sample delivery and cleanup obey Media Foundation lifecycle",
   { skip: process.platform !== "win32", timeout: 120_000 },
   () =>
     runNativeTest("phone-webcam-media-source", (output, visualStudio) => {
@@ -120,8 +120,13 @@ test(
           `/p:OutDir=${path.join(output, "out")}/`,
           `/p:IntDir=${path.join(output, "obj")}/`,
         ],
-        { windowsHide: true, timeout: 90_000 },
+        {
+          env: { ...process.env, CL: "/DVOLTURA_AIR_ISOLATED_CAMERA_TEST" },
+          windowsHide: true,
+          timeout: 90_000,
+        },
       );
+      assert.ok(!readFileSync(dll).includes(Buffer.from("VolturaAirWebcam-v1", "utf16le")));
       copyFileSync(
         path.join(root, "tests", "native", "phone-webcam-media-source.cpp"),
         path.join(output, "media-source.cpp"),
@@ -143,7 +148,7 @@ test(
         windowsHide: true,
         timeout: 20_000,
       });
-      const result = execFileSync(path.join(output, "media-source.exe"), [dll], {
+      const result = execFileSync(path.join(output, "media-source.exe"), [dll, "--isolated-test-mode"], {
         encoding: "utf8",
         windowsHide: true,
         timeout: 10_000,

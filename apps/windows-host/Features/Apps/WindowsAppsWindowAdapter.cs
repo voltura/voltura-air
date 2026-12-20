@@ -164,21 +164,27 @@ internal sealed class WindowsAppsWindowAdapter(
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (window.IdentityToken == nint.Zero ||
-            !TryGetCurrent(window, includeVolturaAir, out _) ||
-            WindowNativeMethods.IsIconic(window.Handle))
+            !TryGetCurrent(window, includeVolturaAir, out var before))
         {
             return new(false, null, 0, 0);
         }
 
-        Size clientSize = AppsWindowNativeMethods.GetClientRect(window.Handle, out var clientBounds)
-            ? new(clientBounds.Right, clientBounds.Bottom)
-            : Size.Empty;
-        Size windowSize = TryGetCaptureBounds(window.Handle, out var bounds) ? bounds.Size : Size.Empty;
-        var capture = AppsWindowPreviewCapture.Capture(window.Handle, windowSize, clientSize, cancellationToken);
+        var capture = before.Minimized
+            ? AppsWindowPreviewCapture.CaptureMinimized(window.Handle, cancellationToken)
+            : CaptureVisible(window.Handle, cancellationToken);
         return capture.Succeeded &&
-            (!TryGetCurrent(window, includeVolturaAir, out var current) || current.Minimized)
+            (!TryGetCurrent(window, includeVolturaAir, out var current) || current.Minimized != before.Minimized)
             ? new(false, null, 0, 0)
             : capture;
+    }
+
+    private static AppsPreviewCaptureResult CaptureVisible(nint handle, CancellationToken cancellationToken)
+    {
+        Size clientSize = AppsWindowNativeMethods.GetClientRect(handle, out var clientBounds)
+            ? new(clientBounds.Right, clientBounds.Bottom)
+            : Size.Empty;
+        Size windowSize = TryGetCaptureBounds(handle, out var bounds) ? bounds.Size : Size.Empty;
+        return AppsWindowPreviewCapture.Capture(handle, windowSize, clientSize, cancellationToken);
     }
 
     internal static bool ShouldIncludeCandidate(
@@ -285,7 +291,7 @@ internal sealed class WindowsAppsWindowAdapter(
             WindowsWindowActivator.IsRequestedForegroundWindow(windowHandle, foreground),
             minimized,
             identityVerified && SupportsMaximize(windowHandle),
-            identityVerified && !minimized,
+            identityVerified,
             isVolturaAir);
         return true;
     }

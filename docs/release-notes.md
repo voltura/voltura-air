@@ -6,6 +6,11 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.6
+
+- **Apps** can now preview minimized windows without restoring them. Windows may
+  show the last image from before the app was minimized.
+
 ## v1.7.5
 
 - **Windows Preferences** now shows the running version under **Application**.

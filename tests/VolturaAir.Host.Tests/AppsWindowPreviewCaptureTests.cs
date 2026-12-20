@@ -12,6 +12,35 @@ public sealed partial class AppsWindowPreviewCaptureTests
     private static readonly Size ClientSize = new(160, 100);
 
     [Fact]
+    public void MinimizedPreviewRequiresInteriorContentBeyondTheWindowFrame()
+    {
+        using var bitmap = new Bitmap(320, 180);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.DimGray);
+        graphics.FillRectangle(Brushes.White, 0, 0, bitmap.Width, 20);
+        Assert.False(AppsWindowPreviewCapture.HasThumbnailContent(bitmap));
+        graphics.FillRectangle(Brushes.Blue, 0, 20, bitmap.Width / 2, 160);
+        Assert.True(AppsWindowPreviewCapture.HasThumbnailContent(bitmap));
+    }
+
+    [Fact]
+    public void InvalidMinimizedSourceDoesNotReturnTheDestinationBackground()
+    {
+        using var scope = HostSettingsRegistry.BeginIsolatedScope();
+        var result = AppsWindowPreviewCapture.CaptureMinimized(0, TestContext.Current.CancellationToken);
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Content);
+    }
+
+    [Fact]
+    public void CancelledMinimizedPreviewDoesNotStartCapture()
+    {
+        using var scope = HostSettingsRegistry.BeginIsolatedScope();
+        var cancelled = new CancellationToken(canceled: true);
+        Assert.Throws<OperationCanceledException>(() => AppsWindowPreviewCapture.CaptureMinimized(0, cancelled));
+    }
+
+    [Fact]
     public void PreviewPreservesRgbPixelsWrittenByGdi()
     {
         var result = AppsWindowPreviewCapture.Capture(nint.Zero, WindowSize, ClientSize,

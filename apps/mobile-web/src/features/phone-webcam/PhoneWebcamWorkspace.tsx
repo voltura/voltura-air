@@ -1588,7 +1588,14 @@ export default function PhoneWebcamWorkspace({
           return;
         }
         negotiationStage = "gathering the connection route";
-        await waitForIceGathering(peer, relayMode, setup.signal);
+        // Video and optional audio share one bundled transport. A Relay route can
+        // be ready while the browser is still trying other TURN endpoints.
+        await waitForIceGathering(
+          peer,
+          relayMode,
+          setup.signal,
+          relayMode ? () => hasOnlyRelayCandidates(peer.localDescription?.sdp ?? "") : undefined,
+        );
         if (!isCurrent()) {
           return;
         }

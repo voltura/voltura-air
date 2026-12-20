@@ -1604,7 +1604,8 @@ describe("PhoneWebcamWorkspace", () => {
       class FakePeerConnection {
         static instance: FakePeerConnection | null = null;
         static configuration: RTCConfiguration | undefined;
-        readonly iceGatheringState: RTCIceGatheringState = "complete";
+        readonly iceGatheringState: RTCIceGatheringState =
+          transportMode === "relay" ? "gathering" : "complete";
         readonly listeners = new Map<string, (() => void)[]>();
         connectionState: RTCPeerConnectionState = "new";
         localDescription: RTCSessionDescriptionInit | null = null;
@@ -1616,6 +1617,12 @@ describe("PhoneWebcamWorkspace", () => {
         addEventListener(type: string, listener: () => void) {
           this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
         }
+        removeEventListener(type: string, listener: () => void) {
+          this.listeners.set(
+            type,
+            (this.listeners.get(type) ?? []).filter((item) => item !== listener),
+          );
+        }
         setRemoteDescription(description: RTCSessionDescriptionInit) {
           this.remoteDescription = description;
           return Promise.resolve();
@@ -1626,13 +1633,25 @@ describe("PhoneWebcamWorkspace", () => {
         createAnswer() {
           return Promise.resolve({
             type: "answer" as RTCSdpType,
-            sdp: `v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=sendonly\r\na=candidate:1 1 udp 1 192.0.2.20 5000 typ ${candidate}\r\n`,
+            sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=sendonly\r\n",
           });
         }
         setLocalDescription(description: RTCSessionDescriptionInit) {
           this.localDescription = description;
           senderEncodingAvailable = true;
+          if (transportMode !== "relay") {
+            this.addCandidate();
+          }
           return Promise.resolve();
+        }
+        addCandidate() {
+          if (!this.localDescription) {
+            throw new Error("Missing local answer.");
+          }
+          this.localDescription.sdp += `a=candidate:1 1 udp 1 192.0.2.20 5000 typ ${candidate}\r\n`;
+          for (const listener of this.listeners.get("icecandidate") ?? []) {
+            listener();
+          }
         }
         getStats() {
           return Promise.resolve(new Map());
@@ -1710,6 +1729,13 @@ describe("PhoneWebcamWorkspace", () => {
         });
       });
 
+      if (transportMode === "relay") {
+        await waitFor(() =>
+          expect(FakePeerConnection.instance?.listeners.get("icecandidate")).toHaveLength(1),
+        );
+        expect(send.mock.calls.some(([entry]) => entry.type === "phone.webcam.answer")).toBe(false);
+        act(() => FakePeerConnection.instance?.addCandidate());
+      }
       await waitFor(() =>
         expect(send.mock.calls.some(([entry]) => entry.type === "phone.webcam.answer")).toBe(true),
       );
@@ -2833,7 +2859,8 @@ describe("PhoneWebcamWorkspace", () => {
         }),
       );
 
-      setNextPeerRoute("complete", "relay");
+      // The replacement peer already has a Relay route, but gathering stays open.
+      setNextPeerRoute("gathering", "relay");
       await act(() => vi.advanceTimersByTimeAsync(1_000));
       const nextRestart = await findStart(send, 3);
       publishSignedOffer(nextRestart.operationId, hostPrivateKey, false, relayOffer);

@@ -954,6 +954,8 @@ in kbps at one third of the video ceiling. Offers without it remain valid.
 Browsers can ignore it. It sets no minimum and leaves the negotiated codec,
 sender caps and v2 message fields unchanged. Windows sends receiver bitrate
 feedback only when the answer advertises `goog-remb` on the video section.
+The phone can send its single signed Relay answer as soon as the bundled transport
+has a Relay candidate, while the browser continues gathering other routes.
 Both peers reject a Relay answer containing an empty or non-relay candidate set. Before the 15-minute
 credential expires, the visible browser stops and disposes the old session, obtains
 fresh credentials, and creates one new signed peer. The old peer is never

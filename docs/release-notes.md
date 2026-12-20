@@ -6,6 +6,13 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.4
+
+- **Phone webcam** restores the Windows preview when you stop and restart
+  the camera on your phone, with or without the microphone enabled.
+- **Phone webcam** can start faster over Cloud Relay by using the first
+  available Relay route while the phone continues checking other routes.
+
 ## v1.7.3
 
 - **Phone Webcam** recovers from more camera interruptions during calls,

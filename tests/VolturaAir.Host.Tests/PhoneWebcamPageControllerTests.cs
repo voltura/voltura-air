@@ -8,6 +8,43 @@ namespace VolturaAir.Host.Tests;
 
 public sealed partial class HostUiLayoutTests
 {
+    [Fact(Explicit = true)]
+    public void PhoneWebcamPreviewRestartsWithAndWithoutMicrophone()
+    {
+        // Requires the registered Voltura Air virtual camera. Only phone activity is simulated.
+        RunOnStaThread(() =>
+        {
+            using var appScope = new WpfApplicationScope();
+            var feature = new InstalledPhoneWebcamFeature("idle", new(PhoneWebcamAudioTargetState.Ready, "Ready.", "endpoint"));
+            var window = new Window();
+            WpfTheme.Apply(window);
+            PhoneWebcamPageView? view = null;
+            PhoneWebcamPageController? page = null;
+            using var controller = new PhoneWebcamPageController(window, feature, () => view = page!.CreateView());
+            page = controller;
+            view = controller.CreateView();
+            for (int cycle = 0; cycle < 8; cycle++)
+            {
+                bool microphone = cycle % 4 is 1 or 2;
+                feature.ReportActivity(new("connecting"));
+                WaitForWpf(() => view.SessionStatusText.Text == "Connecting");
+                feature.ReportActivity(new("streaming", 1080, 1920, HasMicrophone: microphone));
+                WaitForWpf(() => view.PreviewImage.Source is not null, $"preview frame on cycle {cycle + 1}, mic {microphone}");
+                Assert.Equal(microphone, view.AudioTestButton.Visibility == Visibility.Visible);
+                if (cycle == 1)
+                {
+                    controller.StopPreview();
+                    view = controller.CreateView();
+                    WaitForWpf(() => view.PreviewImage.Source is not null, "preview after returning to the page");
+                }
+                feature.ReportActivity(new("idle"));
+                WaitForWpf(() => view.PreviewImage.Source is null, "preview cleared");
+            }
+            Task stop = controller.StopPreviewAsync();
+            WaitForWpf(() => stop.IsCompletedSuccessfully, "reader shutdown");
+        });
+    }
+
     [Fact]
     public void PhoneWebcamPageKeepsAFixedPreviewWithoutAnInnerScrollbar()
     {

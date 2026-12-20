@@ -40,6 +40,7 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
     private const string CameraName = "Voltura Air Webcam";
     private const int ExactCameraNamePriority = 3;
     private static readonly TimeSpan PreviewSampleTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReaderStopGracePeriod = TimeSpan.FromMilliseconds(500);
     private const int SourceWidth = 1920;
     private const int SourceHeight = 1080;
     private const int SourceBytes = SourceWidth * SourceHeight * 3 / 2;
@@ -87,9 +88,14 @@ internal sealed class PhoneWebcamPreviewSession : IPhoneWebcamPreviewSession
         try
         {
             await _shutdown.CancelAsync().ConfigureAwait(false);
-            lock (_sourceLock)
+            // Let the reader finish its in-flight sample and release it before shutting
+            // down the source. Shutting down during ReadSample can strand that read.
+            if (await Task.WhenAny(_worker, Task.Delay(ReaderStopGracePeriod)).ConfigureAwait(false) != _worker)
             {
-                if (TryShutdown(_source)) _source = null;
+                lock (_sourceLock)
+                {
+                    if (TryShutdown(_source)) _source = null;
+                }
             }
             await _worker.ConfigureAwait(false);
         }

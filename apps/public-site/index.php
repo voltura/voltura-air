@@ -74,7 +74,7 @@ function waves(): void
     <script type="application/ld+json"><?= json_encode([
         '@context' => 'https://schema.org', '@type' => 'VideoObject',
         'name' => $meta['videoName'], 'description' => $meta['videoDescription'],
-        'thumbnailUrl' => $base . $poster, 'uploadDate' => '2026-12-20', 'duration' => 'PT59S',
+        'thumbnailUrl' => $base . $poster, 'uploadDate' => '2026-12-20T09:28:50Z', 'duration' => 'PT59S',
         'contentUrl' => $base . $video, 'sameAs' => 'https://www.youtube.com/watch?v=J4OQqpruCrg',
         'inLanguage' => 'en', 'subtitleLanguage' => ['en', 'sv'],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>

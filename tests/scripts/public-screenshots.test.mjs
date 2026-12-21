@@ -103,6 +103,8 @@ test("both language pages expose the same links, artwork and video controls", as
     assert.equal(doc.querySelector("video").hasAttribute("autoplay"), false);
     assert.equal(doc.querySelector("track[default]")?.srclang, lang === "sv" ? "sv" : undefined);
     const ld = JSON.parse(doc.querySelector('script[type="application/ld+json"]').textContent);
+    assert.equal(ld["@type"], "VideoObject");
+    assert.equal(ld.uploadDate, "2026-12-20T09:28:50Z");
     assert.equal(ld.contentUrl, new URL(doc.querySelector("video source").src, canonical).href);
     assert.equal(ld.thumbnailUrl, new URL(doc.querySelector("video").poster, canonical).href);
     for (const anchor of doc.querySelectorAll('a[href^="#"]')) {

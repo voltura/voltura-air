@@ -1,0 +1,71 @@
+.theme-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.theme-picker > span {
+  font-weight: 700;
+}
+
+.theme-picker > button,
+.theme-dialog .modal-dialog-body > button {
+  justify-content: flex-start;
+  font-weight: 600;
+  text-align: left;
+}
+
+.theme-picker svg,
+.theme-dialog .modal-dialog-body svg {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.modal-dialog.theme-dialog {
+  width: min(340px, calc(var(--modal-visual-viewport-width) - var(--space-2xl)));
+}
+
+.theme-dialog .modal-dialog-body {
+  display: grid;
+  overscroll-behavior: contain;
+  gap: var(--space-xs);
+}
+
+@media (orientation: landscape) and (width >= 640px) {
+  .modal-dialog.theme-dialog {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    width: min(540px, calc(var(--modal-visual-viewport-width) - var(--space-2xl)));
+  }
+
+  .theme-dialog .modal-dialog-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.theme-dialog .modal-dialog-body > button:not([aria-pressed="true"]) {
+  --control-background: transparent;
+
+  border-color: transparent;
+}
+
+.theme-dialog .modal-dialog-body > button:not([aria-pressed="true"]):hover {
+  --control-background: var(--surface-raised);
+}
+
+.theme-dialog .modal-dialog-body > button:focus-visible,
+.theme-picker > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+[data-swatch] {
+  flex: none;
+  width: 26px;
+  height: 20px;
+  border-radius: var(--space-xs);
+  border: 1px solid color-mix(in srgb, currentcolor 40%, transparent);
+  background: var(--swatch);
+}

@@ -15,11 +15,13 @@ import {
   removeLocalStorage,
   writeLocalStorage,
 } from "../platform/browserStorage";
+import { themes, type ThemeId } from "./themeColors.g";
 
 export type ThemeMode = "system" | "light" | "dark";
 
 const liveKeyboardKey = "voltura-air.liveKeyboard";
 const keepDeviceScreenOnKey = "voltura-air.keepDeviceScreenOn";
+const themeKey = "voltura-air.theme";
 const themeModeKey = "voltura-air.themeMode";
 const autoRefreshSessionPrefix = "voltura-air.autoRefresh";
 
@@ -55,6 +57,15 @@ export function saveKeepDeviceScreenOn(enabled: boolean): void {
 
 export function saveLiveKeyboardPreference(enabled: boolean): void {
   writeLocalStorage(liveKeyboardKey, String(enabled));
+}
+
+export function loadTheme(): ThemeId {
+  const saved = readLocalStorage(themeKey);
+  return themes.find(({ id }) => id === saved)?.id ?? "air";
+}
+
+export function saveTheme(theme: ThemeId): void {
+  writeLocalStorage(themeKey, theme);
 }
 
 export function loadThemeMode(): ThemeMode {

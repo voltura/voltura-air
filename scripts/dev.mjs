@@ -5,7 +5,7 @@ import {
   readPreferredClientPort,
   stopChild,
   stopExistingHost,
-  stopWindowsNodeListenersOnDevPorts,
+  assertVitePortAvailable,
 } from "./dev-shared.mjs";
 import { createDevProgress } from "./dev-progress.mjs";
 
@@ -25,7 +25,7 @@ if (quickStart) {
 const children = [];
 const persistentChildren = [];
 let shuttingDown = false;
-const quickProgress = quickStart ? createDevProgress({ totalSteps: 3 }) : null;
+const quickProgress = quickStart ? createDevProgress({ totalSteps: 2 }) : null;
 const quickStartedAt = Date.now();
 
 if (quickStart) {
@@ -45,17 +45,8 @@ if (quickStart) {
 } else {
   runCommand("npm", ["run", "build", "--workspace", "apps/mobile-web"], childEnv);
 }
-if (quickStart) {
-  quickProgress.start(
-    "Preparing development ports",
-    "Stopping stale Node listeners on the reserved development ports.",
-  );
-}
-stopWindowsNodeListenersOnDevPorts(clientPort, 20);
-if (quickStart) {
-  quickProgress.complete();
-}
 if (!quickStart) {
+  assertVitePortAvailable(clientPort);
   persistentChildren.push(
     spawnCommand(
       "node",

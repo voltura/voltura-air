@@ -5,6 +5,8 @@ import {
   getAutoRefreshSessionKey,
   loadAppSettings,
   loadLiveKeyboardDefault,
+  loadTheme,
+  saveTheme,
   loadThemeMode,
   resolveTheme,
   saveThemeMode,
@@ -56,6 +58,16 @@ describe("appStorage", () => {
 
     localStorage.setItem(appSettingsKey("client-a", "pc-a"), "{not-json");
     expect(loadAppSettings("client-a", "pc-a")).toEqual(defaultAppSettings);
+  });
+
+  it("defaults missing or unknown themes to Air without changing color mode", () => {
+    expect(loadTheme()).toBe("air");
+    saveThemeMode("dark");
+    saveTheme("forest");
+    expect(loadTheme()).toBe("forest");
+    localStorage.setItem("voltura-air.theme", "unknown");
+    expect(loadTheme()).toBe("air");
+    expect(loadThemeMode()).toBe("dark");
   });
 
   it("keeps theme persistence and resolution in one place", () => {

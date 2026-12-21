@@ -1,15 +1,19 @@
 import { normalizeAccentColor, type AccentPalette, type ResolvedTheme } from "./accentColor";
-import { themeSurfaceColors } from "./themeColors.g";
+import { themeSurfaceColors, type ThemeId } from "./themeColors.g";
 
 const minimumTextContrast = 4.5;
 
-export function createAccentPalette(seed: string, theme: ResolvedTheme): AccentPalette {
+export function createAccentPalette(
+  seed: string,
+  theme: ResolvedTheme,
+  skin: ThemeId = "air",
+): AccentPalette {
   const normalized = normalizeAccentColor(seed);
   if (!normalized) {
     throw new Error("Accent color must use canonical #RRGGBB format.");
   }
 
-  const surfaces = Object.values(themeSurfaceColors[theme]);
+  const surfaces = Object.values(themeSurfaceColors[skin][theme]);
   const direction = theme === "light" ? "darker" : "lighter";
   const accent = ensureContrast(normalized, surfaces, direction);
   const seedHsl = rgbToHsl(parseHex(normalized));

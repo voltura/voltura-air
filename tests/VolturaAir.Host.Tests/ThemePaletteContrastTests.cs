@@ -10,15 +10,28 @@ public sealed class ThemePaletteContrastTests
     public void FilledSemanticColorsKeepReadableText(ThemePalette palette)
     {
         Assert.True(ContrastRatio(palette.AccentStrong, palette.AccentText) >= 4.5);
-        Assert.True(ContrastRatio(palette.SuccessStrong, palette.AccentText) >= 4.5);
-        Assert.True(ContrastRatio(palette.DangerStrong, palette.AccentText) >= 4.5);
+        Assert.True(ContrastRatio(palette.SuccessStrong, palette.SemanticText) >= 4.5);
+        Assert.True(ContrastRatio(palette.DangerStrong, palette.SemanticText) >= 4.5);
     }
 
-    public static TheoryData<ThemePalette> Palettes => new()
+    [Theory]
+    [MemberData(nameof(Palettes))]
+    public void TextRemainsReadableAcrossSurfaces(ThemePalette palette)
     {
-        UiTokens.DarkPalette,
-        UiTokens.LightPalette
-    };
+        foreach (var surface in new[] { palette.Window, palette.Surface, palette.SurfaceRaised, palette.SurfaceTop, palette.SurfaceBottom })
+        {
+            Assert.True(ContrastRatio(palette.Text, surface) >= 4.5);
+            Assert.True(ContrastRatio(palette.MutedText, surface) >= 4.5);
+            if (palette.SkinId != "air")
+            {
+                Assert.True(ContrastRatio(palette.Accent, surface) >= 4.5);
+                Assert.True(ContrastRatio(palette.Accent, palette.AccentText) >= 4.5);
+            }
+        }
+    }
+
+    public static TheoryData<ThemePalette> Palettes =>
+        new(UiTokens.Themes.SelectMany(theme => new[] { theme.Light, theme.Dark }));
 
     private static double ContrastRatio(Color first, Color second)
     {

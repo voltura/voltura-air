@@ -33,6 +33,11 @@ intrinsic artwork, one-pixel optical corrections, data-derived geometry, or
 platform constraints whose reason is clear. Platform-specific semantic tokens
 are allowed when mobile and desktop have different purposes.
 
+The **Theme** picker previews each palette with three bands showing accent,
+raised surface, and background in the current color mode. Show the name in
+both the picker and the selected control. A custom device accent leaves these
+previews unchanged.
+
 The mobile accent may be derived at runtime from one canonical custom seed.
 The derived light- and dark-theme roles keep accent text and action labels at
 least 4.5:1 against their applicable surfaces, choosing black or white action

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  assertVitePortAvailable,
   readPreferredClientPort,
   stopChild,
   stopExistingHost,
@@ -26,6 +27,29 @@ test("preferred client port accepts only complete numeric port values", (t) => {
   }
   process.env[key] = " 65535 ";
   assert.equal(readPreferredClientPort(), 65535);
+});
+
+test("Vite checks only its configured port and leaves all listeners running", () => {
+  const calls = [];
+  const run = (command) => {
+    calls.push(command);
+    return {
+      status: 0,
+      stdout: [
+        "TCP 127.0.0.1:5174 0.0.0.0:0 LISTENING 41",
+        "TCP [::]:5174 [::]:0 LISTENING 41",
+        "TCP 127.0.0.1:5173 127.0.0.1:8080 ESTABLISHED 42",
+      ].join("\n"),
+    };
+  };
+  const options = { platform: "win32", run };
+  assertVitePortAvailable(5173, options);
+  assert.throws(() => assertVitePortAvailable(5174, options), /port 5174 .*41/u);
+  assert.deepEqual(calls, ["netstat", "netstat"]);
+  assert.throws(
+    () => assertVitePortAvailable(5173, { platform: "win32", run: () => ({ status: 1 }) }),
+    /Could not check/u,
+  );
 });
 
 test("teardown skips processes which never started or exited by signal", () => {

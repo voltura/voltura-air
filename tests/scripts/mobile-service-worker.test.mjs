@@ -39,13 +39,55 @@ test("appearance bootstrap tolerates unavailable storage and read-only corrupt s
   runInNewContext(bootstrap, {
     document,
     localStorage: {
-      getItem: (key) => key.endsWith(".themeMode") ? "dark" : "{",
+      getItem: (key) => (key.endsWith(".themeMode") ? "dark" : "{"),
       removeItem() {
         throw new Error("Read only");
       },
     },
   });
   assert.equal(document.documentElement.dataset.theme, "dark");
+});
+
+test("startup resolves system mode and skips accents cached for a different theme", () => {
+  const values = new Map([
+    ["voltura-air.themeMode", "system"],
+    ["voltura-air.theme", "matrix"],
+    [
+      "voltura-air.accentPalette.v1",
+      JSON.stringify({
+        seed: "#FFFFFF",
+        light: {
+          accent: "#444444",
+          accentStrong: "#333333",
+          action: "#FFFFFF",
+          onAccent: "#FFFFFF",
+          onAction: "#000000",
+          gradient: "#FFFFFF1F",
+        },
+      }),
+    ],
+  ]);
+  const applied = new Map();
+  const document = {
+    documentElement: {
+      dataset: {},
+      style: {
+        setProperty: (name, value) => applied.set(name, value),
+      },
+    },
+  };
+  const context = {
+    document,
+    localStorage: { getItem: (key) => values.get(key) },
+    matchMedia: () => ({ matches: false }),
+  };
+  runInNewContext(bootstrap, context);
+  assert.deepEqual(document.documentElement.dataset, { theme: "light", skin: "matrix" });
+  assert.equal(applied.size, 0);
+  values.delete("voltura-air.theme");
+  runInNewContext(bootstrap, context);
+  assert.equal(document.documentElement.dataset.skin, "air");
+  assert.equal(applied.get("--accent"), "#444444");
 });
 
 test("mobile service worker installs the compiled scripts and stylesheet with its scoped shell", async () => {

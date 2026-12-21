@@ -1,5 +1,6 @@
 import { Download, RefreshCw } from "lucide-react";
 import { lazy, Suspense, useId } from "react";
+import { ThemePicker } from "./ThemePicker";
 import { getEffectiveFourthMode } from "../../foundation/settings/appSettings";
 import type { StorageProtectionState } from "../../foundation/pwa/usePersistentStorage";
 import { InfoButton } from "../../ui/overlays/InfoButton";
@@ -19,6 +20,8 @@ export function AppearanceSettingsSection({
   setHostAccentColor,
   setHostControlDepth,
   setHostShowModeButtons,
+  theme,
+  setTheme,
   setThemeMode,
   showModeButtons = true,
   themeMode,
@@ -31,42 +34,30 @@ export function AppearanceSettingsSection({
   | "setHostAccentColor"
   | "setHostControlDepth"
   | "setHostShowModeButtons"
+  | "theme"
+  | "setTheme"
   | "setThemeMode"
   | "showModeButtons"
   | "themeMode"
 >) {
   return (
     <div className="setting-group">
-      <span>Theme</span>
-      <div className="segmented-control three">
-        <button
-          type="button"
-          className={themeMode === "system" ? "active" : ""}
-          onClick={() => {
-            setThemeMode("system");
-          }}
-        >
-          System
-        </button>
-        <button
-          type="button"
-          className={themeMode === "light" ? "active" : ""}
-          onClick={() => {
-            setThemeMode("light");
-          }}
-        >
-          Light
-        </button>
-        <button
-          type="button"
-          className={themeMode === "dark" ? "active" : ""}
-          onClick={() => {
-            setThemeMode("dark");
-          }}
-        >
-          Dark
-        </button>
+      <span>Color mode</span>
+      <div className="segmented-control three" role="group" aria-label="Color mode">
+        {(["system", "light", "dark"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={themeMode === mode}
+            className={themeMode === mode ? "active" : ""}
+            onClick={() => setThemeMode(mode)}
+          >
+            {mode[0]?.toUpperCase()}
+            {mode.slice(1)}
+          </button>
+        ))}
       </div>
+      <ThemePicker theme={theme} setTheme={setTheme} />
       {accentColorSupported && (
         <Suspense fallback={null}>
           <AccentColorSetting

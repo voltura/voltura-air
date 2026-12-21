@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { themeSurfaceColors } from "./themeColors.g";
+import { themes, themeSurfaceColors } from "./themeColors.g";
 import { applyAccentColor, applyCachedAccentColor, normalizeAccentColor } from "./accentColor";
 import { contrastRatio, createAccentPalette } from "./accentPalette";
 
@@ -18,40 +18,50 @@ describe("accent color", () => {
   });
 
   it.each(["#000000", "#FFFFFF", "#808080", "#FFFF00", "#FF0000", "#00FF00", "#0000FF"])(
-    "derives accessible roles for %s in both themes",
+    "derives readable roles for %s across all palettes",
     (seed) => {
-      for (const theme of ["light", "dark"] as const) {
-        const palette = createAccentPalette(seed, theme);
-        for (const surface of Object.values(themeSurfaceColors[theme])) {
-          expect(contrastRatio(palette.accent, surface)).toBeGreaterThanOrEqual(4.5);
-          expect(contrastRatio(palette.accentStrong, surface)).toBeGreaterThanOrEqual(4.5);
+      for (const { id } of themes) {
+        for (const theme of ["light", "dark"] as const) {
+          const palette = createAccentPalette(seed, theme, id);
+          for (const surface of Object.values(themeSurfaceColors[id][theme])) {
+            expect(contrastRatio(palette.accent, surface)).toBeGreaterThanOrEqual(4.5);
+            expect(contrastRatio(palette.accentStrong, surface)).toBeGreaterThanOrEqual(4.5);
+          }
+          expect(contrastRatio(palette.accent, palette.onAccent)).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(palette.action, palette.onAction)).toBeGreaterThanOrEqual(4.5);
         }
-        expect(contrastRatio(palette.accent, palette.onAccent)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(palette.action, palette.onAction)).toBeGreaterThanOrEqual(4.5);
       }
     },
   );
+
+  it("recalculates a cached custom accent on a new theme even offline", async () => {
+    await applyAccentColor("#222222", "dark");
+    await applyCachedAccentColor("dark", "golden-god");
+    const accent = document.documentElement.style.getPropertyValue("--accent");
+    expect(accent).toBe(createAccentPalette("#222222", "dark", "golden-god").accent);
+    expect(document.documentElement.style.getPropertyValue("--action")).toBe("#222222");
+  });
 
   it("persists the effective palette and removes it on reset", async () => {
     await applyAccentColor("#5FC8B4", "dark");
 
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("#5FC8B4");
-    expect(applyCachedAccentColor("dark")).toBe("#5FC8B4");
+    expect(await applyCachedAccentColor("dark")).toBe("#5FC8B4");
 
     await applyAccentColor(null, "dark");
     expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--action")).toBe("");
   });
 
-  it("drops malformed cached palettes", () => {
+  it("drops malformed cached palettes", async () => {
     window.localStorage.setItem("voltura-air.accentPalette.v1", "{not-json");
-    expect(applyCachedAccentColor("dark")).toBeNull();
+    expect(await applyCachedAccentColor("dark")).toBeNull();
     expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
   });
 
   it("does not let a pending host palette override a newer cache fallback", async () => {
     const pending = applyAccentColor("#000000", "dark");
-    applyCachedAccentColor("dark");
+    await applyCachedAccentColor("dark");
     await pending;
 
     expect(window.localStorage.getItem("voltura-air.accentPalette.v1")).toBeNull();
@@ -77,7 +87,7 @@ describe("accent color", () => {
       "voltura-air.accentPalette.v1",
       JSON.stringify({ seed: "#5FC8B4", light: palette, dark: palette }),
     );
-    expect(applyCachedAccentColor("dark")).toBe("#5FC8B4");
+    expect(await applyCachedAccentColor("dark")).toBe("#5FC8B4");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#000000");
 
     await applyAccentColor("#5FC8B4", "dark");

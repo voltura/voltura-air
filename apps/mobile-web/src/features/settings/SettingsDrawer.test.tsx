@@ -42,6 +42,8 @@ const baseProps = {
   remoteSettings: defaultRemoteSettings,
   scanPairingQr: vi.fn(),
   selectPc: vi.fn(),
+  theme: "air" as const,
+  setTheme: vi.fn(),
   setThemeMode: vi.fn(),
   showGestureDebug: false,
   supportsRemoteLaunch: false,
@@ -665,6 +667,22 @@ describe("SettingsDrawer", () => {
     expect(updateTrackpadSetting).toHaveBeenNthCalledWith(1, "enableSplitMode", true);
     expect(updateTrackpadSetting).toHaveBeenNthCalledWith(2, "splitTrackpadPlacement", "left");
     expect(updateTrackpadSetting).toHaveBeenNthCalledWith(3, "splitShowStatusRow", false);
+  });
+
+  it("keeps the theme selection separate from color mode", () => {
+    const setTheme = vi.fn();
+    const setThemeMode = vi.fn();
+    render(<SettingsDrawer {...baseProps} setTheme={setTheme} setThemeMode={setThemeMode} />);
+    fireEvent.click(screen.getByText("Appearance"));
+    fireEvent.click(screen.getByRole("button", { name: "Theme, Air" }));
+    const picker = within(screen.getByRole("dialog", { name: "Theme" }));
+    expect(picker.getByRole("button", { name: "Air", pressed: true })).toBeTruthy();
+    expect(picker.getAllByRole("button", { pressed: false })).toHaveLength(10);
+    fireEvent.click(picker.getByRole("button", { name: "Matrix" }));
+    expect(setTheme).toHaveBeenCalledExactlyOnceWith("matrix");
+    expect(setThemeMode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Light" }));
+    expect(setThemeMode).toHaveBeenCalledExactlyOnceWith("light");
   });
 
   it("sets the current device mode-button preference from Appearance", () => {

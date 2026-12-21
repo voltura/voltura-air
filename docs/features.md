@@ -61,6 +61,16 @@ across hiding and restart; remembered hosts start suppressed. Unknown/malformed
 records suppress automatic presentation while preserving replay. Persistence
 failure keeps session state without a background retry loop.
 
+## Appearance
+
+In **Appearance**, **Color mode** follows the system or selects Light or Dark.
+**Theme** offers Air, Forest, Retro Wood, Modern Metallic, Modern Black,
+Midnight, Matrix, Blood Red, Burnt Orange, Golden God, and Pink Panther.
+Each theme supports both light and dark. The Windows host and each browser
+profile remember their choices independently. Missing or unknown themes use
+Air without changing the saved color mode. Windows High Contrast takes
+precedence over the WPF palette.
+
 ## Windows host
 
 ### Shell, connection, and pairing
@@ -72,8 +82,7 @@ failure keeps session state without a background retry loop.
   and processor models, logical processors, the primary display mode, installed
   and available memory, system-disk capacity, and uptime. Each field can report
   `Unavailable` independently; no system information is polled in the background.
-- Light, dark, system, Windows High Contrast, per-user installation, portable
-  ZIP, and installer packages are supported.
+- Per-user installation, portable ZIP, and installer packages are supported.
 - Eligible installed stable builds can automatically stage a signed newer GitHub Release; the user explicitly installs it from the shared tray/sidebar update action. Automatic checks run on startup once devices disconnect, then every 24 hours while running. Checking, downloading, and waiting for devices replace the cached install action until the operation finishes; a failed check or download restores the cached action. Portable and development runs do not check for updates.
 - Connect shows a short-lived QR code, refresh countdown, **New code**, and
   **Copy link**. Mobile can reconnect to saved PCs or enter a host manually.
@@ -754,11 +763,11 @@ including **Open as Web App** where shown. The guidance is hidden when running
 installed. Information icons also explain screen wake lock and storage protection;
 their dialogs use the shared close and OK actions.
 
-Appearance includes an optional custom accent seed. The host Preferences page
-owns the global device default, while an authenticated device can save its own
-override or return to the PC default. The PWA caches the effective value for
-startup and derives accessible light- and dark-theme interaction colors without
-changing semantic success, warning, danger, or focus colors.
+An optional custom accent overrides the mobile theme's accent. The host
+Preferences page owns the global device default. An authenticated device can
+save its own override or return to the PC default. The PWA caches the effective
+accent for startup and adjusts its contrast against the selected theme's
+surfaces. Success, warning, danger, and focus colors stay independent.
 
 ### Pairing and connection states
 

@@ -141,6 +141,9 @@ Expanded content has balanced inset on every side. Order moves from application
 and appearance through control defaults and host behavior, permissions,
 platform policy, and advanced tools.
 
+In **Appearance**, **Color mode** and **Theme** affect the host. The **Device**
+group below them owns the defaults for mobile controls and custom accents.
+
 Nested settings use the shared nested disclosure. The enclosing stack owns its
 external gap. After expansion settles, minimally scroll the Preferences viewer
 only when the first usable control is clipped, keeping the focused header

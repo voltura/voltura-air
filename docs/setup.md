@@ -95,7 +95,10 @@ npm run dev:quick
 
 Use that two-command preflight only when launching or replacing the validation
 host. It stops the current host, then `dev:quick` performs an unchecked fast
-mobile bundle when its inputs changed and an incremental host build. It intentionally uses normal
+mobile bundle when its inputs changed and an incremental host build. The host
+serves that bundle directly, so quick start needs no Vite port. Launchers that
+start Vite check only its configured port and leave existing listeners running.
+Quick start intentionally uses normal
 production settings so the human validates real device/configuration behavior.
 Restart the flow after source edits. It does not replace the risk-appropriate
 checks below.

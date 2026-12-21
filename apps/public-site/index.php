@@ -89,7 +89,7 @@ function waves(): void
         if (localStorage.getItem('voltura-site-theme') === 'light') document.documentElement.dataset.theme = 'light';
       } catch { /* The page works with storage disabled. */ }
     </script>
-    <link rel="stylesheet" href="./home/home.css?v=20261220">
+    <link rel="stylesheet" href="./home/home.css?v=20261221">
     <script defer src="./home/home.js?v=20261220"></script>
   </head>
   <body id="top">
@@ -150,7 +150,26 @@ function waves(): void
               <a href="#screens"><?= h($hero['screens']) ?><?php icon('arrow'); ?></a>
             </div>
           </div>
-          <img class="devices" src="./home/devices.webp" width="1580" height="1300" fetchpriority="high" alt="<?= h($meta['imageAlt']) ?>">
+          <svg class="devices" viewBox="0 0 1580 1300" role="img" aria-label="<?= h($meta['imageAlt']) ?>">
+            <defs>
+              <!-- Keep the screen and controls in the frame's own coordinate system at every width. -->
+              <clipPath id="phone-display">
+                <path d="M64 735 Q67 672 130 674 L1124 708 Q1181 710 1182 766 L1184 1161 Q1184 1216 1125 1217 L111 1226 Q43 1226 46 1161 Z"/>
+              </clipPath>
+              <clipPath id="phone-video">
+                <path d="M46 665 H1184 V1144 L46 1147 Z"/>
+              </clipPath>
+            </defs>
+            <image id="device-art" href="./home/devices.webp" width="1580" height="1300" fetchpriority="high"/>
+            <g clip-path="url(#phone-display)">
+              <g clip-path="url(#phone-video)">
+                <use href="#device-art" transform="translate(0 -69) scale(1 1.06)"/>
+              </g>
+              <path fill="#191f22" d="M45 1154 H108 V1226 H45 Z"/>
+              <circle cx="92" cy="1188" r="25" fill="#252e32" stroke="#4b565a" stroke-width="2"/>
+              <path d="M96 1179 l-9 9 9 9" fill="none" stroke="#f7f2e9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+          </svg>
         </div>
       </section>
       <section id="promise" class="wrap promises">

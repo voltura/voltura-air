@@ -3,6 +3,8 @@ using System.Drawing;
 
 namespace VolturaAir.Host;
 
+internal sealed record AppTheme(string Id, string Name, ThemePalette Light, ThemePalette Dark);
+
 public sealed record ThemePalette(
     bool IsDark,
     Color Window,
@@ -22,7 +24,14 @@ public sealed record ThemePalette(
     Color PresentationBreak,
     Color ControlHighlight,
     Color ControlShadow,
-    Color QrBackground);
+    Color QrBackground)
+{
+    internal string SkinId { get; init; } = "air";
+    internal Color SurfaceTop { get; init; } = Surface;
+    internal Color SurfaceBottom { get; init; } = Surface;
+    // Success and danger fills keep the base palette's foreground when skins change accent text.
+    internal Color SemanticText { get; } = AccentText;
+}
 
 public static class WindowsTheme
 {
@@ -35,7 +44,8 @@ public static class WindowsTheme
             _ => IsDarkAppTheme()
         };
 
-        return isDark ? UiTokens.DarkPalette : UiTokens.LightPalette;
+        var theme = AppThemeSettings.GetTheme();
+        return isDark ? theme.Dark : theme.Light;
     }
 
     private static bool IsDarkAppTheme()

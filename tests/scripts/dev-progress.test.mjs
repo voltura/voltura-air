@@ -7,7 +7,7 @@ test("quick development progress separates timed startup steps", () => {
   let output = "";
   const times = [0, 0, 0, 65_000];
   const progress = createDevProgress({
-    totalSteps: 3,
+    totalSteps: 2,
     stream: {
       write: (value) => {
         output += value;
@@ -20,7 +20,7 @@ test("quick development progress separates timed startup steps", () => {
   progress.start("Building mobile client", "Rebuilding without validation.");
   progress.complete();
 
-  assert.match(output, /Performing step 1 out of 3: Building mobile client/u);
+  assert.match(output, /Performing step 1 out of 2: Building mobile client/u);
   assert.match(output, /Total elapsed: 0s/u);
   assert.match(output, /Step 1 completed in 1m 05s/u);
 });
@@ -39,6 +39,6 @@ test("quick development readiness reports host and total startup time", () => {
     useColor: false,
   });
 
-  assert.match(output, /Step 3 completed in 1m 05s/u);
+  assert.match(output, /Step 2 completed in 1m 05s/u);
   assert.match(output, /Development host ready in 2m 05s total\./u);
 });

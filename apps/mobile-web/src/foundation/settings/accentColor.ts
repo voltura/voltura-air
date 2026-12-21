@@ -4,6 +4,7 @@ import {
   writeLocalStorage,
 } from "../platform/browserStorage";
 import { normalizeAccentColor } from "../protocol/accentColorProtocol";
+import type { ThemeId } from "./themeColors.g";
 
 export { normalizeAccentColor } from "../protocol/accentColorProtocol";
 
@@ -19,6 +20,7 @@ export interface AccentPalette {
 }
 
 interface CachedAccentPalette {
+  skin: ThemeId;
   seed: string;
   dark: AccentPalette;
   light: AccentPalette;
@@ -41,6 +43,7 @@ export async function applyAccentColor(
   seed: string | null,
   theme: ResolvedTheme,
   signal?: AbortSignal,
+  skin: ThemeId = "air",
 ): Promise<void> {
   if (signal?.aborted) {
     return;
@@ -57,7 +60,7 @@ export async function applyAccentColor(
   if (!normalized) {
     return;
   }
-  if (generatedPalette?.seed === normalized) {
+  if (generatedPalette?.seed === normalized && generatedPalette.skin === skin) {
     applyPalette(generatedPalette[theme]);
     return;
   }
@@ -67,16 +70,21 @@ export async function applyAccentColor(
     return;
   }
   const cache: CachedAccentPalette = {
+    skin,
     seed: normalized,
-    dark: createAccentPalette(normalized, "dark"),
-    light: createAccentPalette(normalized, "light"),
+    dark: createAccentPalette(normalized, "dark", skin),
+    light: createAccentPalette(normalized, "light", skin),
   };
   generatedPalette = cache;
   writeLocalStorage(accentCacheKey, JSON.stringify(cache));
   applyPalette(cache[theme]);
 }
 
-export function applyCachedAccentColor(theme: ResolvedTheme): string | null {
+export async function applyCachedAccentColor(
+  theme: ResolvedTheme,
+  skin: ThemeId = "air",
+  signal?: AbortSignal,
+): Promise<string | null> {
   applyRevision += 1;
   const cached = readCachedPalette();
   if (!cached) {
@@ -84,7 +92,12 @@ export function applyCachedAccentColor(theme: ResolvedTheme): string | null {
     return null;
   }
 
-  applyPalette(cached[theme]);
+  if (cached.skin === skin) {
+    applyPalette(cached[theme]);
+  } else {
+    clearRuntimePalette();
+    await applyAccentColor(cached.seed, theme, signal, skin);
+  }
   return cached.seed;
 }
 
@@ -101,7 +114,7 @@ function readCachedPalette(): CachedAccentPalette | null {
       removeLocalStorage(accentCacheKey);
       return null;
     }
-    return { seed, dark: candidate.dark, light: candidate.light };
+    return { seed, skin: candidate.skin ?? "air", dark: candidate.dark, light: candidate.light };
   } catch {
     removeLocalStorage(accentCacheKey);
     return null;

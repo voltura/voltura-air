@@ -245,6 +245,7 @@ svg {
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     env(safe-area-inset-bottom, 0) max(12px, env(safe-area-inset-left));
   background:
+    var(--material, none),
     linear-gradient(135deg, var(--app-gradient-primary), transparent 42%),
     linear-gradient(315deg, var(--app-gradient-danger), transparent 45%), var(--bg);
   overflow: hidden;

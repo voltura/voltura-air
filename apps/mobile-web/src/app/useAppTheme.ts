@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
+  loadTheme,
   loadThemeMode,
   resolveTheme,
+  saveTheme,
   saveThemeMode,
   type ThemeMode,
 } from "../foundation/settings/appStorage";
-import { uiThemeColors } from "../ui/tokens.g";
+import { themeSurfaceColors } from "../foundation/settings/themeColors.g";
 
 export function useAppTheme(hostAccentColor?: string | null, hostAccentColorSupported = false) {
+  const [theme, setTheme] = useState(loadTheme);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [systemPrefersDark, setSystemPrefersDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -27,36 +30,37 @@ export function useAppTheme(hostAccentColor?: string | null, hostAccentColorSupp
   const accentColor = hostAccentColorSupported ? (hostAccentColor ?? null) : null;
   const resolvedTheme = resolveTheme(themeMode, systemPrefersDark);
 
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.dataset.skin = theme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", themeSurfaceColors[theme][resolvedTheme].background);
+  }, [theme, resolvedTheme]);
+
   useEffect(() => {
     saveThemeMode(themeMode);
-    if (themeMode === "system") {
-      document.documentElement.removeAttribute("data-theme");
-    } else {
-      document.documentElement.dataset.theme = themeMode;
-    }
-  }, [themeMode]);
+    saveTheme(theme);
+  }, [themeMode, theme]);
 
   useEffect(() => {
     const controller = new AbortController();
     void import("../foundation/settings/accentColor")
-      .then(({ applyAccentColor, applyCachedAccentColor }) => {
+      .then(async ({ applyAccentColor, applyCachedAccentColor }) => {
         if (controller.signal.aborted) {
-          return undefined;
+          return;
         }
         if (hostAccentColorSupported) {
-          return applyAccentColor(accentColor, resolvedTheme, controller.signal);
+          await applyAccentColor(accentColor, resolvedTheme, controller.signal, theme);
+        } else {
+          await applyCachedAccentColor(resolvedTheme, theme, controller.signal);
         }
-        applyCachedAccentColor(resolvedTheme);
-        return undefined;
       })
       .catch(() => {
         // Keep the existing colors if an optional palette chunk is unavailable.
       });
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", uiThemeColors[resolvedTheme].background);
     return () => controller.abort();
-  }, [accentColor, hostAccentColorSupported, resolvedTheme]);
+  }, [accentColor, hostAccentColorSupported, resolvedTheme, theme]);
 
-  return { accentColor, setThemeMode, themeMode };
+  return { accentColor, setTheme, setThemeMode, theme, themeMode };
 }

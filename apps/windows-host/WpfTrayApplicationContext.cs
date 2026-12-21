@@ -38,6 +38,7 @@ internal sealed class WpfTrayApplicationContext : IDisposable
     private string? _screenViewingDeviceName;
     private string? _phoneWebcamClientId;
     private string? _terminalDeviceName;
+    private ThemePalette? _menuTheme;
     private bool _disposed;
 
     public WpfTrayApplicationContext(
@@ -105,6 +106,7 @@ internal sealed class WpfTrayApplicationContext : IDisposable
         TrayIconVisibilityPromoter.PromoteWhenReady(_components, _trayIcon);
 
         ApplyMenuTheme();
+        _trayMenu.Opening += OnMenuOpening;
         AppThemeSettings.Changed += OnAppThemeChanged;
         _connectionFeedbackController.Start();
         _updateController = _updates is not null && _updateItem is not null
@@ -134,6 +136,7 @@ internal sealed class WpfTrayApplicationContext : IDisposable
         }
 
         _disposed = true;
+        _trayMenu.Opening -= OnMenuOpening;
         AppThemeSettings.Changed -= OnAppThemeChanged;
         _pairingManager.ConnectionChanged -= OnConnectionChanged;
         _webHost.ScreenViewActivityChanged -= OnScreenViewActivityChanged;
@@ -207,6 +210,8 @@ internal sealed class WpfTrayApplicationContext : IDisposable
         _trayMenu.Items.Add("Exit", null, (_, _) => RunProtected(RequestExit));
     }
 
+    private void OnMenuOpening(object? sender, CancelEventArgs e) => ApplyMenuTheme();
+
     private void OnAppThemeChanged(object? sender, EventArgs e)
     {
         _ = _dispatcher.BeginInvoke(() =>
@@ -221,6 +226,12 @@ internal sealed class WpfTrayApplicationContext : IDisposable
     private void ApplyMenuTheme()
     {
         var theme = WindowsTheme.Current();
+        if (ReferenceEquals(theme, _menuTheme))
+        {
+            return;
+        }
+
+        _menuTheme = theme;
         _trayMenu.RenderMode = Forms.ToolStripRenderMode.Professional;
         _trayMenu.Renderer = new ThemedToolStripRenderer(theme);
         _trayMenu.BackColor = theme.Surface;

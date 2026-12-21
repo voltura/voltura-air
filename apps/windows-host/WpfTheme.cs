@@ -29,7 +29,10 @@ internal static partial class WpfTheme
 
         var theme = WindowsTheme.Current();
         var resources = window.Resources;
+        resources["AppliedTheme"] = theme;
         resources["WindowBrush"] = ToBrush(theme.Window);
+        resources["SidebarBrush"] = CreateSidebarBrush(theme);
+        resources["SemanticTextBrush"] = ToBrush(theme.SemanticText);
         resources["SurfaceBrush"] = ToBrush(theme.Surface);
         resources["SurfaceRaisedBrush"] = ToBrush(theme.SurfaceRaised);
         resources["TextBrush"] = ToBrush(theme.Text);
@@ -81,11 +84,15 @@ internal static partial class WpfTheme
 #pragma warning disable CA2000
         var refresh = new OwnedDispatcherAction(window.Dispatcher, () =>
         {
+            if (!SystemParameters.HighContrast && ReferenceEquals(window.Resources["AppliedTheme"], WindowsTheme.Current()))
+            {
+                return;
+            }
+
             Apply(window);
             afterApply();
         });
 #pragma warning restore CA2000
-
         PropertyChangedEventHandler? handler = null;
         handler = (_, eventArgs) =>
         {
@@ -94,9 +101,15 @@ internal static partial class WpfTheme
                 refresh.Queue(DispatcherPriority.ApplicationIdle);
             }
         };
+        // Windows broadcasts app color changes separately from High Contrast changes.
+        void OnPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs args) =>
+            refresh.Queue(DispatcherPriority.ApplicationIdle);
+
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
         SystemParameters.StaticPropertyChanged += handler;
         window.Closed += (_, _) =>
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
             SystemParameters.StaticPropertyChanged -= handler;
             refresh.Dispose();
         };
@@ -105,7 +118,10 @@ internal static partial class WpfTheme
     private static void ApplyHighContrast(Window window)
     {
         var resources = window.Resources;
+        resources.Remove("AppliedTheme");
         resources["WindowBrush"] = WpfSystemColors.WindowBrush;
+        resources["SidebarBrush"] = WpfSystemColors.ControlBrush;
+        resources["SemanticTextBrush"] = WpfSystemColors.HighlightTextBrush;
         resources["SurfaceBrush"] = WpfSystemColors.ControlBrush;
         resources["SurfaceRaisedBrush"] = WpfSystemColors.ControlBrush;
         resources["TextBrush"] = WpfSystemColors.ControlTextBrush;
@@ -140,6 +156,18 @@ internal static partial class WpfTheme
         ApplyImmersiveDarkMode(window, false);
     }
 
+    private static Brush CreateSidebarBrush(ThemePalette theme)
+    {
+        if (theme.SkinId == "air")
+        {
+            return ToBrush(theme.Surface);
+        }
+
+        var brush = new LinearGradientBrush(ToMediaColor(theme.SurfaceTop), ToMediaColor(theme.SurfaceBottom), 50);
+        brush.Freeze();
+        return brush;
+    }
+
     public static SolidColorBrush ToBrush(System.Drawing.Color color)
     {
         var brush = new SolidColorBrush(ToMediaColor(color));
@@ -147,7 +175,7 @@ internal static partial class WpfTheme
         return brush;
     }
 
-    private static Color ToMediaColor(System.Drawing.Color color) =>
+    internal static Color ToMediaColor(System.Drawing.Color color) =>
         Color.FromArgb(color.A, color.R, color.G, color.B);
 
     private static void ApplyImmersiveDarkMode(Window window, bool isDark)

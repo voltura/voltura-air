@@ -158,8 +158,8 @@ internal sealed class PreferencesPageController
 
     private void AddAppearanceSettings(StackPanel parent)
     {
-        var themeLabel = _visuals.CreateLabel("Theme");
-        parent.Children.Add(themeLabel);
+        var modeLabel = _visuals.CreateLabel("Color mode");
+        parent.Children.Add(modeLabel);
         var activeTheme = AppThemeSettings.GetMode();
         var systemTheme = _visuals.CreateSegmentButton("System", activeTheme == AppThemeMode.System);
         var lightTheme = _visuals.CreateSegmentButton("Light", activeTheme == AppThemeMode.Light);
@@ -169,7 +169,32 @@ internal sealed class PreferencesPageController
         lightTheme.Click += (_, _) => SetThemeMode(AppThemeMode.Light);
         darkTheme.Click += (_, _) => SetThemeMode(AppThemeMode.Dark);
         parent.Children.Add(HostVisualFactory.CreateSegmentRow(systemTheme, lightTheme, darkTheme));
-        _preferenceVisuals.RegisterLabel(themeLabel, systemTheme);
+        _preferenceVisuals.RegisterLabel(modeLabel, systemTheme);
+
+        var themeLabel = _visuals.CreateLabel("Theme");
+        parent.Children.Add(themeLabel);
+        var dark = WindowsTheme.Current().IsDark;
+        var themePicker = new System.Windows.Controls.ComboBox
+        {
+            Width = 220,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            ItemsSource = UiTokens.Themes.Select(theme => new ThemeOption(theme, dark)).ToArray(),
+            ItemTemplate = (DataTemplate)parent.FindResource("ThemeOptionTemplate"),
+            SelectedValuePath = nameof(ThemeOption.Theme),
+            SelectedValue = AppThemeSettings.GetTheme()
+        };
+        TextSearch.SetTextPath(themePicker, "Theme.Name");
+        themePicker.SetResourceReference(FrameworkElement.StyleProperty, "ModernComboBoxStyle");
+        System.Windows.Automation.AutomationProperties.SetName(themePicker, "Theme");
+        themePicker.SelectionChanged += (_, _) =>
+        {
+            if (!_isLoading && themePicker.SelectedValue is AppTheme selected)
+            {
+                AppThemeSettings.SetTheme(selected);
+            }
+        };
+        parent.Children.Add(themePicker);
+        _preferenceVisuals.RegisterLabel(themeLabel, themePicker);
         var hostControlDepth = _preferenceVisuals.Register(
             _visuals.CreateCheckBox("3D effect on controls", AppAppearanceSettings.HostControlDepth()),
             "Theme");
@@ -199,8 +224,10 @@ internal sealed class PreferencesPageController
         accentButton.Width = 132;
         void ShowDefaultAccent()
         {
-            ColorPickerPopup.SetButtonColor(accentButton, AccentColor.ToRgb(AccentColor.DefaultSeed));
-            accentButton.Content = "Voltura default";
+            accentButton.Tag = null;
+            accentButton.ClearValue(System.Windows.Controls.Control.BackgroundProperty);
+            accentButton.ClearValue(System.Windows.Controls.Control.ForegroundProperty);
+            accentButton.Content = "Theme default";
         }
         var accentPopup = ColorPickerPopup.Create(
             _visuals,

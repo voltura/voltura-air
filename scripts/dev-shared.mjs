@@ -105,13 +105,13 @@ export function waitForWindowsProcessExit(imageName, options = {}) {
   return true;
 }
 
-export function stopWindowsNodeListenersOnDevPorts(startPort, count) {
-  if (process.platform !== "win32") {
+export function assertVitePortAvailable(clientPort, options = {}) {
+  if ((options.platform ?? process.platform) !== "win32") {
     return;
   }
 
-  const ports = new Set(Array.from({ length: count }, (_, index) => startPort + index));
-  const result = spawnSync("netstat", ["-ano", "-p", "tcp"], {
+  const run = options.run ?? spawnSync;
+  const result = run("netstat", ["-ano", "-p", "tcp"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -121,7 +121,7 @@ export function stopWindowsNodeListenersOnDevPorts(startPort, count) {
     (result.status !== undefined && result.status !== null && result.status !== 0) ||
     typeof result.stdout !== "string"
   ) {
-    throw new Error("Could not inspect the reserved Voltura Air development ports.");
+    throw new Error("Could not check the Voltura Air Vite port.");
   }
 
   const listenerPids = new Set();
@@ -132,14 +132,14 @@ export function stopWindowsNodeListenersOnDevPorts(startPort, count) {
     }
 
     const port = Number.parseInt(parts[1].slice(parts[1].lastIndexOf(":") + 1), 10);
-    if (ports.has(port)) {
+    if (port === clientPort) {
       listenerPids.add(parts[4]);
     }
   }
 
   if (listenerPids.size > 0) {
     throw new Error(
-      `Reserved Voltura Air development ports are already in use by PID(s): ${[...listenerPids].join(", ")}. Stop the owning process and retry.`,
+      `Voltura Air Vite port ${clientPort} is already in use by PID(s): ${[...listenerPids].join(", ")}. Stop the owning process and retry.`,
     );
   }
 }

@@ -17,8 +17,7 @@ export function AccentColorSetting({
   accentColorOverridden,
   setHostAccentColor,
 }: AccentColorSettingProps) {
-  const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const pickerColor = accentColor ?? "#12A894";
+  const [pickerColor, setPickerColor] = useState<string | null>(null);
 
   return (
     <div className="accent-setting">
@@ -27,14 +26,20 @@ export function AccentColorSetting({
         <button
           className="accent-setting-button"
           type="button"
-          onClick={() => setIsPickerOpen(true)}
+          onClick={() => {
+            const themeAccent = getComputedStyle(document.documentElement)
+              .getPropertyValue("--accent")
+              .trim()
+              .toUpperCase();
+            setPickerColor(accentColor ?? (themeAccent || "#12A894"));
+          }}
         >
           <span
             className="accent-setting-swatch"
             style={{ background: accentColor ?? "var(--accent)" }}
             aria-hidden="true"
           />
-          <span>{accentColor ?? "Voltura default"}</span>
+          <span>{accentColor ?? "Theme default"}</span>
         </button>
         {accentColorOverridden && (
           <button type="button" onClick={() => setHostAccentColor?.(null)}>
@@ -42,16 +47,16 @@ export function AccentColorSetting({
           </button>
         )}
       </div>
-      {isPickerOpen && (
+      {pickerColor && (
         <Suspense fallback={null}>
           <AccentColorPickerDialog
             initialColor={pickerColor}
             isOpen
             onApply={(color) => {
               setHostAccentColor?.(color);
-              setIsPickerOpen(false);
+              setPickerColor(null);
             }}
-            onCancel={() => setIsPickerOpen(false)}
+            onCancel={() => setPickerColor(null)}
           />
         </Suspense>
       )}

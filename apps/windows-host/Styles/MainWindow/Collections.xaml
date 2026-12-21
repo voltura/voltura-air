@@ -56,13 +56,13 @@
                 <Setter Property="Background" Value="{DynamicResource SuccessStrongBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource SuccessStrongBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource SemanticTextBrush}" />
             </Trigger>
             <Trigger Property="Tone" Value="{x:Static ui:PillBadgeTone.Danger}">
                 <Setter Property="Background" Value="{DynamicResource DangerStrongBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource DangerStrongBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource SemanticTextBrush}" />
             </Trigger>
         </Style.Triggers>
     </Style>

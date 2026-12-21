@@ -290,6 +290,8 @@ export function SettingsDrawer(props: SettingsDrawerProps) {
               setHostControlDepth={props.setHostControlDepth}
               setHostAccentColor={props.setHostAccentColor}
               setHostShowModeButtons={props.setHostShowModeButtons}
+              theme={props.theme}
+              setTheme={props.setTheme}
               setThemeMode={props.setThemeMode}
               showModeButtons={props.showModeButtons}
               themeMode={props.themeMode}

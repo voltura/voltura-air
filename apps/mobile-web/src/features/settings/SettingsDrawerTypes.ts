@@ -1,4 +1,5 @@
 import type { ChangeEvent, ComponentType, Dispatch, RefObject, SetStateAction } from "react";
+import type { ThemeId } from "../../foundation/settings/themeColors.g";
 import type { AppSettings, FourthMode } from "../../foundation/settings/appSettings";
 import type { StorageProtectionState } from "../../foundation/pwa/usePersistentStorage";
 import type { TrackpadSettings } from "../../foundation/input/gestures";
@@ -96,6 +97,8 @@ export interface SettingsDrawerProps {
   setHostScreenSoundQuality?: ((soundQuality: ScreenViewSoundQuality | null) => void) | undefined;
   setHostControlDepth?: ((controlDepth: boolean) => void) | undefined;
   setHostShowModeButtons?: ((showModeButtons: boolean) => void) | undefined;
+  theme: ThemeId;
+  setTheme: (theme: ThemeId) => void;
   setThemeMode: Dispatch<SetStateAction<ThemeMode>>;
   showGestureDebug: boolean;
   supportsRemoteLaunch: boolean;

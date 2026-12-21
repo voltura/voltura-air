@@ -12,7 +12,7 @@ import {
   resolveCommand,
   stopChild,
   stopExistingHost,
-  stopWindowsNodeListenersOnDevPorts,
+  assertVitePortAvailable,
 } from "./dev-shared.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,7 +65,7 @@ async function main() {
   await seedBrowserProfile(debugDevice);
 
   await ensureDebugDependencies();
-  stopWindowsNodeListenersOnDevPorts(clientPort, 20);
+  assertVitePortAvailable(clientPort);
   stopExistingHost();
 
   console.log("Starting Voltura Air UI debug session...");
@@ -1194,7 +1194,7 @@ async function verifyAccentColorPicker(page) {
   await page.setViewportSize({ width: 393, height: 852 });
   await page.getByRole("button", { name: "Open menu", exact: true }).click();
   await page.locator('[data-settings-section="appearance"] > summary').click();
-  await page.getByRole("button", { name: /Voltura default/u }).click();
+  await page.getByRole("button", { name: /Theme default/u }).click();
 
   const dialog = page.getByRole("dialog", { name: "Custom color", exact: true });
   await dialog.waitFor({ state: "visible" });
@@ -1297,7 +1297,7 @@ async function verifyAccentColorPicker(page) {
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: /#FFFF00/u }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Use PC default", exact: true }).click();
-  await page.getByRole("button", { name: /Voltura default/u }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: /Theme default/u }).waitFor({ state: "visible" });
   await page.waitForFunction(
     () => !document.documentElement.style.getPropertyValue("--action").trim(),
   );

@@ -409,7 +409,9 @@ main:has(.page-light:not([hidden])) {
   text-wrap: pretty;
 }
 .devices {
+  display: block;
   width: 100%;
+  height: auto;
   filter: drop-shadow(0 20px 24px #0007);
 }
 [data-theme="light"] .devices {

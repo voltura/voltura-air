@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
              xmlns:ui="clr-namespace:VolturaAir.Host.Ui">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ThemeOptionTemplate">
+            <StackPanel Orientation="Horizontal">
+                <Border Width="26" Height="20" CornerRadius="4" BorderThickness="1"
+                        BorderBrush="{DynamicResource MutedTextBrush}"
+                        Background="{Binding Swatch}" />
+                <TextBlock Text="{Binding Theme.Name}" VerticalAlignment="Center"
+                           Margin="8,0,0,0" FontWeight="SemiBold" />
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

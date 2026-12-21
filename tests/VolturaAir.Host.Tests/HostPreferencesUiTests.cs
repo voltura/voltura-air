@@ -144,7 +144,7 @@ public sealed partial class HostUiLayoutTests
                 Assert.DoesNotContain(FindWpfDescendants<CheckBox>(window), checkbox =>
                     checkbox.Content?.ToString()?.Contains("Screen viewing", StringComparison.OrdinalIgnoreCase) == true);
                 Assert.Contains(FindWpfDescendants<Button>(window), button =>
-                    string.Equals(button.Content as string, "Voltura default", StringComparison.Ordinal));
+                    string.Equals(button.Content as string, "Theme default", StringComparison.Ordinal));
                 Assert.Equal(
                     ["Automatic (recommended)", "Full resolution", "Data saver"],
                     FindWpfDescendants<RadioButton>(window)

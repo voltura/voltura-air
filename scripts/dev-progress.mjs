@@ -60,7 +60,7 @@ export function writeDevReady({
 }) {
   const paint = createPainter(useColor);
   stream.write(
-    `${paint("green", `✓ Step 3 completed in ${formatDuration(stepDurationMilliseconds)}`)}\n`,
+    `${paint("green", `✓ Step 2 completed in ${formatDuration(stepDurationMilliseconds)}`)}\n`,
   );
   stream.write(
     `${paint("green", `Development host ready in ${formatDuration(totalDurationMilliseconds)} total.`)}\n`,

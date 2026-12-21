@@ -6,6 +6,12 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.7
+
+- **Appearance** in the web app and **Preferences** on Windows now offer 11
+  themes with color previews. Keep the original Air look or choose a new
+  palette. Each app remembers its own theme and System, Light, or Dark mode.
+
 ## v1.7.6
 
 - **Apps** can now preview minimized windows without restoring them. Windows may

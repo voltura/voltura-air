@@ -225,7 +225,9 @@ test("quick development rebuilds the host-served client without validation", () 
   assert.match(devScript, /readGeneratedWebBuildId/u);
   assert.match(devScript, /if \(quickStart\)[\s\S]*runCommand\("npm", \["run", "build:quick"/u);
   assert.match(devScript, /quickProgress\.start\(\s*"Building mobile client"/u);
-  assert.match(devScript, /quickProgress\.start\(\s*"Preparing development ports"/u);
+  assert.match(devScript, /if \(!quickStart\) \{\s*assertVitePortAvailable\(clientPort\);/u);
+  assert.equal(devScript.match(/assertVitePortAvailable\(/gu)?.length, 1);
+  assert.doesNotMatch(devScript, /Stopping stale Node listeners|Preparing development ports/u);
   assert.match(devScript, /quickProgress\.start\(\s*"Starting Windows host"/u);
   assert.doesNotMatch(
     devScript,

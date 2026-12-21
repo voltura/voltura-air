@@ -116,7 +116,7 @@ export function App() {
     setHostShowModeButtons,
     setHostPointerSpeed,
   } = connection;
-  const { accentColor, setThemeMode, themeMode } = useAppTheme(
+  const { accentColor, setTheme, setThemeMode, theme, themeMode } = useAppTheme(
     hostStatus?.accentColor,
     typeof hostStatus?.accentColorOverridden === "boolean",
   );
@@ -1015,6 +1015,8 @@ export function App() {
           setHostScreenSoundQuality={setHostScreenSoundQuality}
           setHostControlDepth={setHostControlDepth}
           setHostShowModeButtons={setHostShowModeButtons}
+          theme={theme}
+          setTheme={setTheme}
           setThemeMode={setThemeMode}
           showGestureDebug={supportsGestureDebug}
           supportsRemoteLaunch={supportsRemoteLaunch}

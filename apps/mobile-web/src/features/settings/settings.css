@@ -50,7 +50,7 @@
   padding: max(var(--space-lg), env(safe-area-inset-top)) var(--space-lg)
     max(var(--space-lg), env(safe-area-inset-bottom));
   border-right: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--material, none), var(--bg);
   box-shadow: 18px 0 40px var(--drawer-shadow);
   overflow: hidden;
 }

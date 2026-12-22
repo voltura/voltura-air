@@ -201,8 +201,8 @@ precedence over the WPF palette.
   or a fresh identity-pinning pairing is required.
 - Direct viewing uses LAN ICE. Relay viewing uses relay-only TURN candidates,
   15-minute credentials renewed while the current mirror remains active, and **High** (8 Mbps),
-  **Standard** (4 Mbps), or **Data saver** (2 Mbps). At 750 GB estimated monthly
-  TURN transfer the service forces Data saver; at 850 GB it stops issuing
+  **Standard** (4 Mbps), or **Data saver** (2 Mbps). At the service-defined monthly
+  TURN transfer warning threshold the service forces Data saver; at the cutoff it stops issuing
   credentials while command relay remains available. The host shows the
   provider's current used-versus-remaining allowance and thresholds on Connection.
 - Relay renewal preserves the display, sound setting, fullscreen and picture
@@ -481,7 +481,7 @@ precedence over the WPF palette.
   session before credentials expire. A scheduled refresh keeps healthy camera
   and microphone tracks open with the current mute setting while replacing
   the encrypted connection. Voltura-operated Relay use is initially free,
-  shares the existing aggregate 750 GB Data Saver threshold and 850 GB cutoff, and
+  shares the existing aggregate, service-defined Data Saver threshold and cutoff, and
   adds no webcam-specific account, billing, entitlement, or quota.
 - The host receives one H.264 track and decodes it through Media Foundation.
   It accepts bursts of up to four compressed pictures spanning at most 100 ms

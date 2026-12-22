@@ -6,6 +6,11 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.8
+
+- The feature explorer and documentation now explain that Relay usage limits
+  are set by the service; the Connection page shows the current allowance.
+
 ## v1.7.7
 
 - **Appearance** in the web app and **Preferences** on Windows now offer 11

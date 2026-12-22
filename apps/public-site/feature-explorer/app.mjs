@@ -186,7 +186,7 @@ function permissionRows(f) {
 }
 function relayLimit(f) {
   return f.media && state.mode === "relay"
-    ? "Relay media and data peers use a shared service allowance. At 750 GB estimated monthly TURN transfer, media is restricted to Data saver; at 850 GB, new credentials stop while ordinary command relay remains available. These are service-wide thresholds, not your personal monthly allowance. See the PC’s Connection page for current usage."
+    ? "Relay media and data peers use a shared service allowance. At the service warning threshold, media is restricted to Data saver; at the cutoff, new credentials stop while ordinary command relay remains available. These service-wide thresholds can change and are not your personal monthly allowance. See the PC’s Connection page for current usage and limits."
     : null;
 }
 function renderDetail() {

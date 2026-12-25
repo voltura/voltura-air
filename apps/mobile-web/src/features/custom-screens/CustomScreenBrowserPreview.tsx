@@ -23,7 +23,13 @@ export function CustomScreenBrowserPreview({
   return <SavedScreenPreview key={screenId} controlDepth={controlDepth} screenId={screenId} />;
 }
 
-function SavedScreenPreview({ controlDepth, screenId }: { controlDepth: boolean; screenId: string }) {
+function SavedScreenPreview({
+  controlDepth,
+  screenId,
+}: {
+  controlDepth: boolean;
+  screenId: string;
+}) {
   const [definition, setDefinition] = useState<CustomScreenDefinition | null>(null);
   const [error, setError] = useState<string | null>(null);
 

@@ -76,9 +76,14 @@ function useAwakeCase(send: (message: ClientMessage) => void, epoch = 1) {
     request: () => hook.requestAwakeChange(false),
     pending: hook.pendingAwakeChange !== null,
     feedback: hook.awakeResult,
-    complete: (operationId: string) => hook.completeAwakeChange({
-      type: "awake.result", operationId, enabled: false, succeeded: true, message: "done",
-    }),
+    complete: (operationId: string) =>
+      hook.completeAwakeChange({
+        type: "awake.result",
+        operationId,
+        enabled: false,
+        succeeded: true,
+        message: "done",
+      }),
   };
 }
 
@@ -88,9 +93,14 @@ function usePowerCase(send: (message: ClientMessage) => void, epoch = 1) {
     request: () => hook.requestPowerAction("lock"),
     pending: hook.pendingPowerAction !== null,
     feedback: hook.powerActionResult,
-    complete: (operationId: string) => hook.completePowerAction({
-      type: "system.power.result", operationId, action: "lock", succeeded: true, message: "done",
-    }),
+    complete: (operationId: string) =>
+      hook.completePowerAction({
+        type: "system.power.result",
+        operationId,
+        action: "lock",
+        succeeded: true,
+        message: "done",
+      }),
   };
 }
 
@@ -185,25 +195,34 @@ describe("authenticated command lifetime", () => {
     ["power", usePowerCase],
     ["text transfer", useTextCase],
     ["URL open", useUrlCase],
-  ] as const)("retires pending %s commands and feedback when a paired socket is replaced", (_, useCase) => {
-    const send = vi.fn();
-    const { result, rerender } = renderHook(({ epoch }) => useCase(send, epoch), {
-      initialProps: { epoch: 1 },
-    });
-    act(() => { result.current.request(); });
-    const stale = (send.mock.calls[0]![0] as { operationId: string }).operationId;
-    expect(result.current.pending).toBe(true);
+  ] as const)(
+    "retires pending %s commands and feedback when a paired socket is replaced",
+    (_, useCase) => {
+      const send = vi.fn();
+      const { result, rerender } = renderHook(({ epoch }) => useCase(send, epoch), {
+        initialProps: { epoch: 1 },
+      });
+      act(() => {
+        result.current.request();
+      });
+      const stale = (send.mock.calls[0]![0] as { operationId: string }).operationId;
+      expect(result.current.pending).toBe(true);
 
-    rerender({ epoch: 2 });
+      rerender({ epoch: 2 });
 
-    expect(result.current.pending).toBe(false);
-    expect(result.current.complete(stale)).toBe(false);
-    act(() => { result.current.request(); });
-    const current = (send.mock.calls[1]![0] as { operationId: string }).operationId;
-    act(() => { expect(result.current.complete(current)).toBe(true); });
-    expect(result.current.feedback?.succeeded).toBe(true);
+      expect(result.current.pending).toBe(false);
+      expect(result.current.complete(stale)).toBe(false);
+      act(() => {
+        result.current.request();
+      });
+      const current = (send.mock.calls[1]![0] as { operationId: string }).operationId;
+      act(() => {
+        expect(result.current.complete(current)).toBe(true);
+      });
+      expect(result.current.feedback?.succeeded).toBe(true);
 
-    rerender({ epoch: 3 });
-    expect(result.current.feedback).toBeNull();
-  });
+      rerender({ epoch: 3 });
+      expect(result.current.feedback).toBeNull();
+    },
+  );
 });

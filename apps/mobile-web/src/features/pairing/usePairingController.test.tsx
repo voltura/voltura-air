@@ -408,7 +408,9 @@ describe("usePairingController", () => {
     act(() => {
       scan = result.current.onPairingQrSelected(qrSelection());
     });
-    act(() => { result.current.cancelPairingScan(); });
+    act(() => {
+      result.current.cancelPairingScan();
+    });
     await act(async () => {
       decoding.resolve(pairingUrl(pairToken, "http://pc.local:51395"));
       await scan;

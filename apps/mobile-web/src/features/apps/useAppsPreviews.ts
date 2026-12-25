@@ -209,11 +209,14 @@ export function useAppsPreviews({
     [send, updatePreviewState],
   );
 
-  const closePreview = useCallback((notifyHost = true) => {
-    releasePreview(notifyHost);
-    clearPreviewUrls();
-    setPreviewConnectionUnavailable(true);
-  }, [clearPreviewUrls, releasePreview]);
+  const closePreview = useCallback(
+    (notifyHost = true) => {
+      releasePreview(notifyHost);
+      clearPreviewUrls();
+      setPreviewConnectionUnavailable(true);
+    },
+    [clearPreviewUrls, releasePreview],
+  );
 
   const completePreviewAnswer = useCallback(
     (result: AppsPreviewAnswerResultMessage) => {
@@ -508,25 +511,39 @@ export function useAppsPreviews({
           completeSetup();
           if (trickleMid !== null) {
             sendRelayCandidates(
-              connection, answerSdp, "application", trickleMid, setup.signal,
+              connection,
+              answerSdp,
+              "application",
+              trickleMid,
+              setup.signal,
               (sdpMid, candidate) => {
                 if (peerRef.current !== connection) {
                   return false;
                 }
                 const transcript = appsPreviewIceTranscript(
-                  clientId, hostPublicKey, offer.operationId, operationId, offer.previewId,
-                  offerHash, answerHash, sdpMid, candidate,
+                  clientId,
+                  hostPublicKey,
+                  offer.operationId,
+                  operationId,
+                  offer.previewId,
+                  offerHash,
+                  answerHash,
+                  sdpMid,
+                  candidate,
                 );
                 const clientSignature = signClientPayload(clientId, activePc.id, transcript);
-                return clientSignature !== null && send({
-                  type: "apps.preview.ice",
-                  offerOperationId: offer.operationId,
-                  operationId,
-                  previewId: offer.previewId,
-                  candidate,
-                  sdpMid,
-                  clientSignature,
-                }) !== false;
+                return (
+                  clientSignature !== null &&
+                  send({
+                    type: "apps.preview.ice",
+                    offerOperationId: offer.operationId,
+                    operationId,
+                    previewId: offer.previewId,
+                    candidate,
+                    sdpMid,
+                    clientSignature,
+                  }) !== false
+                );
               },
             );
           }
@@ -562,8 +579,11 @@ export function useAppsPreviews({
 
   useEffect(() => {
     if (
-      !revision || !hasPreviewAccess || !hasEligibleWindows ||
-      peerRef.current || previewConnectionUnavailable
+      !revision ||
+      !hasPreviewAccess ||
+      !hasEligibleWindows ||
+      peerRef.current ||
+      previewConnectionUnavailable
     ) {
       return;
     }
@@ -574,7 +594,11 @@ export function useAppsPreviews({
     }, previewSetupTimeoutMs);
     return () => window.clearTimeout(timeout);
   }, [
-    hasEligibleWindows, hasPreviewAccess, previewChannelVersion, previewConnectionUnavailable, revision,
+    hasEligibleWindows,
+    hasPreviewAccess,
+    previewChannelVersion,
+    previewConnectionUnavailable,
+    revision,
   ]);
 
   useEffect(() => {

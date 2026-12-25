@@ -21,11 +21,14 @@ const recording = vi.hoisted(() => ({
   reportAudioUnavailable: vi.fn(),
 }));
 vi.mock("./useScreenViewRecording", () => ({ useScreenViewRecording: () => recording }));
-vi.mock(import("../../foundation/file-transfer/fileTransferDeviceStorage"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  ensureDeviceFileStorageInitialized: () => Promise.resolve(),
-  supportsDeviceFileStorage: () => true,
-}));
+vi.mock(
+  import("../../foundation/file-transfer/fileTransferDeviceStorage"),
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    ensureDeviceFileStorageInitialized: () => Promise.resolve(),
+    supportsDeviceFileStorage: () => true,
+  }),
+);
 
 const legacyOffer =
   "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=sendonly\r\n" +
@@ -106,7 +109,10 @@ class Peer extends EventTarget {
     return Promise.resolve();
   }
   createAnswer() {
-    return Promise.resolve({ type: "answer", sdp: Peer.useBundledIce ? bundledAnswer : browserAnswerSdp });
+    return Promise.resolve({
+      type: "answer",
+      sdp: Peer.useBundledIce ? bundledAnswer : browserAnswerSdp,
+    });
   }
   setLocalDescription(value: RTCSessionDescriptionInit) {
     this.localDescription = Peer.preinstalledRelayRoute
@@ -247,7 +253,9 @@ async function openView(
         hostSignature: signPrivateKeyPayload(host.privateKey, new TextEncoder().encode(transcript)),
         iceServers: [{ urls: ["turn:example.test:3478"], username: "test", credential: "test" }],
         turnExpiresAt: new Date(issuedAt + 15 * 60_000).toISOString(),
-        ...(relayClockOffsetMs === undefined ? {} : { relayUsageCheckedAt: new Date(issuedAt).toISOString() }),
+        ...(relayClockOffsetMs === undefined
+          ? {}
+          : { relayUsageCheckedAt: new Date(issuedAt).toISOString() }),
       });
       await Promise.resolve();
     });
@@ -334,23 +342,36 @@ describe("Relay screen renewal", () => {
     expect(answer.relayTrickle).toBe(true);
     expect(view.original.iceGatheringState).toBe("gathering");
     const answerHash = hashScreenSdp(answer.answerSdp);
-    expect(answer.clientSignature).toBe(signPrivateKeyPayload(view.client.privateKey, new TextEncoder().encode(
-      `VolturaAir screen-view:answer:v2:viewer:${initial.operationId}:display-1:${offerHash}:${answerHash}:trickle`,
-    )));
+    expect(answer.clientSignature).toBe(
+      signPrivateKeyPayload(
+        view.client.privateKey,
+        new TextEncoder().encode(
+          `VolturaAir screen-view:answer:v2:viewer:${initial.operationId}:display-1:${offerHash}:${answerHash}:trickle`,
+        ),
+      ),
+    );
     act(() => view.original.gather(firstRelayRoute, secondRelayRoute, secondRelayRoute));
-    const candidates = () => sent().filter((message) => message.type === "screen.view.ice.candidate");
+    const candidates = () =>
+      sent().filter((message) => message.type === "screen.view.ice.candidate");
     const candidateHash = hashScreenSdp(`0\n${secondRelayRoute}`);
-    expect(candidates()).toEqual([{
-      type: "screen.view.ice.candidate",
-      operationId: initial.operationId,
-      candidate: secondRelayRoute,
-      sdpMid: "0",
-      clientSignature: signPrivateKeyPayload(view.client.privateKey, new TextEncoder().encode(
-        `VolturaAir screen-view:ice-candidate:v1:viewer:${initial.operationId}:${offerHash}:${answerHash}:${candidateHash}`,
-      )),
-    }]);
+    expect(candidates()).toEqual([
+      {
+        type: "screen.view.ice.candidate",
+        operationId: initial.operationId,
+        candidate: secondRelayRoute,
+        sdpMid: "0",
+        clientSignature: signPrivateKeyPayload(
+          view.client.privateKey,
+          new TextEncoder().encode(
+            `VolturaAir screen-view:ice-candidate:v1:viewer:${initial.operationId}:${offerHash}:${answerHash}:${candidateHash}`,
+          ),
+        ),
+      },
+    ]);
     view.unmount();
-    act(() => view.original.gather(firstRelayRoute, "candidate:3 1 udp 98 192.0.2.3 50002 typ relay"));
+    act(() =>
+      view.original.gather(firstRelayRoute, "candidate:3 1 udp 98 192.0.2.3 50002 typ relay"),
+    );
     expect(candidates()).toHaveLength(1);
   });
 
@@ -401,11 +422,13 @@ describe("Relay screen renewal", () => {
       replacement.gather(firstRelayRoute, secondRelayRoute);
     });
     expect(view.original.close).toHaveBeenCalledOnce();
-    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({
-      type: "screen.view.ice.candidate",
-      operationId: renewal.operationId,
-      candidate: secondRelayRoute,
-    }));
+    expect(view.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "screen.view.ice.candidate",
+        operationId: renewal.operationId,
+        candidate: secondRelayRoute,
+      }),
+    );
   });
 
   it("answers stereo-hinted offers with the browser SDP for both start and renewal", async () => {
@@ -455,7 +478,9 @@ describe("Relay screen renewal", () => {
     expect(view.video.srcObject).toBeNull();
     expect(view.original.close).toHaveBeenCalledOnce();
     expect(view.starts().at(-1)?.renewalOf).toBe(originalOperation);
-    expect(recording.stop).toHaveBeenCalledWith("Screen viewing was interrupted. Recording is ready.");
+    expect(recording.stop).toHaveBeenCalledWith(
+      "Screen viewing was interrupted. Recording is ready.",
+    );
     expect(screen.getByRole("status").textContent).toBe("Reconnecting Screen View...");
   });
 
@@ -593,7 +618,9 @@ describe("Relay screen renewal", () => {
   it("applies replacement audio availability and leaves current playback alone before promotion", async () => {
     const view = await openView();
     openScreenEvents(view.original)(true, "Original PC audio is ready.");
-    await act(() => Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))));
+    await act(() =>
+      Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))),
+    );
     expect(view.video.muted).toBe(false);
     await advance(14 * 60_000);
     await view.accept();
@@ -616,7 +643,9 @@ describe("Relay screen renewal", () => {
       await Promise.resolve();
     });
     expect(view.video.muted).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(
+      true,
+    );
     expect(screen.queryByText("Replacement PC audio is unavailable.")).not.toBeNull();
     expect(recording.reportAudioUnavailable).toHaveBeenCalledOnce();
   });
@@ -624,14 +653,20 @@ describe("Relay screen renewal", () => {
   it("continues muted video when the browser refuses to resume sound on the replacement", async () => {
     const view = await openView();
     openScreenEvents(view.original)(true, "Original PC audio is ready.");
-    await act(() => Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))));
+    await act(() =>
+      Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))),
+    );
     await advance(14 * 60_000);
     await view.accept();
     const replacement = Peer.instances.at(-1)!;
     const mutedDuringPlay: boolean[] = [];
-    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function (this: HTMLMediaElement) {
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
       mutedDuringPlay.push(this.muted);
-      return this.muted ? Promise.resolve() : Promise.reject(new DOMException("Sound blocked", "NotAllowedError"));
+      return this.muted
+        ? Promise.resolve()
+        : Promise.reject(new DOMException("Sound blocked", "NotAllowedError"));
     });
 
     await act(async () => {
@@ -649,17 +684,23 @@ describe("Relay screen renewal", () => {
     const view = await openView();
     openScreenEvents(view.original)(true, "PC audio is ready.");
     const source = view.video.srcObject;
-    await act(() => Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))));
+    await act(() =>
+      Promise.resolve(fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }))),
+    );
     act(() => view.original.audio.end());
     expect(view.video.muted).toBe(true);
     expect(view.video.srcObject).toBe(source);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(
+      true,
+    );
     expect(recording.reportAudioUnavailable).toHaveBeenCalledOnce();
     const replacement = new Track("audio");
     act(() => {
       view.original.dispatchEvent(Object.assign(new Event("track"), { track: replacement }));
     });
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play PC sound" }).disabled).toBe(
+      false,
+    );
     expect(view.video.srcObject).toBe(source);
   });
 
@@ -668,14 +709,21 @@ describe("Relay screen renewal", () => {
     const cursorImage = view.container.querySelector<HTMLImageElement>(".screen-view-cursor")!;
     const pictureUrl = "blob:https://example.test/renewed-cursor";
     const createObjectURL = vi.fn(() => pictureUrl);
-    vi.stubGlobal("URL", class extends URL {
-      static createObjectURL = createObjectURL;
-      static revokeObjectURL = vi.fn();
-    });
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = vi.fn();
+      },
+    );
     await advance(14 * 60_000);
     await view.accept();
     const replacement = Peer.instances.at(-1)!;
-    const channel = Object.assign(new EventTarget(), { label: "screen-events", binaryType: "blob", close: vi.fn() });
+    const channel = Object.assign(new EventTarget(), {
+      label: "screen-events",
+      binaryType: "blob",
+      close: vi.fn(),
+    });
     const cursorMessage = (x: number, png: number[] = []) => {
       const record = new Uint8Array(39 + png.length);
       const header = new DataView(record.buffer);
@@ -706,16 +754,19 @@ describe("Relay screen renewal", () => {
   it("expires an unanswered display list when the authenticated connection changes", async () => {
     const view = await openView(false);
     act(() => view.setConnection("paired", 2));
-    const requests = view.send.mock.calls.map(([message]) => message).filter(
-      (message) => message.type === "screen.view.sources.get",
-    );
+    const requests = view.send.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.type === "screen.view.sources.get");
     expect(requests).toHaveLength(2);
     await advance(10_000);
     expect(screen.getByRole("status").textContent).toContain("did not return a display list");
     act(() => {
       publishScreenViewResult({
-        type: "screen.view.sources.result", operationId: requests[1]!.operationId,
-        succeeded: true, message: "Late", sources: [],
+        type: "screen.view.sources.result",
+        operationId: requests[1]!.operationId,
+        succeeded: true,
+        message: "Late",
+        sources: [],
       });
     });
     expect(screen.getByRole("status").textContent).toContain("did not return a display list");
@@ -725,9 +776,10 @@ describe("Relay screen renewal", () => {
     const view = await openView();
     act(() => view.setConnection("connecting", 1));
     act(() => view.setConnection("paired", 2));
-    const request = view.send.mock.calls.map(([message]) => message).reverse().find(
-      (message) => message.type === "screen.view.sources.get",
-    )!;
+    const request = view.send.mock.calls
+      .map(([message]) => message)
+      .reverse()
+      .find((message) => message.type === "screen.view.sources.get")!;
     act(() => {
       publishScreenViewResult({
         type: "screen.view.sources.result",
@@ -758,19 +810,25 @@ describe("Relay screen renewal", () => {
     const view = await openView(false);
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     act(() => view.setConnection("paired", 2));
-    const request = view.send.mock.calls.map(([message]) => message).reverse().find(
-      (message) => message.type === "screen.view.sources.get",
-    )!;
+    const request = view.send.mock.calls
+      .map(([message]) => message)
+      .reverse()
+      .find((message) => message.type === "screen.view.sources.get")!;
     act(() => {
       publishScreenViewResult({
-        type: "screen.view.sources.result", operationId: request.operationId,
-        succeeded: true, message: "Ready", sources: [
+        type: "screen.view.sources.result",
+        operationId: request.operationId,
+        succeeded: true,
+        message: "Ready",
+        sources: [
           { id: "display-2", label: "Side", width: 1280, height: 720, isPrimary: false },
           { id: "display-3", label: "Current primary", width: 1920, height: 1080, isPrimary: true },
         ],
       });
     });
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Display" }).value).toBe("display-3");
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Display" }).value).toBe(
+      "display-3",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(view.starts().at(-1)?.displayId).toBe("display-3");
   });
@@ -782,9 +840,13 @@ describe("Relay screen renewal", () => {
       view.setConnection("paired", 2);
       await Promise.resolve();
     });
-    expect(screen.getByRole("status").textContent).toContain("display list request could not be sent");
+    expect(screen.getByRole("status").textContent).toContain(
+      "display list request could not be sent",
+    );
     await advance(10_000);
-    expect(screen.getByRole("status").textContent).toContain("display list request could not be sent");
+    expect(screen.getByRole("status").textContent).toContain(
+      "display list request could not be sent",
+    );
   });
 
   it.each(["screen.view.start", "screen.view.answer"] as const)(
@@ -831,38 +893,49 @@ describe("Relay screen renewal", () => {
       target: { value: "display-2" },
     });
     const change = messages().find((message) => message.type === "screen.view.source.set")!;
-    expect(messages()).toContainEqual(expect.objectContaining({
-      type: "file.transfer.cancel", requestId: initial?.operationId,
-    }));
+    expect(messages()).toContainEqual(
+      expect.objectContaining({
+        type: "file.transfer.cancel",
+        requestId: initial?.operationId,
+      }),
+    );
     expect(camera.disabled).toBe(true);
     fireEvent.click(camera);
     expect(messages().filter((message) => message.type === "file.transfer.start")).toHaveLength(1);
 
-    act(() => publishScreenViewResult({
-      type: "screen.view.source.result",
-      operationId: change.operationId,
-      displayId: "display-2",
-      succeeded: true,
-      code: "ready",
-      message: "Ready",
-    }));
+    act(() =>
+      publishScreenViewResult({
+        type: "screen.view.source.result",
+        operationId: change.operationId,
+        displayId: "display-2",
+        succeeded: true,
+        code: "ready",
+        message: "Ready",
+      }),
+    );
     expect(camera.disabled).toBe(false);
     fireEvent.click(camera);
     expect(messages().at(-1)).toMatchObject({
-      type: "file.transfer.start", source: "screen-capture", displayId: "display-2",
+      type: "file.transfer.start",
+      source: "screen-capture",
+      displayId: "display-2",
     });
   });
 
   it("cancels an unfinished screenshot when the user stops the mirror", async () => {
     const view = await openView(false);
     fireEvent.click(screen.getByRole("button", { name: "Capture PC screenshot" }));
-    const start = view.send.mock.calls.map(([message]) => message)
+    const start = view.send.mock.calls
+      .map(([message]) => message)
       .find((message) => message.type === "file.transfer.start");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
 
-    expect(view.send.mock.calls.map(([message]) => message)).toContainEqual(expect.objectContaining({
-      type: "file.transfer.cancel", requestId: start?.operationId,
-    }));
+    expect(view.send.mock.calls.map(([message]) => message)).toContainEqual(
+      expect.objectContaining({
+        type: "file.transfer.cancel",
+        requestId: start?.operationId,
+      }),
+    );
     expect(screen.queryByRole("button", { name: "Cancel screenshot transfer" })).toBeNull();
   });
 
@@ -902,28 +975,37 @@ describe("Relay screen renewal", () => {
 
     expect(screen.getByRole("status").textContent).toContain("Reconnect before trying again");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start" }).disabled).toBe(true);
-    act(() => publishScreenViewResult({
-      type: "screen.view.stop.result",
-      operationId: stop.operationId,
-      succeeded: true,
-      message: "Stopped",
-    }));
+    act(() =>
+      publishScreenViewResult({
+        type: "screen.view.stop.result",
+        operationId: stop.operationId,
+        succeeded: true,
+        message: "Stopped",
+      }),
+    );
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start" }).disabled).toBe(false);
   });
 
-  it.each([["device", true], ["device", false], ["PC", true], ["PC", false]] as const)(
+  it.each([
+    ["device", true],
+    ["device", false],
+    ["PC", true],
+    ["PC", false],
+  ] as const)(
     "keeps the mirror idle after a stop from the %s and a reconnect (renewal: %s)",
     async (stoppedFrom, renewalSupported) => {
       const view = await openView(renewalSupported);
       if (stoppedFrom === "device") {
         fireEvent.click(screen.getByRole("button", { name: "Stop" }));
       } else {
-        act(() => publishScreenViewResult({
-          type: "screen.view.ended",
-          operationId: view.starts()[0]!.operationId,
-          reason: "host-stopped",
-          message: "The PC stopped screen viewing.",
-        }));
+        act(() =>
+          publishScreenViewResult({
+            type: "screen.view.ended",
+            operationId: view.starts()[0]!.operationId,
+            reason: "host-stopped",
+            message: "The PC stopped screen viewing.",
+          }),
+        );
       }
       act(() => view.setConnection("connecting", 1));
       act(() => view.setConnection("paired", 2));
@@ -988,61 +1070,70 @@ describe("Relay screen renewal", () => {
     expect(screen.getByRole("status").textContent).toBe("Screen viewing stopped.");
   });
 
-  it.each(["queued", "sent", "accepted"])("honors PC Stop while a fresh recovery request is %s", async (stage) => {
-    const view = await openView();
-    const original = view.starts()[0]!;
-    act(() => view.setConnection("connecting", 1));
-    act(() => view.setConnection("paired", 2));
-    const renewal = view.starts().at(-1)!;
-    act(() => publishScreenViewResult({
-      type: "screen.view.start.result",
-      operationId: renewal.operationId,
-      displayId: renewal.displayId,
-      succeeded: false,
-      code: "renewal-unavailable",
-      message: "The current screen connection cannot be renewed.",
-    }));
-    if (stage !== "queued") {
-      await advance(0);
-      expect(view.starts()).toHaveLength(3);
-    }
-    if (stage === "accepted") {
-      await view.accept();
-      expect(Peer.instances).toHaveLength(2);
-    }
+  it.each(["queued", "sent", "accepted"])(
+    "honors PC Stop while a fresh recovery request is %s",
+    async (stage) => {
+      const view = await openView();
+      const original = view.starts()[0]!;
+      act(() => view.setConnection("connecting", 1));
+      act(() => view.setConnection("paired", 2));
+      const renewal = view.starts().at(-1)!;
+      act(() =>
+        publishScreenViewResult({
+          type: "screen.view.start.result",
+          operationId: renewal.operationId,
+          displayId: renewal.displayId,
+          succeeded: false,
+          code: "renewal-unavailable",
+          message: "The current screen connection cannot be renewed.",
+        }),
+      );
+      if (stage !== "queued") {
+        await advance(0);
+        expect(view.starts()).toHaveLength(3);
+      }
+      if (stage === "accepted") {
+        await view.accept();
+        expect(Peer.instances).toHaveLength(2);
+      }
 
-    act(() => publishScreenViewResult({
-      type: "screen.view.ended",
-      operationId: original.operationId,
-      reason: "host-stopped",
-      message: "The PC stopped screen viewing.",
-    }));
-    if (stage === "sent") {
-      await view.accept();
-      expect(Peer.instances).toHaveLength(1);
-    } else if (stage === "accepted") {
-      expect(Peer.instances.at(-1)?.close).toHaveBeenCalledOnce();
-    }
-    await advance(15 * 60_000);
+      act(() =>
+        publishScreenViewResult({
+          type: "screen.view.ended",
+          operationId: original.operationId,
+          reason: "host-stopped",
+          message: "The PC stopped screen viewing.",
+        }),
+      );
+      if (stage === "sent") {
+        await view.accept();
+        expect(Peer.instances).toHaveLength(1);
+      } else if (stage === "accepted") {
+        expect(Peer.instances.at(-1)?.close).toHaveBeenCalledOnce();
+      }
+      await advance(15 * 60_000);
 
-    expect(view.starts()).toHaveLength(stage === "queued" ? 2 : 3);
-    expect(view.stops()).toHaveLength(stage === "queued" ? 0 : 1);
-    expect(screen.getByRole("status").textContent).toBe("The PC stopped screen viewing.");
-    expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+      expect(view.starts()).toHaveLength(stage === "queued" ? 2 : 3);
+      expect(view.stops()).toHaveLength(stage === "queued" ? 0 : 1);
+      expect(screen.getByRole("status").textContent).toBe("The PC stopped screen viewing.");
+      expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
 
-    if (stage === "accepted") {
-      fireEvent.click(screen.getByRole("button", { name: "Start" }));
-      await view.accept();
-      const manualPeer = Peer.instances.at(-1)!;
-      act(() => publishScreenViewResult({
-        type: "screen.view.ended",
-        operationId: original.operationId,
-        reason: "host-stopped",
-        message: "The PC stopped screen viewing.",
-      }));
-      expect(manualPeer.close).not.toHaveBeenCalled();
-    }
-  });
+      if (stage === "accepted") {
+        fireEvent.click(screen.getByRole("button", { name: "Start" }));
+        await view.accept();
+        const manualPeer = Peer.instances.at(-1)!;
+        act(() =>
+          publishScreenViewResult({
+            type: "screen.view.ended",
+            operationId: original.operationId,
+            reason: "host-stopped",
+            message: "The PC stopped screen viewing.",
+          }),
+        );
+        expect(manualPeer.close).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("automatically renews the active mirror after the Relay control connection changes", async () => {
     const view = await openView();
@@ -1087,7 +1178,9 @@ describe("Relay screen renewal", () => {
     expect(screen.queryByRole("button", { name: "Start screen recording" })).toBeNull();
     fireEvent.click(exit);
 
-    expect(view.container.querySelector(".screen-view-workspace")?.classList).not.toContain("is-immersive");
+    expect(view.container.querySelector(".screen-view-workspace")?.classList).not.toContain(
+      "is-immersive",
+    );
     expect(screen.getByRole("status").textContent).toContain("Waiting to reconnect Screen View");
   });
 
@@ -1114,7 +1207,9 @@ describe("Relay screen renewal", () => {
       const view = await openView(true, true, true);
       const select = screen.getByLabelText<HTMLSelectElement>("Display");
       fireEvent.change(select, { target: { value: "display-2" } });
-      const request = view.send.mock.calls.find(([message]) => message.type === "screen.view.source.set")?.[0];
+      const request = view.send.mock.calls.find(
+        ([message]) => message.type === "screen.view.source.set",
+      )?.[0];
       if (request?.type !== "screen.view.source.set") {
         throw new Error("Missing display switch request.");
       }
@@ -1315,47 +1410,57 @@ describe("Relay screen renewal", () => {
     const view = await openView();
     const currentStream = view.video.srcObject;
     await advance(14 * 60_000);
-    vi.stubGlobal("MediaStream", class {
-      constructor() {
-        throw new Error("The browser could not create a stream");
-      }
-    });
+    vi.stubGlobal(
+      "MediaStream",
+      class {
+        constructor() {
+          throw new Error("The browser could not create a stream");
+        }
+      },
+    );
     await view.accept();
     expect(Peer.instances).toEqual([view.original]);
     expect(view.original.close).not.toHaveBeenCalled();
     expect(view.video.srcObject).toBe(currentStream);
   });
 
-  it.each([false, true])("retires pending SDP when the viewer leaves (renewal: %s)", async (renewing) => {
-    const existingView = renewing ? await openView() : undefined;
-    if (existingView) {
-      await advance(14 * 60_000);
-    }
-    let finishDescription!: () => void;
-    const pendingDescription = new Promise<void>((resolve) => {
-      finishDescription = resolve;
-    });
-    const setDescription = vi.spyOn(Peer.prototype, "setRemoteDescription").mockReturnValueOnce(pendingDescription);
-    const createAnswer = vi.spyOn(Peer.prototype, "createAnswer");
-    const view = existingView ?? (await openView(true, false));
-    if (existingView) {
-      await existingView.accept();
-    }
-    const operation = view.starts().at(-1)!;
-    expect(setDescription).toHaveBeenCalledOnce();
-    const candidate = Peer.instances.at(-1)!;
-    view.unmount();
-    expect(candidate.close).toHaveBeenCalledOnce();
-    await act(() => {
-      finishDescription();
-      return pendingDescription;
-    });
-    expect(createAnswer).not.toHaveBeenCalled();
-    expect(view.send).not.toHaveBeenCalledWith(expect.objectContaining({
-      type: "screen.view.answer",
-      operationId: operation.operationId,
-    }));
-  });
+  it.each([false, true])(
+    "retires pending SDP when the viewer leaves (renewal: %s)",
+    async (renewing) => {
+      const existingView = renewing ? await openView() : undefined;
+      if (existingView) {
+        await advance(14 * 60_000);
+      }
+      let finishDescription!: () => void;
+      const pendingDescription = new Promise<void>((resolve) => {
+        finishDescription = resolve;
+      });
+      const setDescription = vi
+        .spyOn(Peer.prototype, "setRemoteDescription")
+        .mockReturnValueOnce(pendingDescription);
+      const createAnswer = vi.spyOn(Peer.prototype, "createAnswer");
+      const view = existingView ?? (await openView(true, false));
+      if (existingView) {
+        await existingView.accept();
+      }
+      const operation = view.starts().at(-1)!;
+      expect(setDescription).toHaveBeenCalledOnce();
+      const candidate = Peer.instances.at(-1)!;
+      view.unmount();
+      expect(candidate.close).toHaveBeenCalledOnce();
+      await act(() => {
+        finishDescription();
+        return pendingDescription;
+      });
+      expect(createAnswer).not.toHaveBeenCalled();
+      expect(view.send).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "screen.view.answer",
+          operationId: operation.operationId,
+        }),
+      );
+    },
+  );
 
   it("releases the recording request when its Relay renewal fails before handoff", async () => {
     const view = await openView();
@@ -1363,14 +1468,16 @@ describe("Relay screen renewal", () => {
     await advance(9 * 60_000);
     fireEvent.click(screen.getByRole("button", { name: "Start screen recording" }));
     const failed = view.starts().at(-1)!;
-    act(() => publishScreenViewResult({
-      type: "screen.view.start.result",
-      operationId: failed.operationId,
-      displayId: failed.displayId,
-      succeeded: false,
-      code: "renewal-unavailable",
-      message: "The replacement was unavailable.",
-    }));
+    act(() =>
+      publishScreenViewResult({
+        type: "screen.view.start.result",
+        operationId: failed.operationId,
+        displayId: failed.displayId,
+        succeeded: false,
+        code: "renewal-unavailable",
+        message: "The replacement was unavailable.",
+      }),
+    );
     expect(screen.getByRole("status").textContent).toContain("could not renew for recording");
     expect(recording.start).not.toHaveBeenCalled();
     expect(view.original.close).not.toHaveBeenCalled();
@@ -1384,12 +1491,16 @@ describe("Relay screen renewal", () => {
     await advance(9 * 60_000);
     fireEvent.click(screen.getByRole("button", { name: "Start screen recording" }));
     const camera = screen.getByRole<HTMLButtonElement>("button", { name: "Capture PC screenshot" });
-    const record = screen.getByRole<HTMLButtonElement>("button", { name: "Start screen recording" });
+    const record = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start screen recording",
+    });
     expect(camera.disabled).toBe(true);
     expect(record.disabled).toBe(true);
     fireEvent.click(camera);
     fireEvent.click(record);
-    expect(view.send.mock.calls.some(([message]) => message.type === "file.transfer.start")).toBe(false);
+    expect(view.send.mock.calls.some(([message]) => message.type === "file.transfer.start")).toBe(
+      false,
+    );
     expect(view.starts()).toHaveLength(2);
     expect(recording.start).not.toHaveBeenCalled();
     expect(view.starts().at(-1)!.renewalOf).toBe(view.starts()[0]!.operationId);

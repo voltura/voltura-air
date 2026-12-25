@@ -144,8 +144,12 @@ describe("Apps window card", () => {
     act(() => {
       vi.advanceTimersByTime(180);
     });
-    expect(view.container.querySelector(".apps-preview-image-current")?.getAttribute("src")).toBe("blob:painted");
-    expect(view.container.querySelector(".apps-preview-image-incoming")?.classList.contains("is-ready")).toBe(false);
+    expect(view.container.querySelector(".apps-preview-image-current")?.getAttribute("src")).toBe(
+      "blob:painted",
+    );
+    expect(
+      view.container.querySelector(".apps-preview-image-incoming")?.classList.contains("is-ready"),
+    ).toBe(false);
     vi.useRealTimers();
   });
 
@@ -155,7 +159,9 @@ describe("Apps window card", () => {
     view.rerender(card("loading", vi.fn(), vi.fn(), "blob:invalid"));
     fireEvent.error(view.container.querySelector(".apps-preview-image-incoming")!);
     expect(view.container.querySelector(".apps-preview-image-incoming")).toBeNull();
-    expect(view.container.querySelector(".apps-preview-image-current.is-ready")?.getAttribute("src")).toBe("blob:painted");
+    expect(
+      view.container.querySelector(".apps-preview-image-current.is-ready")?.getAttribute("src"),
+    ).toBe("blob:painted");
   });
 
   it("shows minimized state and keeps close available as a semantic action", () => {

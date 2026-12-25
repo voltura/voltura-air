@@ -301,7 +301,8 @@ describe("Screen View overlay controls", () => {
   });
 
   it("retries the same volume step after a failed send", () => {
-    const send = vi.fn<(message: ClientMessage) => boolean>()
+    const send = vi
+      .fn<(message: ClientMessage) => boolean>()
       .mockReturnValue(true)
       .mockReturnValueOnce(true)
       .mockReturnValueOnce(false);
@@ -312,9 +313,11 @@ describe("Screen View overlay controls", () => {
       fireEvent.click(up);
     }
 
-    expect(send.mock.calls.map(([message]) =>
-      message.type === "audio.volume.set" ? message.volume : null,
-    )).toEqual([55, 60, 60, 65]);
+    expect(
+      send.mock.calls.map(([message]) =>
+        message.type === "audio.volume.set" ? message.volume : null,
+      ),
+    ).toEqual([55, 60, 60, 65]);
   });
 
   it("only sends volume commands on activation and accumulates rapid taps within bounds", () => {

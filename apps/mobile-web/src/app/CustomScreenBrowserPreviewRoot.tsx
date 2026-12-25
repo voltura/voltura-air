@@ -30,7 +30,10 @@ export function readCustomScreenPreview(url: string): PreviewOptions | null {
 export function CustomScreenBrowserPreviewRoot({ controlDepth, screenId }: PreviewOptions) {
   useAppTheme();
   return (
-    <WorkspaceErrorBoundary featureName="Custom screen preview" onBack={() => window.location.assign("/")}>
+    <WorkspaceErrorBoundary
+      featureName="Custom screen preview"
+      onBack={() => window.location.assign("/")}
+    >
       <CustomScreenBrowserPreview controlDepth={controlDepth} screenId={screenId} />
     </WorkspaceErrorBoundary>
   );

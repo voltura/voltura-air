@@ -204,9 +204,12 @@ test("HTML statistics report uses the comprehensive public source inventory", as
 test("standard statistics cache declarations without running repository tests", async () => {
   const root = await createStatisticsFixture();
   const file = path.join(root, "tests/scripts/publish-site.test.mjs");
-  const count = () => execFileSync(process.execPath, [scriptPath], {
-    cwd: root, encoding: "utf8", env: { ...process.env, VOLTURA_AIR_RELEASE_MODE: "standard" },
-  });
+  const count = () =>
+    execFileSync(process.execPath, [scriptPath], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, VOLTURA_AIR_RELEASE_MODE: "standard" },
+    });
   await writeFile(file, "throw Error('must never run');\ntest('one', () => {});\n");
   assert.match(count(), /Repository automation\s+1 files\s+1 cases/u);
   await writeFile(file, "test('two', () => {});\ntest('three', () => {});\n");

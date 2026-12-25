@@ -35,7 +35,10 @@ export interface PendingScreenMedia {
   audio: ScreenAudioAvailabilityRecord | null;
 }
 
-export function rememberPendingScreenMedia(data: unknown, previous: PendingScreenMedia): PendingScreenMedia {
+export function rememberPendingScreenMedia(
+  data: unknown,
+  previous: PendingScreenMedia,
+): PendingScreenMedia {
   if (!(data instanceof ArrayBuffer)) {
     return previous;
   }
@@ -46,9 +49,10 @@ export function rememberPendingScreenMedia(data: unknown, previous: PendingScree
   try {
     const record = parseScreenPlaintextRecord(bytes);
     if (record.type === "cursor") {
-      const cursor = !record.pngBytes && previous.cursor?.pngBytes
-        ? { ...record, pngBytes: previous.cursor.pngBytes }
-        : record;
+      const cursor =
+        !record.pngBytes && previous.cursor?.pngBytes
+          ? { ...record, pngBytes: previous.cursor.pngBytes }
+          : record;
       return { ...previous, cursor };
     }
     if (record.type === "audio-availability") {

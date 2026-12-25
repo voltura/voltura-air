@@ -186,9 +186,11 @@ it.each(["replacement text", "client identity"])(
     fireEvent.click(screen.getByRole("button", { name: "Select All" }));
     expect(screen.getByRole("button", { name: "Cut" })).toHaveProperty("disabled", false);
     view.rerender(
-      change === "replacement text"
-        ? <ClipboardReadMode {...props} text="Replacement" />
-        : <ClipboardReadMode {...props} clientId="another-client" />,
+      change === "replacement text" ? (
+        <ClipboardReadMode {...props} text="Replacement" />
+      ) : (
+        <ClipboardReadMode {...props} clientId="another-client" />
+      ),
     );
     view.rerender(<ClipboardReadMode {...props} />);
     expect(screen.getByRole("button", { name: "Cut" })).toHaveProperty("disabled", true);

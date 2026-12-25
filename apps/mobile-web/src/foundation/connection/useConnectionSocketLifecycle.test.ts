@@ -45,7 +45,12 @@ describe("lazyServerFrameHandler", () => {
     );
     const received: number[] = [];
     const fail = vi.fn();
-    const handle = lazyServerFrameHandler(load, () => true, (n) => received.push(n), fail);
+    const handle = lazyServerFrameHandler(
+      load,
+      () => true,
+      (n) => received.push(n),
+      fail,
+    );
     const burst = [handle(frame(1)), handle(frame(-1)), handle(frame(2))];
     expect(received).toEqual([]);
     await Promise.all(burst);
@@ -60,7 +65,12 @@ describe("lazyServerFrameHandler", () => {
     const validate = vi.fn(() => 1);
     const receive = vi.fn();
     const fail = vi.fn();
-    const handle = lazyServerFrameHandler(() => Promise.resolve(validate), () => active, receive, fail);
+    const handle = lazyServerFrameHandler(
+      () => Promise.resolve(validate),
+      () => active,
+      receive,
+      fail,
+    );
     const broken = lazyServerFrameHandler(
       () => Promise.reject(new Error("Unavailable chunk")),
       () => active,

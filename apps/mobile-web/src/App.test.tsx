@@ -1498,9 +1498,16 @@ describe("App header and mode navigation", () => {
     });
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("DeviceMotionEvent", { requestPermission: () => motionPermission });
-    vi.stubGlobal("DeviceOrientationEvent", { requestPermission: () => Promise.resolve("granted") });
+    vi.stubGlobal("DeviceOrientationEvent", {
+      requestPermission: () => Promise.resolve("granted"),
+    });
     mockConnection({
-      appsCapability: { enabled: true, permissionGranted: true, canUse: true, previewAvailable: false },
+      appsCapability: {
+        enabled: true,
+        permissionGranted: true,
+        canUse: true,
+        previewAvailable: false,
+      },
     });
     render(<App />);
 

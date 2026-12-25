@@ -54,39 +54,44 @@ export function useGyroMouse({
     onStopRef.current = onStop;
   }, [onSelectedChange, onStop]);
 
-  const setSelected = useCallback((next: boolean) => {
-    setSelectedState(next);
-    onSelectedChangeRef.current(next);
-    if (!next) {
-      permissionAttemptRef.current += 1;
-      sensorOwnerRef.current += 1;
-      engagedRef.current = false;
-      setEngagedState(false);
-      processor.resetMapping();
-      onStopRef.current();
-    }
-  }, [processor]);
+  const setSelected = useCallback(
+    (next: boolean) => {
+      setSelectedState(next);
+      onSelectedChangeRef.current(next);
+      if (!next) {
+        permissionAttemptRef.current += 1;
+        sensorOwnerRef.current += 1;
+        engagedRef.current = false;
+        setEngagedState(false);
+        processor.resetMapping();
+        onStopRef.current();
+      }
+    },
+    [processor],
+  );
 
   const finishPermission = useCallback(
     (permission: Promise<boolean>) => {
       const attempt = ++permissionAttemptRef.current;
-      return permission.catch(() => false).then((granted) => {
-        if (attempt !== permissionAttemptRef.current) {
-          return;
-        }
-        if (!granted) {
-          setMotionAllowed(false);
-          const initial = getGyroInitialAvailability();
-          setAvailability(initial === "ready" ? "denied" : initial);
+      return permission
+        .catch(() => false)
+        .then((granted) => {
+          if (attempt !== permissionAttemptRef.current) {
+            return;
+          }
+          if (!granted) {
+            setMotionAllowed(false);
+            const initial = getGyroInitialAvailability();
+            setAvailability(initial === "ready" ? "denied" : initial);
+            setSelected(true);
+            return;
+          }
+          processor.resetAll();
+          setMotionAllowed(true);
+          setAvailability("ready");
+          setListenerGeneration((current) => current + 1);
           setSelected(true);
-          return;
-        }
-        processor.resetAll();
-        setMotionAllowed(true);
-        setAvailability("ready");
-        setListenerGeneration((current) => current + 1);
-        setSelected(true);
-      });
+        });
     },
     [processor, setSelected],
   );
@@ -226,14 +231,17 @@ export function useGyroMouse({
     };
   }, [connected, enabledSurface, sessionKey, setSelected]);
 
-  const setEngaged = useCallback((next: boolean) => {
-    if (engagedRef.current === next) {
-      return;
-    }
-    engagedRef.current = next;
-    setEngagedState(next);
-    processor.reset();
-  }, [processor]);
+  const setEngaged = useCallback(
+    (next: boolean) => {
+      if (engagedRef.current === next) {
+        return;
+      }
+      engagedRef.current = next;
+      setEngagedState(next);
+      processor.reset();
+    },
+    [processor],
+  );
 
   return { availability, enableFromUserGesture, engaged, selected, setEngaged, setSelected };
 }

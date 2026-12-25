@@ -422,42 +422,45 @@ describe("TrackpadMode gyro movement", () => {
     expect(calls).toEqual(["left-click", "move-on", "move-off"]);
   });
 
-  it.each(["keyboard", "mouse"])("keeps the other Gyro clutch engaged after %s release", (first) => {
-    const setEngaged = vi.fn();
-    render(
-      <TrackpadMode
-        {...baseProps}
-        gyro={{
-          availability: "ready",
-          enableFromUserGesture: vi.fn(),
-          engaged: false,
-          selected: true,
-          setEngaged,
-          setSelected: vi.fn(),
-        }}
-      />,
-    );
-    const clutch = screen.getByRole("button", {
-      name: "Tap to click, double-tap to double-click, hold to move the mouse, two fingers to scroll",
-    });
-    const left = screen.getByRole("button", { name: "Left" });
-    fireEvent.keyDown(clutch, { key: " " });
-    fireEvent.pointerDown(left, { button: 0, pointerId: 7 });
-    const release = {
-      keyboard: () => fireEvent.keyUp(clutch, { key: " " }),
-      mouse: () => fireEvent.pointerUp(left, { pointerId: 7 }),
-    };
-    if (first === "keyboard") {
-      release.keyboard();
-      expect(setEngaged).toHaveBeenLastCalledWith(true);
-      release.mouse();
-    } else {
-      release.mouse();
-      expect(setEngaged).toHaveBeenLastCalledWith(true);
-      release.keyboard();
-    }
-    expect(setEngaged).toHaveBeenLastCalledWith(false);
-  });
+  it.each(["keyboard", "mouse"])(
+    "keeps the other Gyro clutch engaged after %s release",
+    (first) => {
+      const setEngaged = vi.fn();
+      render(
+        <TrackpadMode
+          {...baseProps}
+          gyro={{
+            availability: "ready",
+            enableFromUserGesture: vi.fn(),
+            engaged: false,
+            selected: true,
+            setEngaged,
+            setSelected: vi.fn(),
+          }}
+        />,
+      );
+      const clutch = screen.getByRole("button", {
+        name: "Tap to click, double-tap to double-click, hold to move the mouse, two fingers to scroll",
+      });
+      const left = screen.getByRole("button", { name: "Left" });
+      fireEvent.keyDown(clutch, { key: " " });
+      fireEvent.pointerDown(left, { button: 0, pointerId: 7 });
+      const release = {
+        keyboard: () => fireEvent.keyUp(clutch, { key: " " }),
+        mouse: () => fireEvent.pointerUp(left, { pointerId: 7 }),
+      };
+      if (first === "keyboard") {
+        release.keyboard();
+        expect(setEngaged).toHaveBeenLastCalledWith(true);
+        release.mouse();
+      } else {
+        release.mouse();
+        expect(setEngaged).toHaveBeenLastCalledWith(true);
+        release.keyboard();
+      }
+      expect(setEngaged).toHaveBeenLastCalledWith(false);
+    },
+  );
 
   it("does not leave a Gyro hold armed when an uncaptured pointer leaves the surface", () => {
     vi.useFakeTimers();
@@ -769,7 +772,13 @@ describe("TrackpadMode click buttons", () => {
     (isExpanded) => {
       const onMouseButtonDown = vi.fn();
       const onMouseButtonUp = vi.fn();
-      render(<TrackpadMode {...baseProps} isExpanded={isExpanded} {...{ onMouseButtonDown, onMouseButtonUp }} />);
+      render(
+        <TrackpadMode
+          {...baseProps}
+          isExpanded={isExpanded}
+          {...{ onMouseButtonDown, onMouseButtonUp }}
+        />,
+      );
       const left = screen.getByRole("button", { name: "Left" });
       fireEvent.pointerDown(left, { button: 0, pointerId: 9, pointerType: "mouse" });
       fireEvent.pointerOut(left, { pointerId: 9, pointerType: "mouse" });

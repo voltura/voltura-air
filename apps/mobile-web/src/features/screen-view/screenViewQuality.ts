@@ -22,7 +22,9 @@ export interface ScreenViewQualityResult {
   };
 }
 
-export function preferLowDelayVideo(receiver: Partial<Pick<RTCRtpReceiver, "jitterBufferTarget">> | undefined) {
+export function preferLowDelayVideo(
+  receiver: Partial<Pick<RTCRtpReceiver, "jitterBufferTarget">> | undefined,
+) {
   if (receiver && "jitterBufferTarget" in receiver) {
     try {
       receiver.jitterBufferTarget = 0;
@@ -53,22 +55,25 @@ export function startScreenViewQualityMonitor(
     }
     const starting = startupSamples > 0 && waitingForVideo?.();
     startupSamples = starting ? startupSamples - 1 : 0;
-    timeout = window.setTimeout(async () => {
-      timeout = undefined;
-      sampling = true;
-      const epoch = generation;
-      try {
-        const report = await peer.getStats();
-        if (!canceled && generation === epoch && peer.connectionState === "connected") {
-          onReport(report);
+    timeout = window.setTimeout(
+      async () => {
+        timeout = undefined;
+        sampling = true;
+        const epoch = generation;
+        try {
+          const report = await peer.getStats();
+          if (!canceled && generation === epoch && peer.connectionState === "connected") {
+            onReport(report);
+          }
+        } catch {
+          // Browser statistics are optional display information.
+        } finally {
+          sampling = false;
+          schedule();
         }
-      } catch {
-        // Browser statistics are optional display information.
-      } finally {
-        sampling = false;
-        schedule();
-      }
-    }, starting ? 250 : 2_000);
+      },
+      starting ? 250 : 2_000,
+    );
   };
   const onConnectionStateChange = () => {
     generation += 1;

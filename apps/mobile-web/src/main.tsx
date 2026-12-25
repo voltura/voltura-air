@@ -52,12 +52,7 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-if (
-  !fileManagerPreview &&
-  !screenViewPreview &&
-  preview === null &&
-  "serviceWorker" in navigator
-) {
+if (!fileManagerPreview && !screenViewPreview && preview === null && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js?build=${encodeURIComponent(__WEB_BUILD_ID__)}`, {

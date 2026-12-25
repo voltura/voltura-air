@@ -137,9 +137,12 @@ describe("useClipboardRead", () => {
 
   it("retires visible text and pending reads when the authenticated connection changes", async () => {
     const send = vi.fn<(payload: ClientMessage) => void>();
-    const { result, rerender } = renderHook(({ epoch }) => useClipboardRead("paired", epoch, send), {
-      initialProps: { epoch: 1 },
-    });
+    const { result, rerender } = renderHook(
+      ({ epoch }) => useClipboardRead("paired", epoch, send),
+      {
+        initialProps: { epoch: 1 },
+      },
+    );
     const response = (operationId: string): ClipboardGetResultMessage => ({
       type: "clipboard.get.result",
       operationId,

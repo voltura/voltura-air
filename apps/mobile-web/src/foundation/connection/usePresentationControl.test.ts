@@ -161,7 +161,9 @@ describe("usePresentationControl", () => {
       result.current.requestPowerPointLaunch("presentation-1"),
     ];
     let originalIds: (string | null)[] = [];
-    act(() => { originalIds = requestAll(); });
+    act(() => {
+      originalIds = requestAll();
+    });
     expect(originalIds).toEqual(Array(4).fill(expect.any(String)));
 
     rerender({ epoch: 2 });

@@ -179,7 +179,8 @@ export function useKeyboardModeController({
 
   const setLiveKeyboardText = (nextText: string, caretPosition: number) => {
     const value = toLiveKeyboardValue(nextText);
-    const caret = liveKeyboardSentinel.length + Math.max(0, Math.min(caretPosition, nextText.length));
+    const caret =
+      liveKeyboardSentinel.length + Math.max(0, Math.min(caretPosition, nextText.length));
     const textarea = keyboardTextareaRef.current;
     if (textarea) {
       textarea.value = value;

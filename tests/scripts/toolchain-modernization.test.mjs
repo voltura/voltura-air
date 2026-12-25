@@ -56,9 +56,9 @@ test("language toolchains retain their intentional compatibility boundaries", ()
   const compatibility = json("scripts/powershell-compatibility.json");
   const hostPreflight = read("scripts/host-preflight.ps1");
 
-  assert.equal(mobile.devDependencies.typescript, "7.0.2");
-  assert.equal(json("services/relay/package.json").devDependencies.typescript, "7.0.2");
-  assert.equal(json("package.json").devDependencies.typescript, "7.0.2");
+  assert.equal(mobile.devDependencies.typescript, "7.1.2");
+  assert.equal(json("services/relay/package.json").devDependencies.typescript, "7.1.2");
+  assert.equal(json("package.json").devDependencies.typescript, "7.1.2");
   assert.match(cursorBuild, /\/std:c17 \/analyze \/O2 \/MT \/W4 \/WX/u);
   assert.doesNotMatch(cursorBuild, /\/std:clatest|\/std:c23/u);
   assert.ok(compatibility.windowsPowerShell51.includes("build-cursor-watchdog.ps1"));

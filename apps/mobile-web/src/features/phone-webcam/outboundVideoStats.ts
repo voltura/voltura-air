@@ -32,10 +32,16 @@ export function readOutboundVideoReport(report: RTCStatsReport): OutboundVideoSt
       continue;
     }
     bytesSent += row.bytesSent;
-    frames = frames !== undefined && validStat(row.framesEncoded) ? frames + row.framesEncoded : undefined;
-    keys = keys !== undefined && validStat(row.keyFramesEncoded) ? keys + row.keyFramesEncoded : undefined;
+    frames =
+      frames !== undefined && validStat(row.framesEncoded) ? frames + row.framesEncoded : undefined;
+    keys =
+      keys !== undefined && validStat(row.keyFramesEncoded)
+        ? keys + row.keyFramesEncoded
+        : undefined;
     const rowArea =
-      validStat(row.frameWidth, 1) && validStat(row.frameHeight, 1) ? row.frameWidth * row.frameHeight : 0;
+      validStat(row.frameWidth, 1) && validStat(row.frameHeight, 1)
+        ? row.frameWidth * row.frameHeight
+        : 0;
     if (rowArea > area) {
       largest = row;
       area = rowArea;
@@ -48,7 +54,9 @@ export function readOutboundVideoReport(report: RTCStatsReport): OutboundVideoSt
   return {
     bytesSent,
     ...(frames === undefined ? {} : { framesEncoded: frames }),
-    ...(keys === undefined || frames === undefined || keys > frames ? {} : { keyFramesEncoded: keys }),
+    ...(keys === undefined || frames === undefined || keys > frames
+      ? {}
+      : { keyFramesEncoded: keys }),
     ...(validStat(frameWidth, 1) ? { frameWidth } : {}),
     ...(validStat(frameHeight, 1) ? { frameHeight } : {}),
     ...(validStat(framesPerSecond) ? { framesPerSecond } : {}),

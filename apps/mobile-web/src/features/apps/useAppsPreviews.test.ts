@@ -118,7 +118,9 @@ describe("Apps preview lifetime", () => {
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     await accepting;
     expect(peers[0]!.close).toHaveBeenCalledOnce();
-    expect(setMessage).toHaveBeenCalledWith(expect.stringContaining("preview connection timed out"));
+    expect(setMessage).toHaveBeenCalledWith(
+      expect.stringContaining("preview connection timed out"),
+    );
   });
 
   it("releases a failed preview peer even when the browser omits its channel-close event", async () => {
@@ -156,7 +158,10 @@ describe("Apps preview lifetime", () => {
 
   it("keeps a progressing image and accepts the next visible image after an idle timeout", async () => {
     vi.useFakeTimers();
-    const createObjectURL = vi.fn().mockReturnValueOnce("blob:center").mockReturnValueOnce("blob:neighbor");
+    const createObjectURL = vi
+      .fn()
+      .mockReturnValueOnce("blob:center")
+      .mockReturnValueOnce("blob:neighbor");
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
     const { result } = setup(true, 4, 2);
     await act(() => result.current.acceptPreviewOffer(offer));
@@ -173,7 +178,9 @@ describe("Apps preview lifetime", () => {
       channel.deliverImageData(center, 1);
     });
     expect(result.current.previewUrls.get(center)).toBe("blob:center");
-    act(() => { vi.advanceTimersByTime(10_000); });
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
     expect(result.current.previewStates.get(neighbor)).toBe("unavailable");
     act(() => {
       channel.deliverImageHeader(neighbor);
@@ -188,7 +195,9 @@ describe("Apps preview lifetime", () => {
     const revokeObjectURL = vi.fn();
     vi.stubGlobal("URL", { createObjectURL: () => "blob:preview", revokeObjectURL });
     const { result } = setup(true);
-    act(() => { vi.advanceTimersByTime(15_000); });
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
     expect(result.current.previewConnectionUnavailable).toBe(true);
     await act(() => result.current.acceptPreviewOffer(offer));
     const channel = new PreviewChannel();
@@ -199,7 +208,9 @@ describe("Apps preview lifetime", () => {
       channel.deliverImageHeader(previewWindowId(0));
       channel.deliverImageData(previewWindowId(0));
     });
-    act(() => { channel.dispatchEvent(new Event("close")); });
+    act(() => {
+      channel.dispatchEvent(new Event("close"));
+    });
     expect(result.current.previewConnectionUnavailable).toBe(true);
     expect(result.current.previewUrls.size).toBe(0);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview");
@@ -391,14 +402,18 @@ describe("Apps preview lifetime", () => {
 
   it("releases a preview when the answer cannot be sent", async () => {
     const { result, send, setMessage } = setup();
-    send.mockImplementation((message) => message.type === "apps.preview.answer" ? false : undefined);
+    send.mockImplementation((message) =>
+      message.type === "apps.preview.answer" ? false : undefined,
+    );
     await act(() => result.current.acceptPreviewOffer(offer));
     expect(peers[0]!.close).toHaveBeenCalledOnce();
     expect(result.current.ownsPreview(offer.previewId)).toBe(false);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      type: "apps.preview.stop",
-      previewId: offer.previewId,
-    }));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "apps.preview.stop",
+        previewId: offer.previewId,
+      }),
+    );
     expect(setMessage).toHaveBeenCalledWith(expect.stringContaining("answer could not be sent"));
   });
 
@@ -460,7 +475,10 @@ function setup(withWindow = false, windowCount = 1, defaultSelectedIndex = 0) {
   return {
     send,
     setMessage,
-    ...renderHook<ReturnType<typeof useAppsPreviews>, { previewAvailable: boolean; selectedIndex?: number }>(
+    ...renderHook<
+      ReturnType<typeof useAppsPreviews>,
+      { previewAvailable: boolean; selectedIndex?: number }
+    >(
       ({ previewAvailable, selectedIndex = defaultSelectedIndex }) =>
         useAppsPreviews({
           activePc: {

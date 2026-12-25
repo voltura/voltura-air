@@ -109,7 +109,8 @@ function screenSpecialKey(key: string, code: string) {
     return code;
   }
   return supportedSpecialKeys.has(key) ||
-    /^[A-Za-z0-9]$/.test(key) || (key.length === 1 && shortcutPunctuation.includes(key))
+    /^[A-Za-z0-9]$/.test(key) ||
+    (key.length === 1 && shortcutPunctuation.includes(key))
     ? key
     : null;
 }

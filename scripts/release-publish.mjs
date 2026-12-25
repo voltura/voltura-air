@@ -51,12 +51,27 @@ function runCommand(command, args = [], { captureOutput = false, allowFailure = 
     windowsHide: true,
   });
   if (process.env.VOLTURA_AIR_TIMING_DIR) {
-    const label = command === "npm" ? args[1] : command === "node" ? path.basename(args[0]) :
-      command === "pwsh" ? "installer signature" : command + " " + args[0];
-    const record = { step: label, ms: Math.round(performance.now() - start), ok: result.status === 0 };
+    const label =
+      command === "npm"
+        ? args[1]
+        : command === "node"
+          ? path.basename(args[0])
+          : command === "pwsh"
+            ? "installer signature"
+            : command + " " + args[0];
+    const record = {
+      step: label,
+      ms: Math.round(performance.now() - start),
+      ok: result.status === 0,
+    };
     try {
-      writeFileSync(path.join(process.env.VOLTURA_AIR_TIMING_DIR, crypto.randomUUID() + ".json"), JSON.stringify(record));
-    } catch (error) { console.warn("Timing unavailable", error.message); }
+      writeFileSync(
+        path.join(process.env.VOLTURA_AIR_TIMING_DIR, crypto.randomUUID() + ".json"),
+        JSON.stringify(record),
+      );
+    } catch (error) {
+      console.warn("Timing unavailable", error.message);
+    }
   }
   if (result.error) {
     throw result.error;

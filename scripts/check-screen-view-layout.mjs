@@ -186,7 +186,9 @@ try {
           zoom.x + zoom.width > viewport.width - right + 1 ||
           (fullscreen && zoom.y + zoom.height > viewport.height - bottom + 1)
         ) {
-          throw new Error(`Zoom reset crosses a landscape safe-area inset, fullscreen=${fullscreen}`);
+          throw new Error(
+            `Zoom reset crosses a landscape safe-area inset, fullscreen=${fullscreen}`,
+          );
         }
         await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { right: 0, bottom: 0 } });
       }
@@ -196,7 +198,9 @@ try {
         const shortcutsFit = await shortcuts.evaluate((group) => {
           const stage = group.closest(".screen-view-stage").getBoundingClientRect();
           const zoom = document.querySelector(".screen-view-zoom-reset").getBoundingClientRect();
-          const left = document.querySelector(".screen-view-overlay-actions").getBoundingClientRect();
+          const left = document
+            .querySelector(".screen-view-overlay-actions")
+            .getBoundingClientRect();
           const bounds = group.getBoundingClientRect();
           return (
             bounds.left >= stage.left &&

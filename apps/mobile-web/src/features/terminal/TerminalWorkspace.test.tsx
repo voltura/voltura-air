@@ -281,7 +281,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function startRequestId(send: ReturnType<typeof vi.fn<(message: ClientMessage) => boolean | void>>): string {
+function startRequestId(
+  send: ReturnType<typeof vi.fn<(message: ClientMessage) => boolean | void>>,
+): string {
   const request = send.mock.calls.find(([message]) => message.type === "terminal.start")?.[0];
   if (request?.type !== "terminal.start") {
     throw new Error("Expected Terminal start");
@@ -400,7 +402,9 @@ describe("TerminalWorkspace", () => {
   it("retires an offer that starts beyond output rendered for the current terminal", async () => {
     const { channel, offer, send } = await connectTerminal();
     act(() => channel.emit("close"));
-    const attach = send.mock.calls.map(([message]) => message).find((message) => message.type === "terminal.attach")!;
+    const attach = send.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "terminal.attach")!;
     await act(async () => {
       publishTerminalResult({ ...offer, operationId: attach.operationId, acknowledgedOffset: 1 });
       await Promise.resolve();
@@ -580,10 +584,14 @@ describe("TerminalWorkspace", () => {
     const applyingOffer = new Promise<void>((resolve) => {
       finishDescription = resolve;
     });
-    vi.spyOn(FakePeerConnection.prototype, "setRemoteDescription").mockReturnValueOnce(applyingOffer);
+    vi.spyOn(FakePeerConnection.prototype, "setRemoteDescription").mockReturnValueOnce(
+      applyingOffer,
+    );
     const createAnswer = vi.spyOn(FakePeerConnection.prototype, "createAnswer");
     act(() => channel.emit("close"));
-    const attach = send.mock.calls.map(([message]) => message).find((message) => message.type === "terminal.attach")!;
+    const attach = send.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "terminal.attach")!;
     await act(() => {
       publishTerminalResult({ ...offer, operationId: attach.operationId });
       return Promise.resolve();
@@ -597,15 +605,17 @@ describe("TerminalWorkspace", () => {
     });
     expect(close).toHaveBeenCalledOnce();
     expect(createAnswer).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({
-      type: "terminal.answer",
-      offerOperationId: attach.operationId,
-    }));
+    expect(send).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "terminal.answer",
+        offerOperationId: attach.operationId,
+      }),
+    );
   });
 
   it("retires a peer immediately when its answer cannot be sent", async () => {
     const send = vi.fn<(message: ClientMessage) => boolean | void>();
-    send.mockImplementation((message) => message.type === "terminal.answer" ? false : undefined);
+    send.mockImplementation((message) => (message.type === "terminal.answer" ? false : undefined));
     const close = vi.spyOn(FakePeerConnection.prototype, "close");
     await startTerminalNegotiation(send);
     expect(close).toHaveBeenCalledOnce();
@@ -614,7 +624,9 @@ describe("TerminalWorkspace", () => {
 
   it("ignores stale Terminal answer errors and closes only the peer whose answer was rejected", async () => {
     const { peer, send } = await connectTerminal();
-    const answer = send.mock.calls.map(([message]) => message).find((message) => message.type === "terminal.answer")!;
+    const answer = send.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "terminal.answer")!;
     const failure = {
       type: "terminal.answer.result" as const,
       operationId: "retired-answer",
@@ -632,15 +644,19 @@ describe("TerminalWorkspace", () => {
   it("keeps the attach deadline when an answer error from the previous peer arrives", async () => {
     const { channel, peer, send } = await connectTerminal();
     vi.useFakeTimers();
-    const answer = send.mock.calls.map(([message]) => message).find((message) => message.type === "terminal.answer")!;
+    const answer = send.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "terminal.answer")!;
     act(() => channel.emit("close"));
     expect(peer.close).toHaveBeenCalledOnce();
-    act(() => publishTerminalResult({
-      type: "terminal.answer.result",
-      operationId: answer.operationId,
-      succeeded: false,
-      message: "The previous answer expired.",
-    }));
+    act(() =>
+      publishTerminalResult({
+        type: "terminal.answer.result",
+        operationId: answer.operationId,
+        succeeded: false,
+        message: "The previous answer expired.",
+      }),
+    );
     expect(screen.getByText("Reconnecting Terminal…")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     expect(peer.close).toHaveBeenCalledOnce();
@@ -652,7 +668,9 @@ describe("TerminalWorkspace", () => {
     const stop = screen.getByRole("button", { name: "Stop" });
     fireEvent.click(stop);
     fireEvent.click(stop);
-    const stops = send.mock.calls.map(([message]) => message).filter((message) => message.type === "terminal.stop");
+    const stops = send.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.type === "terminal.stop");
     const failure = {
       type: "terminal.stop.result" as const,
       operationId: stops[0]!.operationId,
@@ -668,7 +686,7 @@ describe("TerminalWorkspace", () => {
 
   it("reports a Stop request that cannot be sent and lets Stop be retried", async () => {
     const { peer, send } = await connectTerminal();
-    send.mockImplementation((message) => message.type === "terminal.stop" ? false : undefined);
+    send.mockImplementation((message) => (message.type === "terminal.stop" ? false : undefined));
     const stop = screen.getByRole("button", { name: "Stop" });
     fireEvent.click(stop);
     expect(screen.getByText(/Terminal stop request could not be sent/)).toBeTruthy();
@@ -807,10 +825,14 @@ describe("TerminalWorkspace", () => {
     record[0] = 0x12;
     record[9] = 65;
     act(() => channel.emit("message", new MessageEvent("message", { data: record.buffer })));
-    act(() => publishTerminalResult({ type: "terminal.ended", terminalId, reason: "shell-exited" }));
+    act(() =>
+      publishTerminalResult({ type: "terminal.ended", terminalId, reason: "shell-exited" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Start Terminal" }));
 
-    expect(send.mock.calls.filter(([message]) => message.type === "terminal.start")).toHaveLength(2);
+    expect(send.mock.calls.filter(([message]) => message.type === "terminal.start")).toHaveLength(
+      2,
+    );
     expect(xtermWrites.callbacks).toHaveLength(2);
     const [oldOutput, resetBarrier] = xtermWrites.callbacks;
     expect(xtermReset).not.toHaveBeenCalled();

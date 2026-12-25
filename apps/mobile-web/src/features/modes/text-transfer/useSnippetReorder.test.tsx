@@ -214,7 +214,9 @@ it("cancels a snippet long press when the user collapses its list", () => {
   const clientId = "collapse-reorder-regression";
   saveTextSnippets(clientId, initial);
   try {
-    render(<SavedTextSnippets clientId={clientId} draft="" initiallyOpen onLoadSnippet={vi.fn()} />);
+    render(
+      <SavedTextSnippets clientId={clientId} draft="" initiallyOpen onLoadSnippet={vi.fn()} />,
+    );
     const card = screen.getByRole("button", { name: "Alpha" }).closest("li")!;
     const details = card.closest("details")!;
     fireEvent.touchStart(card, { touches: [touch()] });

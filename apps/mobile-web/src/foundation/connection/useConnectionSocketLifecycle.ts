@@ -839,7 +839,8 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           );
         }
         const fileTransfer = lazyMessages(
-          async () => (await import("./fileTransferServerProtocol")).validateFileTransferServerMessage,
+          async () =>
+            (await import("./fileTransferServerProtocol")).validateFileTransferServerMessage,
           completeFileManagerMessage,
           "The file transfer protocol could not be loaded. Retrying...",
           "VAIR-FILE-TRANSFER-PROTOCOL",
@@ -851,7 +852,8 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           "VAIR-TERMINAL-PROTOCOL",
         );
         const assistant = lazyMessages(
-          async () => (await import("./aiAssistantServerProtocol")).validateAiAssistantServerMessage,
+          async () =>
+            (await import("./aiAssistantServerProtocol")).validateAiAssistantServerMessage,
           publishAiAssistantResult,
           "The AI Assistant protocol could not be loaded. Retrying...",
           "VAIR-AI-ASSISTANT-PROTOCOL",

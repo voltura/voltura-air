@@ -128,9 +128,12 @@ describe("usePresentationReportSave", () => {
 
   it("freezes the pending identity for retry when the connection is lost", () => {
     const send = vi.fn();
-    const { result, rerender } = renderHook(({ state }) => usePresentationReportSave(state, 1, send), {
-      initialProps: { state: "paired" as ConnectionState },
-    });
+    const { result, rerender } = renderHook(
+      ({ state }) => usePresentationReportSave(state, 1, send),
+      {
+        initialProps: { state: "paired" as ConnectionState },
+      },
+    );
 
     let operationId: string | null = null;
     act(() => {
@@ -180,7 +183,9 @@ describe("usePresentationReportSave", () => {
       { initialProps: { epoch: 1 } },
     );
     let operationId: string | null = null;
-    act(() => { operationId = result.current.requestPresentationReportSave(payload); });
+    act(() => {
+      operationId = result.current.requestPresentationReportSave(payload);
+    });
 
     rerender({ epoch: 2 });
 
@@ -188,10 +193,15 @@ describe("usePresentationReportSave", () => {
     expect(result.current.presentationReportSaveResult?.code).toBe(
       "VAIR-PRESENTATION-SAVE-DISCONNECTED",
     );
-    expect(result.current.completePresentationReportSave({
-      type: "presentation.report.save.result", operationId: operationId!,
-      reportId: payload.reportId, succeeded: true, message: "Saved.",
-    })).toBe(false);
+    expect(
+      result.current.completePresentationReportSave({
+        type: "presentation.report.save.result",
+        operationId: operationId!,
+        reportId: payload.reportId,
+        succeeded: true,
+        message: "Saved.",
+      }),
+    ).toBe(false);
     act(() => {
       expect(result.current.requestPresentationReportSave(payload)).toBe(operationId);
     });
@@ -203,18 +213,27 @@ describe("usePresentationReportSave", () => {
     const send = vi.fn();
     const { result } = renderHook(() => usePresentationReportSave("paired", 1, send));
     let operationId: string | null = null;
-    act(() => { operationId = result.current.requestPresentationReportSave(payload); });
+    act(() => {
+      operationId = result.current.requestPresentationReportSave(payload);
+    });
     await act(() => vi.advanceTimersByTime(5_000));
     act(() => {
-      expect(result.current.completePresentationReportSave({
-        type: "presentation.report.save.result", operationId: operationId!,
-        reportId: payload.reportId, succeeded: false, message: "Retry later.",
-      })).toBe(true);
+      expect(
+        result.current.completePresentationReportSave({
+          type: "presentation.report.save.result",
+          operationId: operationId!,
+          reportId: payload.reportId,
+          succeeded: false,
+          message: "Retry later.",
+        }),
+      ).toBe(true);
       expect(result.current.requestPresentationReportSave(payload)).toBe(operationId);
     });
     await act(() => vi.advanceTimersByTime(7_999));
     expect(result.current.pendingPresentationReportSave?.operationId).toBe(operationId);
     await act(() => vi.advanceTimersByTime(1));
-    expect(result.current.presentationReportSaveResult?.code).toBe("VAIR-PRESENTATION-SAVE-TIMEOUT");
+    expect(result.current.presentationReportSaveResult?.code).toBe(
+      "VAIR-PRESENTATION-SAVE-TIMEOUT",
+    );
   });
 });

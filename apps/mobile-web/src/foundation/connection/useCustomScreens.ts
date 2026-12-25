@@ -208,7 +208,10 @@ export function useCustomScreens(
       } else {
         pendingByButtonRef.current.delete(pending.buttonKey);
         setPendingButtonsState((current) => {
-          if (current.connectionEpoch !== connectionEpoch || !current.values.has(pending.buttonKey)) {
+          if (
+            current.connectionEpoch !== connectionEpoch ||
+            !current.values.has(pending.buttonKey)
+          ) {
             return current;
           }
           const next = new Set(current.values);
@@ -297,9 +300,9 @@ export function useCustomScreens(
       if (buttonCount === 0) {
         setPendingButtonsState((current) => ({
           connectionEpoch,
-          values: new Set(
-            current.connectionEpoch === connectionEpoch ? current.values : [],
-          ).add(buttonKey),
+          values: new Set(current.connectionEpoch === connectionEpoch ? current.values : []).add(
+            buttonKey,
+          ),
         }));
       }
     },
@@ -314,7 +317,8 @@ export function useCustomScreens(
       ? definitionState.value
       : null;
   const getResult =
-    isCurrentConnection && getResultState?.connectionEpoch === connectionEpoch &&
+    isCurrentConnection &&
+    getResultState?.connectionEpoch === connectionEpoch &&
     getResultState.catalogRevision === catalogRevision
       ? getResultState.value
       : null;
@@ -323,7 +327,11 @@ export function useCustomScreens(
       ? invokeResultState.value
       : null;
   const pendingButtonIds = useMemo(() => {
-    if (!definition || !isCurrentConnection || pendingButtonsState.connectionEpoch !== connectionEpoch) {
+    if (
+      !definition ||
+      !isCurrentConnection ||
+      pendingButtonsState.connectionEpoch !== connectionEpoch
+    ) {
       return emptyPendingButtons;
     }
     const prefix = screenRevisionPrefix(definition.id, definition.revision);

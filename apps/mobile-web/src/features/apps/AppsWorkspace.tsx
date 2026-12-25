@@ -424,7 +424,8 @@ export function AppsWorkspace({
           pending?.operationId !== result.operationId ||
           !pending.awaitingResult ||
           pending.target.windowId !== result.windowId ||
-          result.type !== (pending.type === "activate" ? "apps.activate.result" : "apps.close.result")
+          result.type !==
+            (pending.type === "activate" ? "apps.activate.result" : "apps.close.result")
         ) {
           return;
         }

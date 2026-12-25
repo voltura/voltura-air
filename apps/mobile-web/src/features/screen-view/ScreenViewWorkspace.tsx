@@ -235,7 +235,9 @@ export default function ScreenViewWorkspace({
   const [credentialDeadline, setCredentialDeadline] = useState<number | null>(null);
   const recordAfterRenewalRef = useRef(false);
   const [recordAfterRenewal, setRecordAfterRenewal] = useState(false);
-  const disconnectedRecoveryRef = useRef<{ deadline: number; timer: number | undefined } | null>(null);
+  const disconnectedRecoveryRef = useRef<{ deadline: number; timer: number | undefined } | null>(
+    null,
+  );
   const recoverLostVideoRef = useRef<(() => void) | null>(null);
   const relayRecoveryRef = useRef<RelayRecovery | null>(null);
   // A fresh automatic start still belongs to the viewing request it replaces.
@@ -372,14 +374,16 @@ export default function ScreenViewWorkspace({
       return false;
     }
     flushDirectMove();
-    return send({
-      type: "screen.pointer.button",
-      inputContext: "screen-view",
-      displayId: selected,
-      ...point,
-      button,
-      action,
-    }) !== false;
+    return (
+      send({
+        type: "screen.pointer.button",
+        inputContext: "screen-view",
+        displayId: selected,
+        ...point,
+        button,
+        action,
+      }) !== false
+    );
   }
 
   function releaseDirectButtons(point = lastDirectPointRef.current) {
@@ -920,8 +924,11 @@ export default function ScreenViewWorkspace({
         await video.play();
       } catch (error) {
         if (
-          !allowMutedFallback || !startedUnmuted || !isCurrent() ||
-          !(error instanceof DOMException) || error.name !== "NotAllowedError"
+          !allowMutedFallback ||
+          !startedUnmuted ||
+          !isCurrent() ||
+          !(error instanceof DOMException) ||
+          error.name !== "NotAllowedError"
         ) {
           throw error;
         }
@@ -1234,11 +1241,19 @@ export default function ScreenViewWorkspace({
         return;
       }
       const track = event.track;
-      if ((track.kind !== "video" && track.kind !== "audio") || track.readyState === "ended" || !videoRef.current) {
+      if (
+        (track.kind !== "video" && track.kind !== "audio") ||
+        track.readyState === "ended" ||
+        !videoRef.current
+      ) {
         return;
       }
       traceScreenView("remote_track_received", track.kind);
-      if (stream.getTracks().some((existing) => existing.kind === track.kind && existing.readyState !== "ended")) {
+      if (
+        stream
+          .getTracks()
+          .some((existing) => existing.kind === track.kind && existing.readyState !== "ended")
+      ) {
         if (track.kind === "video" && peerRef.current === peer) {
           void playVideo();
         }
@@ -1249,32 +1264,40 @@ export default function ScreenViewWorkspace({
       }
       stream.addTrack(track);
       if (track.kind === "video") {
-        track.addEventListener("ended", () => {
-          if (!isCurrentNegotiation() || hasLiveTrack(stream, "video")) {
-            return;
-          }
-          if (renewalRef.current?.peer === peer) {
-            failRenewal(
-              "The screen connection could not be restored. Ending the previous session...",
-            );
-          } else if (peerRef.current === peer && !renewalRef.current) {
-            recoverLostVideoRef.current?.();
-          }
-        }, { once: true, signal: setup.signal });
+        track.addEventListener(
+          "ended",
+          () => {
+            if (!isCurrentNegotiation() || hasLiveTrack(stream, "video")) {
+              return;
+            }
+            if (renewalRef.current?.peer === peer) {
+              failRenewal(
+                "The screen connection could not be restored. Ending the previous session...",
+              );
+            } else if (peerRef.current === peer && !renewalRef.current) {
+              recoverLostVideoRef.current?.();
+            }
+          },
+          { once: true, signal: setup.signal },
+        );
       } else {
-        track.addEventListener("ended", () => {
-          if (!isCurrentNegotiation() || !stream.getTracks().includes(track)) {
-            return;
-          }
-          stream.removeTrack(track);
-          if (peerRef.current !== peer) {
-            return;
-          }
-          setAudioTrackReady(false);
-          muteLocalSound();
-          recording.reportAudioUnavailable();
-          setAudioNotice("The PC audio track ended. Video is still available.");
-        }, { once: true, signal: setup.signal });
+        track.addEventListener(
+          "ended",
+          () => {
+            if (!isCurrentNegotiation() || !stream.getTracks().includes(track)) {
+              return;
+            }
+            stream.removeTrack(track);
+            if (peerRef.current !== peer) {
+              return;
+            }
+            setAudioTrackReady(false);
+            muteLocalSound();
+            recording.reportAudioUnavailable();
+            setAudioNotice("The PC audio track ended. Video is still available.");
+          },
+          { once: true, signal: setup.signal },
+        );
       }
       if (renewalRef.current?.peer === peer) {
         if (track.kind === "video") {
@@ -1415,7 +1438,8 @@ export default function ScreenViewWorkspace({
         "ice_gathering_ready",
         `${peer.iceGatheringState}, relay candidates: ${relayCandidateCount}`,
       );
-      const earlyAnswerSdp = peer.iceGatheringState !== "complete" ? firstRelayAnswerSdp : undefined;
+      const earlyAnswerSdp =
+        peer.iceGatheringState !== "complete" ? firstRelayAnswerSdp : undefined;
       const answerSdp = earlyAnswerSdp ?? peer.localDescription?.sdp;
       if (
         !answerSdp ||
@@ -1512,8 +1536,12 @@ export default function ScreenViewWorkspace({
 
   function markVideoReady(video: HTMLVideoElement, event: "loadeddata" | "playing") {
     const stream = remoteStreamRef.current;
-    if (!canReportScreenPlayback(peerRef.current) || !stream ||
-      video.srcObject !== stream || !hasLiveTrack(stream, "video")) {
+    if (
+      !canReportScreenPlayback(peerRef.current) ||
+      !stream ||
+      video.srcObject !== stream ||
+      !hasLiveTrack(stream, "video")
+    ) {
       return;
     }
     traceScreenView("first_frame_rendered", event);
@@ -1589,7 +1617,11 @@ export default function ScreenViewWorkspace({
         return;
       }
       recovery.timer = undefined;
-      if (peerRef.current === peer && peer.connectionState === "disconnected" && !renewalRef.current) {
+      if (
+        peerRef.current === peer &&
+        peer.connectionState === "disconnected" &&
+        !renewalRef.current
+      ) {
         recoverLostVideoRef.current?.();
       }
     };
@@ -1697,26 +1729,30 @@ export default function ScreenViewWorkspace({
     if (typeof peer.getStats !== "function") {
       return;
     }
-    stopQualityMonitorRef.current = startScreenViewQualityMonitor(peer, (report) => {
-      if (peerRef.current !== peer) {
-        return;
-      }
-      const result = screenViewQualityFromStats(
-        report,
-        videoRef.current,
-        qualitySampleRef.current,
-        performance.now(),
-      );
-      if (!result || peerRef.current !== peer) {
-        return;
-      }
-      qualitySampleRef.current = result.sample;
-      setQualityText(result.text);
-      const operationId = activeOperationRef.current;
-      if (operationId && capability.receiverQualityFeedback && result.feedback) {
-        send({ type: "screen.view.quality", operationId, ...result.feedback });
-      }
-    }, () => capability.receiverQualityFeedback === true && !qualitySampleRef.current?.framesDecoded);
+    stopQualityMonitorRef.current = startScreenViewQualityMonitor(
+      peer,
+      (report) => {
+        if (peerRef.current !== peer) {
+          return;
+        }
+        const result = screenViewQualityFromStats(
+          report,
+          videoRef.current,
+          qualitySampleRef.current,
+          performance.now(),
+        );
+        if (!result || peerRef.current !== peer) {
+          return;
+        }
+        qualitySampleRef.current = result.sample;
+        setQualityText(result.text);
+        const operationId = activeOperationRef.current;
+        if (operationId && capability.receiverQualityFeedback && result.feedback) {
+          send({ type: "screen.view.quality", operationId, ...result.feedback });
+        }
+      },
+      () => capability.receiverQualityFeedback === true && !qualitySampleRef.current?.framesDecoded,
+    );
   }
 
   function updateRecordingRenewalWait(waiting: boolean) {
@@ -2192,7 +2228,9 @@ export default function ScreenViewWorkspace({
                 onClick={() => {
                   const screenOperationId = activeOperationRef.current;
                   if (
-                    screenOperationId && selected && !pendingSourceRef.current &&
+                    screenOperationId &&
+                    selected &&
+                    !pendingSourceRef.current &&
                     !recordAfterRenewalRef.current
                   ) {
                     screenshotTransfer.startScreenCapture({
@@ -2267,7 +2305,8 @@ export default function ScreenViewWorkspace({
                   capability.relayRenewal &&
                   activePc.transportMode === "relay" &&
                   (credentialDeadline === null ||
-                    credentialDeadline - performance.now() < screenViewRecordingMaximumDurationMs + 120_000)
+                    credentialDeadline - performance.now() <
+                      screenViewRecordingMaximumDurationMs + 120_000)
                 ) {
                   updateRecordingRenewalWait(true);
                   setStatus("Preparing screen recording...");
@@ -2617,7 +2656,11 @@ export default function ScreenViewWorkspace({
   );
 }
 
-function createPendingOffer(operationId: string, displayId: string, renewalOf?: string): PendingOffer {
+function createPendingOffer(
+  operationId: string,
+  displayId: string,
+  renewalOf?: string,
+): PendingOffer {
   return {
     operationId,
     displayId,
@@ -2631,8 +2674,12 @@ function hasLiveTrack(stream: MediaStream, kind: "video" | "audio") {
 }
 
 function canReportScreenPlayback(peer: RTCPeerConnection | null) {
-  return peer !== null && peer.connectionState !== "disconnected" &&
-    peer.connectionState !== "failed" && peer.connectionState !== "closed";
+  return (
+    peer !== null &&
+    peer.connectionState !== "disconnected" &&
+    peer.connectionState !== "failed" &&
+    peer.connectionState !== "closed"
+  );
 }
 
 function stopScreenGesture(event: TouchEvent<HTMLElement>) {

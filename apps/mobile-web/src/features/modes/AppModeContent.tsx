@@ -6,7 +6,9 @@ import { TrackpadMode } from "./trackpad/TrackpadMode";
 import type { AppTab as Tab } from "./modeTypes";
 
 const PresentationMode = lazy(() =>
-  import("./presentation/PresentationMode").then((module) => ({ default: module.PresentationMode })),
+  import("./presentation/PresentationMode").then((module) => ({
+    default: module.PresentationMode,
+  })),
 );
 
 const RemoteMode = lazy(() =>
@@ -106,7 +108,11 @@ export function AppModeContent({
 
   if (tab === "presentation") {
     return (
-      <WorkspaceErrorBoundary key="presentation" featureName="Presentation" onBack={onBackToTrackpad}>
+      <WorkspaceErrorBoundary
+        key="presentation"
+        featureName="Presentation"
+        onBack={onBackToTrackpad}
+      >
         <PresentationMode
           {...presentationMode}
           renderTrackpad={({ isFullscreen, onToggleFullscreen }) => (
@@ -144,7 +150,11 @@ export function AppModeContent({
 
   if (tab === "clipboard-read") {
     return (
-      <WorkspaceErrorBoundary key="clipboard-read" featureName="Get text from PC" onBack={onBackToTrackpad}>
+      <WorkspaceErrorBoundary
+        key="clipboard-read"
+        featureName="Get text from PC"
+        onBack={onBackToTrackpad}
+      >
         <ClipboardReadMode {...clipboardReadMode} />
       </WorkspaceErrorBoundary>
     );

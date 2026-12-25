@@ -233,7 +233,9 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
       ? targetCard?.dataset.snippetId
       : undefined;
     if (!targetId && drag.snippetsPane) {
-      const cards = Array.from(drag.snippetsPane.querySelectorAll<HTMLElement>("[data-snippet-id]"));
+      const cards = Array.from(
+        drag.snippetsPane.querySelectorAll<HTMLElement>("[data-snippet-id]"),
+      );
       const firstCard = cards[0];
       const lastCard = cards[cards.length - 1];
       if (firstCard && touch.clientY < firstCard.getBoundingClientRect().top) {

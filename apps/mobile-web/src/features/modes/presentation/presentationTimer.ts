@@ -358,10 +358,7 @@ export function usePresentationTimer() {
       endedAt: null,
       elapsedSeconds: 0,
     };
-    setBreaks((current) => [
-      ...current,
-      { ...breakStart, breakNumber: current.length + 1 },
-    ]);
+    setBreaks((current) => [...current, { ...breakStart, breakNumber: current.length + 1 }]);
     setIsRunning(false);
     setIsPaused(true);
   };
@@ -475,9 +472,7 @@ export function usePresentationTimer() {
     [displayedBreaks],
   );
   const presentationSessionCount =
-    sessionStartedAt === null
-      ? 0
-      : 1 + breaks.length - (breaks.at(-1)?.endedAt === null ? 1 : 0);
+    sessionStartedAt === null ? 0 : 1 + breaks.length - (breaks.at(-1)?.endedAt === null ? 1 : 0);
   return {
     breakElapsedSeconds,
     breaks: displayedBreaks,

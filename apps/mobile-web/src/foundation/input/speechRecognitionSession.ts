@@ -87,7 +87,11 @@ export function createSpeechSession(
     finished = true;
     clearTimeout(endTimer);
     recognition.onstart = recognition.onaudiostart = recognition.onaudioend = null;
-    recognition.onspeechstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    recognition.onspeechstart =
+      recognition.onresult =
+      recognition.onerror =
+      recognition.onend =
+        null;
     onFinish();
   };
   const session: SpeechSession = {

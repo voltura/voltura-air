@@ -154,7 +154,13 @@ describe("ScreenViewWorkspace", () => {
     localStorage.setItem(`voltura-air.reconnect-key.client-test.${pcId}`, key.privateKey);
     render(
       <ScreenViewWorkspace
-        activePc={{ customName: false, id: pcId, name: "PC", url: pcId, hostIdentityPublicKey: key.reconnectPublicKey }}
+        activePc={{
+          customName: false,
+          id: pcId,
+          name: "PC",
+          url: pcId,
+          hostIdentityPublicKey: key.reconnectPublicKey,
+        }}
         capability={capability}
         clientId="client-test"
         onBack={vi.fn()}
@@ -182,7 +188,9 @@ describe("ScreenViewWorkspace", () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "screen.view.start" }));
     expect(selector.disabled).toBe(true);
     fireEvent.change(selector, { target: { value: "display-2" } });
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "screen.view.source.set" }));
+    expect(send).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "screen.view.source.set" }),
+    );
   });
   it("stops an unconfirmed display switch at its response deadline", () => {
     vi.useFakeTimers();
@@ -960,496 +968,497 @@ describe("ScreenViewWorkspace", () => {
   });
 
   it.each([
-    "blocked", "video-first", "audio-first", "playback-error", "overlapping-playback", "cursor-burst",
-  ] as const)(
-    "handles screen playback startup: %s",
-    async (scenario) => {
-      class FakePeerConnection {
-        static instance: FakePeerConnection | null = null;
-        readonly listeners = new Map<string, ((event: never) => void)[]>();
-        iceGatheringState: RTCIceGatheringState = "gathering";
-        connectionState: RTCPeerConnectionState = "new";
-        localDescription: RTCSessionDescriptionInit | null = null;
-        remoteDescription: RTCSessionDescriptionInit | null = null;
+    "blocked",
+    "video-first",
+    "audio-first",
+    "playback-error",
+    "overlapping-playback",
+    "cursor-burst",
+  ] as const)("handles screen playback startup: %s", async (scenario) => {
+    class FakePeerConnection {
+      static instance: FakePeerConnection | null = null;
+      readonly listeners = new Map<string, ((event: never) => void)[]>();
+      iceGatheringState: RTCIceGatheringState = "gathering";
+      connectionState: RTCPeerConnectionState = "new";
+      localDescription: RTCSessionDescriptionInit | null = null;
+      remoteDescription: RTCSessionDescriptionInit | null = null;
 
-        constructor() {
-          FakePeerConnection.instance = this;
+      constructor() {
+        FakePeerConnection.instance = this;
+      }
+      addEventListener(type: string, listener: (event: never) => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+      }
+      removeEventListener(type: string, listener: (event: never) => void) {
+        this.listeners.set(
+          type,
+          (this.listeners.get(type) ?? []).filter((entry) => entry !== listener),
+        );
+      }
+      setRemoteDescription(description: RTCSessionDescriptionInit) {
+        this.remoteDescription = description;
+        return Promise.resolve();
+      }
+      createAnswer(): Promise<RTCSessionDescriptionInit> {
+        return Promise.resolve({
+          type: "answer",
+          sdp: screenAnswerSdp,
+        });
+      }
+      setLocalDescription(description: RTCSessionDescriptionInit) {
+        this.localDescription = description;
+        return Promise.resolve();
+      }
+      close() {
+        this.connectionState = "closed";
+      }
+      emit(type: string, event: unknown) {
+        if (
+          type === "icecandidate" &&
+          this.localDescription &&
+          (event as RTCPeerConnectionIceEvent).candidate
+        ) {
+          this.localDescription = {
+            ...this.localDescription,
+            sdp: `${this.localDescription.sdp ?? ""}\r\na=candidate:1 1 udp 1 192.0.2.1 50000 typ relay\r\n`,
+          };
         }
-        addEventListener(type: string, listener: (event: never) => void) {
-          this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-        removeEventListener(type: string, listener: (event: never) => void) {
-          this.listeners.set(
-            type,
-            (this.listeners.get(type) ?? []).filter((entry) => entry !== listener),
-          );
-        }
-        setRemoteDescription(description: RTCSessionDescriptionInit) {
-          this.remoteDescription = description;
-          return Promise.resolve();
-        }
-        createAnswer(): Promise<RTCSessionDescriptionInit> {
-          return Promise.resolve({
-            type: "answer",
-            sdp: screenAnswerSdp,
-          });
-        }
-        setLocalDescription(description: RTCSessionDescriptionInit) {
-          this.localDescription = description;
-          return Promise.resolve();
-        }
-        close() {
-          this.connectionState = "closed";
-        }
-        emit(type: string, event: unknown) {
-          if (
-            type === "icecandidate" &&
-            this.localDescription &&
-            (event as RTCPeerConnectionIceEvent).candidate
-          ) {
-            this.localDescription = {
-              ...this.localDescription,
-              sdp: `${this.localDescription.sdp ?? ""}\r\na=candidate:1 1 udp 1 192.0.2.1 50000 typ relay\r\n`,
-            };
-          }
-          for (const listener of this.listeners.get(type) ?? []) {
-            listener(event as never);
-          }
+        for (const listener of this.listeners.get(type) ?? []) {
+          listener(event as never);
         }
       }
+    }
 
-      vi.stubGlobal("RTCPeerConnection", FakePeerConnection as unknown as typeof RTCPeerConnection);
-      let rejectStalePlayback: ((reason: DOMException) => void) | null = null;
-      const play = vi
-        .spyOn(HTMLMediaElement.prototype, "play")
-        .mockRejectedValueOnce(new DOMException("Playback requires a gesture.", "NotAllowedError"))
-        .mockResolvedValueOnce()
-        .mockImplementationOnce(
-          () =>
-            new Promise<void>((_resolve, reject) => {
-              rejectStalePlayback = reject;
-            }),
-        );
-      const send = vi.fn<(message: ClientMessage) => void>();
-      const pcId = "https://voltura.se/air/app/";
-      const clientKey = createPairingKeyMaterial();
-      const hostKey = createPairingKeyMaterial();
-      if (!clientKey || !hostKey) {
-        throw new Error("Test key generation is unavailable.");
+    vi.stubGlobal("RTCPeerConnection", FakePeerConnection as unknown as typeof RTCPeerConnection);
+    let rejectStalePlayback: ((reason: DOMException) => void) | null = null;
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(new DOMException("Playback requires a gesture.", "NotAllowedError"))
+      .mockResolvedValueOnce()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectStalePlayback = reject;
+          }),
+      );
+    const send = vi.fn<(message: ClientMessage) => void>();
+    const pcId = "https://voltura.se/air/app/";
+    const clientKey = createPairingKeyMaterial();
+    const hostKey = createPairingKeyMaterial();
+    if (!clientKey || !hostKey) {
+      throw new Error("Test key generation is unavailable.");
+    }
+    localStorage.setItem(`voltura-air.reconnect-key.client-test.${pcId}`, clientKey.privateKey);
+
+    render(
+      <ScreenViewWorkspace
+        activePc={{
+          customName: false,
+          id: pcId,
+          name: "PC",
+          url: pcId,
+          hostIdentityPublicKey: hostKey.reconnectPublicKey,
+          transportMode: "relay",
+        }}
+        capability={capability}
+        clientId="client-test"
+        onBack={vi.fn()}
+        onOpenKeyboard={vi.fn()}
+        send={send}
+        state="paired"
+        trackpadSettings={defaultTrackpadSettings}
+      />,
+    );
+    act(() => {
+      publishScreenViewResult({
+        type: "screen.view.sources.result",
+        operationId: sourceRequestId(send),
+        succeeded: true,
+        message: "Displays are available.",
+        sources: [
+          { id: "display-1", label: "Main display", width: 1920, height: 1080, isPrimary: true },
+        ],
+      });
+    });
+    const startRequest = await waitFor(() => {
+      const request = send.mock.calls
+        .map(([message]) => message)
+        .find((message) => message.type === "screen.view.start");
+      if (request?.type !== "screen.view.start") {
+        throw new Error("Screen start request was not sent.");
       }
-      localStorage.setItem(`voltura-air.reconnect-key.client-test.${pcId}`, clientKey.privateKey);
-
-      render(
-        <ScreenViewWorkspace
-          activePc={{
-            customName: false,
-            id: pcId,
-            name: "PC",
-            url: pcId,
-            hostIdentityPublicKey: hostKey.reconnectPublicKey,
-            transportMode: "relay",
-          }}
-          capability={capability}
-          clientId="client-test"
-          onBack={vi.fn()}
-          onOpenKeyboard={vi.fn()}
-          send={send}
-          state="paired"
-          trackpadSettings={defaultTrackpadSettings}
-        />,
-      );
-      act(() => {
-        publishScreenViewResult({
-          type: "screen.view.sources.result",
-          operationId: sourceRequestId(send),
-          succeeded: true,
-          message: "Displays are available.",
-          sources: [
-            { id: "display-1", label: "Main display", width: 1920, height: 1080, isPrimary: true },
-          ],
-        });
+      return request;
+    });
+    const offerSdp = screenOfferSdp;
+    const offerHash = hashScreenSdp(offerSdp);
+    const transcript = `VolturaAir screen-view:offer:v2:client-test:${startRequest.operationId}:display-1:${offerHash}`;
+    const hostSignature = signPrivateKeyPayload(
+      hostKey.privateKey,
+      new TextEncoder().encode(transcript),
+    );
+    act(() => {
+      publishScreenViewResult({
+        type: "screen.view.start.result",
+        operationId: startRequest.operationId,
+        displayId: "display-1",
+        succeeded: true,
+        code: "accepted",
+        message: "The encrypted WebRTC screen connection is ready.",
+        offerSdp,
+        hostSignature,
+        iceServers: [
+          {
+            urls: ["turns:turn.example.test:5349?transport=tcp"],
+            username: "user",
+            credential: "secret",
+          },
+        ],
       });
-      const startRequest = await waitFor(() => {
-        const request = send.mock.calls
-          .map(([message]) => message)
-          .find((message) => message.type === "screen.view.start");
-        if (request?.type !== "screen.view.start") {
-          throw new Error("Screen start request was not sent.");
+    });
+    await waitFor(() => expect(FakePeerConnection.instance?.localDescription).not.toBeNull());
+    act(() => {
+      FakePeerConnection.instance?.emit("icecandidate", {
+        candidate: { type: "relay", candidate: "candidate:1 1 udp 1 192.0.2.1 50000 typ relay" },
+      });
+    });
+    expect(send.mock.calls.some(([message]) => message.type === "screen.view.answer")).toBe(false);
+    act(() => {
+      if (FakePeerConnection.instance) {
+        FakePeerConnection.instance.iceGatheringState = "complete";
+        FakePeerConnection.instance.emit("icegatheringstatechange", {});
+      }
+    });
+    await waitFor(() => {
+      expect(send.mock.calls.some(([message]) => message.type === "screen.view.answer")).toBe(true);
+    });
+    expect(FakePeerConnection.instance?.iceGatheringState).toBe("complete");
+    let staleMessageListener: ((event: MessageEvent) => void) | null = null;
+    const staleChannel = {
+      label: "screen-events",
+      binaryType: "blob",
+      close: vi.fn(),
+      addEventListener: (type: string, listener: (event: MessageEvent) => void) => {
+        if (type === "message") {
+          staleMessageListener = listener;
         }
-        return request;
+      },
+    };
+    act(() => {
+      FakePeerConnection.instance?.emit("datachannel", { channel: staleChannel });
+    });
+    const duplicateChannel = {
+      label: "screen-events",
+      close: vi.fn(),
+      addEventListener: vi.fn(),
+    };
+    act(() => {
+      FakePeerConnection.instance?.emit("datachannel", { channel: duplicateChannel });
+    });
+    expect(duplicateChannel.close).toHaveBeenCalledOnce();
+    expect(duplicateChannel.addEventListener).not.toHaveBeenCalled();
+    const video = screen.getByLabelText("Mirrored PC display video") as HTMLVideoElement;
+    Object.defineProperty(video, "srcObject", {
+      configurable: true,
+      writable: true,
+      value: null,
+    });
+    const makeTrack = (kind: string) =>
+      Object.assign(new EventTarget(), { kind, readyState: "live" });
+    if (scenario === "cursor-burst") {
+      // Finish work already queued on the browser scheduler before replacing it.
+      await act(async () => {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       });
-      const offerSdp = screenOfferSdp;
-      const offerHash = hashScreenSdp(offerSdp);
-      const transcript = `VolturaAir screen-view:offer:v2:client-test:${startRequest.operationId}:display-1:${offerHash}`;
-      const hostSignature = signPrivateKeyPayload(
-        hostKey.privateKey,
-        new TextEncoder().encode(transcript),
-      );
-      act(() => {
-        publishScreenViewResult({
-          type: "screen.view.start.result",
-          operationId: startRequest.operationId,
-          displayId: "display-1",
-          succeeded: true,
-          code: "accepted",
-          message: "The encrypted WebRTC screen connection is ready.",
-          offerSdp,
-          hostSignature,
-          iceServers: [
-            {
-              urls: ["turns:turn.example.test:5349?transport=tcp"],
-              username: "user",
-              credential: "secret",
-            },
-          ],
-        });
+      const callbacks = new Map<number, FrameRequestCallback>();
+      // Avoid collisions with native animation IDs whose effect cleanup can still run.
+      let frameId = 2 ** 32;
+      const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+        callbacks.set(++frameId, callback);
+        return frameId;
       });
-      await waitFor(() => expect(FakePeerConnection.instance?.localDescription).not.toBeNull());
-      act(() => {
-        FakePeerConnection.instance?.emit("icecandidate", {
-          candidate: { type: "relay", candidate: "candidate:1 1 udp 1 192.0.2.1 50000 typ relay" },
-        });
-      });
-      expect(send.mock.calls.some(([message]) => message.type === "screen.view.answer")).toBe(
-        false,
-      );
-      act(() => {
-        if (FakePeerConnection.instance) {
-          FakePeerConnection.instance.iceGatheringState = "complete";
-          FakePeerConnection.instance.emit("icegatheringstatechange", {});
-        }
-      });
-      await waitFor(() => {
-        expect(send.mock.calls.some(([message]) => message.type === "screen.view.answer")).toBe(
-          true,
-        );
-      });
-      expect(FakePeerConnection.instance?.iceGatheringState).toBe("complete");
-      let staleMessageListener: ((event: MessageEvent) => void) | null = null;
-      const staleChannel = {
-        label: "screen-events",
-        binaryType: "blob",
-        close: vi.fn(),
-        addEventListener: (type: string, listener: (event: MessageEvent) => void) => {
-          if (type === "message") {
-            staleMessageListener = listener;
-          }
-        },
-      };
-      act(() => {
-        FakePeerConnection.instance?.emit("datachannel", { channel: staleChannel });
-      });
-      const duplicateChannel = {
-        label: "screen-events",
-        close: vi.fn(),
-        addEventListener: vi.fn(),
-      };
-      act(() => {
-        FakePeerConnection.instance?.emit("datachannel", { channel: duplicateChannel });
-      });
-      expect(duplicateChannel.close).toHaveBeenCalledOnce();
-      expect(duplicateChannel.addEventListener).not.toHaveBeenCalled();
-      const video = screen.getByLabelText("Mirrored PC display video") as HTMLVideoElement;
-      Object.defineProperty(video, "srcObject", {
-        configurable: true,
-        writable: true,
-        value: null,
-      });
-      const makeTrack = (kind: string) =>
-        Object.assign(new EventTarget(), { kind, readyState: "live" });
-      if (scenario === "cursor-burst") {
-        // Finish work already queued on the browser scheduler before replacing it.
-        await act(async () => {
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        });
-        const callbacks = new Map<number, FrameRequestCallback>();
-        // Avoid collisions with native animation IDs whose effect cleanup can still run.
-        let frameId = 2 ** 32;
-        const requestFrame = vi.fn((callback: FrameRequestCallback) => {
-          callbacks.set(++frameId, callback);
-          return frameId;
-        });
-        vi.stubGlobal("requestAnimationFrame", requestFrame);
-        vi.stubGlobal("cancelAnimationFrame", (id: number) => callbacks.delete(id));
-        const stage = document.querySelector(".screen-view-stage")!;
-        const width = vi.fn(() => 960);
-        Object.defineProperty(stage, "clientWidth", { configurable: true, get: width });
-        Object.defineProperty(stage, "clientHeight", { configurable: true, value: 540 });
-        Object.defineProperty(video, "videoWidth", { configurable: true, value: 1920 });
-        Object.defineProperty(video, "videoHeight", { configurable: true, value: 1080 });
-        const cursor = document.querySelector<HTMLImageElement>(".screen-view-cursor")!;
-        const cursorUrl = "blob:https://example.test/screen-cursor";
-        const createObjectURL = vi.fn((_blob: Blob) => cursorUrl);
-        const revokeObjectURL = vi.fn();
-        vi.stubGlobal("URL", class extends URL {
+      vi.stubGlobal("requestAnimationFrame", requestFrame);
+      vi.stubGlobal("cancelAnimationFrame", (id: number) => callbacks.delete(id));
+      const stage = document.querySelector(".screen-view-stage")!;
+      const width = vi.fn(() => 960);
+      Object.defineProperty(stage, "clientWidth", { configurable: true, get: width });
+      Object.defineProperty(stage, "clientHeight", { configurable: true, value: 540 });
+      Object.defineProperty(video, "videoWidth", { configurable: true, value: 1920 });
+      Object.defineProperty(video, "videoHeight", { configurable: true, value: 1080 });
+      const cursor = document.querySelector<HTMLImageElement>(".screen-view-cursor")!;
+      const cursorUrl = "blob:https://example.test/screen-cursor";
+      const createObjectURL = vi.fn((_blob: Blob) => cursorUrl);
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal(
+        "URL",
+        class extends URL {
           static createObjectURL = createObjectURL;
           static revokeObjectURL = revokeObjectURL;
-        });
+        },
+      );
+      act(() => {
+        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
+      });
+      fireEvent.loadedData(video);
+      const sendCursor = (x: number, pngBytes: number[] = []) => {
+        const record = new Uint8Array(39 + pngBytes.length);
+        const view = new DataView(record.buffer);
+        record[0] = 4;
+        record[9] = 1;
+        view.setInt32(10, x, false);
+        view.setInt32(14, 100, false);
+        view.setInt32(26, 16, false);
+        view.setInt32(30, 16, false);
+        if (pngBytes.length > 0) {
+          record[34] = 2;
+          view.setInt32(35, pngBytes.length, false);
+          record.set(pngBytes, 39);
+        }
+        staleMessageListener?.(new MessageEvent("message", { data: record.buffer }));
+      };
+      const flushFrames = () => {
+        const pending = [...callbacks.values()];
+        callbacks.clear();
+        act(() => pending.forEach((callback) => callback(0)));
+      };
+      cursor.src = "blob:https://example.test/retired-cursor";
+      act(() => sendCursor(0));
+      flushFrames();
+      expect(cursor.hidden).toBe(true);
+      act(() => sendCursor(0, [137, 80, 78, 71]));
+      expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ size: 4, type: "image/png" }),
+      );
+      flushFrames();
+      width.mockClear();
+      requestFrame.mockClear();
+      act(() => {
+        for (let x = 0; x < 20; ++x) {
+          sendCursor(x * 10);
+        }
+      });
+      expect(requestFrame).toHaveBeenCalledTimes(1);
+      expect(width).not.toHaveBeenCalled();
+      flushFrames();
+      expect(width).toHaveBeenCalledTimes(1);
+      expect(cursor.hidden).toBe(false);
+      expect(cursor.style.left).toBe("95px");
+      expect(cursor.style.top).toBe("50px");
+      Object.defineProperty(video, "videoWidth", { configurable: true, value: 1280 });
+      Object.defineProperty(video, "videoHeight", { configurable: true, value: 960 });
+      fireEvent(video, new Event("resize"));
+      flushFrames();
+      const pointerSurface = document.querySelector<HTMLElement>(".screen-view-direct-pointer")!;
+      expect(pointerSurface.style.left).toBe("120px");
+      expect(pointerSurface.style.width).toBe("720px");
+      expect(cursor.style.left).toBe("226.875px");
+      act(() => sendCursor(500));
+      const pendingCursorFrames = [...callbacks.keys()];
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(pendingCursorFrames.every((id) => !callbacks.has(id))).toBe(true);
+      expect(cursor.hidden).toBe(true);
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(cursorUrl);
+      expect(cursor.hasAttribute("src")).toBe(false);
+      return;
+    }
+    if (scenario === "video-first" || scenario === "audio-first") {
+      let source: MediaProvider | null = null;
+      let finishPlayback: (() => void) | undefined;
+      let abortPlayback: ((error: DOMException) => void) | undefined;
+      const assignSource = vi.fn((value: MediaProvider | null) => {
+        source = value;
+        // The media load algorithm aborts pending play promises on srcObject assignment.
+        abortPlayback?.(new DOMException("The media source was reloaded.", "AbortError"));
+      });
+      Object.defineProperty(video, "srcObject", {
+        configurable: true,
+        get: () => source,
+        set: assignSource,
+      });
+      play.mockReset().mockImplementation(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            finishPlayback = resolve;
+            abortPlayback = reject;
+          }),
+      );
+      const kinds = scenario === "video-first" ? ["video", "audio"] : ["audio", "video"];
+      if (scenario === "audio-first") {
         act(() => {
-          FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
+          FakePeerConnection.instance?.emit("track", { track: makeTrack("audio"), streams: [] });
         });
         fireEvent.loadedData(video);
-        const sendCursor = (x: number, pngBytes: number[] = []) => {
-          const record = new Uint8Array(39 + pngBytes.length);
-          const view = new DataView(record.buffer);
-          record[0] = 4;
-          record[9] = 1;
-          view.setInt32(10, x, false);
-          view.setInt32(14, 100, false);
-          view.setInt32(26, 16, false);
-          view.setInt32(30, 16, false);
-          if (pngBytes.length > 0) {
-            record[34] = 2;
-            view.setInt32(35, pngBytes.length, false);
-            record.set(pngBytes, 39);
-          }
-          staleMessageListener?.(new MessageEvent("message", { data: record.buffer }));
-        };
-        const flushFrames = () => {
-          const pending = [...callbacks.values()];
-          callbacks.clear();
-          act(() => pending.forEach((callback) => callback(0)));
-        };
-        cursor.src = "blob:https://example.test/retired-cursor";
-        act(() => sendCursor(0));
-        flushFrames();
-        expect(cursor.hidden).toBe(true);
-        act(() => sendCursor(0, [137, 80, 78, 71]));
-        expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ size: 4, type: "image/png" }),
-        );
-        flushFrames();
-        width.mockClear();
-        requestFrame.mockClear();
-        act(() => {
-          for (let x = 0; x < 20; ++x) {
-            sendCursor(x * 10);
-          }
-        });
-        expect(requestFrame).toHaveBeenCalledTimes(1);
-        expect(width).not.toHaveBeenCalled();
-        flushFrames();
-        expect(width).toHaveBeenCalledTimes(1);
-        expect(cursor.hidden).toBe(false);
-        expect(cursor.style.left).toBe("95px");
-        expect(cursor.style.top).toBe("50px");
-        Object.defineProperty(video, "videoWidth", { configurable: true, value: 1280 });
-        Object.defineProperty(video, "videoHeight", { configurable: true, value: 960 });
-        fireEvent(video, new Event("resize"));
-        flushFrames();
-        const pointerSurface = document.querySelector<HTMLElement>(".screen-view-direct-pointer")!;
-        expect(pointerSurface.style.left).toBe("120px");
-        expect(pointerSurface.style.width).toBe("720px");
-        expect(cursor.style.left).toBe("226.875px");
-        act(() => sendCursor(500));
-        const pendingCursorFrames = [...callbacks.keys()];
-        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-        expect(pendingCursorFrames.every((id) => !callbacks.has(id))).toBe(true);
-        expect(cursor.hidden).toBe(true);
-        expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(cursorUrl);
-        expect(cursor.hasAttribute("src")).toBe(false);
-        return;
+        fireEvent.playing(video);
+        expect(assignSource).not.toHaveBeenCalled();
+        expect(play).not.toHaveBeenCalled();
+        expect(screen.queryByText("Live - Encrypted WebRTC")).toBeNull();
       }
-      if (scenario === "video-first" || scenario === "audio-first") {
-        let source: MediaProvider | null = null;
-        let finishPlayback: (() => void) | undefined;
-        let abortPlayback: ((error: DOMException) => void) | undefined;
-        const assignSource = vi.fn((value: MediaProvider | null) => {
-          source = value;
-          // The media load algorithm aborts pending play promises on srcObject assignment.
-          abortPlayback?.(new DOMException("The media source was reloaded.", "AbortError"));
-        });
-        Object.defineProperty(video, "srcObject", {
-          configurable: true,
-          get: () => source,
-          set: assignSource,
-        });
-        play.mockReset().mockImplementation(
-          () =>
-            new Promise<void>((resolve, reject) => {
-              finishPlayback = resolve;
-              abortPlayback = reject;
-            }),
-        );
-        const kinds = scenario === "video-first" ? ["video", "audio"] : ["audio", "video"];
-        if (scenario === "audio-first") {
-          act(() => {
-            FakePeerConnection.instance?.emit("track", { track: makeTrack("audio"), streams: [] });
-          });
-          fireEvent.loadedData(video);
-          fireEvent.playing(video);
-          expect(assignSource).not.toHaveBeenCalled();
-          expect(play).not.toHaveBeenCalled();
-          expect(screen.queryByText("Live - Encrypted WebRTC")).toBeNull();
+      await act(async () => {
+        for (const kind of scenario === "audio-first" ? ["video"] : kinds) {
+          FakePeerConnection.instance?.emit("track", { track: makeTrack(kind), streams: [] });
         }
-        await act(async () => {
-          for (const kind of scenario === "audio-first" ? ["video"] : kinds) {
-            FakePeerConnection.instance?.emit("track", { track: makeTrack(kind), streams: [] });
-          }
-          await Promise.resolve();
-        });
-        expect(
-          screen.queryByText("The connected WebRTC video could not begin playback."),
-        ).toBeNull();
-        expect(assignSource).toHaveBeenCalledTimes(1);
-        expect(play).toHaveBeenCalledTimes(1);
-        expect((source as MediaStream | null)?.getTracks().map((track) => track.kind)).toEqual(
-          kinds,
-        );
-        act(() => {
-          FakePeerConnection.instance!.connectionState = "connected";
-          FakePeerConnection.instance?.emit("connectionstatechange", {});
-        });
-        expect(screen.getByRole("status").textContent).toBe("Starting screen video...");
-        await act(async () => {
-          finishPlayback?.();
-          await Promise.resolve();
-        });
-        fireEvent.playing(video);
-        expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
-        return;
-      }
-      if (scenario === "playback-error") {
-        play
-          .mockReset()
-          .mockRejectedValueOnce(new DOMException("Decoder unavailable.", "NotSupportedError"))
-          .mockResolvedValueOnce();
-        await act(async () => {
-          FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
-          await Promise.resolve();
-        });
-        expect(screen.getByRole("status").textContent).toBe(
-          "Video could not start. Tap Show video to try again.",
-        );
-        fireEvent.click(screen.getByRole("button", { name: "Show video" }));
-        await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-        fireEvent.playing(video);
-        expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
-        return;
-      }
-      if (scenario === "overlapping-playback") {
-        let rejectOlder!: (error: Error) => void;
-        play.mockReset()
-          .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
-            rejectOlder = reject;
-          }))
-          .mockResolvedValueOnce();
-        await act(() => {
-          FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
-          FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
-          return Promise.resolve();
-        });
-        fireEvent.playing(video);
-        await act(() => {
-          rejectOlder(new DOMException("Playback request interrupted.", "AbortError"));
-          return Promise.resolve();
-        });
-
-        expect(play).toHaveBeenCalledTimes(2);
-        expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
-        expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
-        return;
-      }
-      act(() => {
-        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [{}] });
+        await Promise.resolve();
       });
-
-      const showVideo = await screen.findByRole("button", { name: "Show video" });
-      expect(screen.getByRole("status").textContent).toBe(
-        "Video is ready. Tap Show video to allow playback.",
-      );
+      expect(screen.queryByText("The connected WebRTC video could not begin playback.")).toBeNull();
+      expect(assignSource).toHaveBeenCalledTimes(1);
+      expect(play).toHaveBeenCalledTimes(1);
+      expect((source as MediaStream | null)?.getTracks().map((track) => track.kind)).toEqual(kinds);
       act(() => {
         FakePeerConnection.instance!.connectionState = "connected";
         FakePeerConnection.instance?.emit("connectionstatechange", {});
       });
-      expect(screen.getByRole("status").textContent).toBe(
-        "Video is ready. Tap Show video to allow playback.",
-      );
-      expect(screen.queryByText("Your PC display appears here")).toBeNull();
-      fireEvent.click(showVideo);
-      await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Show video" })).toBeNull());
-      fireEvent.loadedData(video);
-
-      const audioCode = new TextEncoder().encode("audio-unavailable");
-      const audioMessage = new TextEncoder().encode("PC sound stopped. Video is still available.");
-      const audioRecord = new Uint8Array(5 + audioCode.length + audioMessage.length);
-      audioRecord[0] = 7;
-      audioRecord[1] = 0;
-      audioRecord[2] = audioCode.length;
-      new DataView(audioRecord.buffer).setUint16(3, audioMessage.length, false);
-      audioRecord.set(audioCode, 5);
-      audioRecord.set(audioMessage, 5 + audioCode.length);
-      vi.useFakeTimers();
-      act(() => staleMessageListener?.(new MessageEvent("message", { data: audioRecord.buffer })));
-      expect(document.querySelector(".screen-view-audio-notice")?.textContent).toBe(
-        "PC sound stopped. Video is still available.",
-      );
-      fireEvent.click(screen.getByRole("button", { name: "View PC screen full screen" }));
-      expect(document.querySelector(".screen-view-workspace")?.classList).toContain("is-immersive");
-      expect(document.querySelector(".screen-view-audio-overlay")?.textContent).toBe(
-        "PC sound stopped. Video is still available.",
-      );
-      act(() => {
-        vi.advanceTimersByTime(7_999);
-      });
-      expect(document.querySelector(".screen-view-audio-overlay")).not.toBeNull();
-      act(() => {
-        vi.advanceTimersByTime(1);
-      });
-      expect(document.querySelector(".screen-view-audio-overlay")).toBeNull();
-      expect(document.querySelector(".screen-view-audio-notice")).toBeNull();
-      expect(video.muted).toBe(true);
-      expect(screen.getByRole("button", { name: "Play PC sound" }).getAttribute("title")).toBe(
-        "PC sound is unavailable",
-      );
-      vi.useRealTimers();
-
-      if (!FakePeerConnection.instance) {
-        throw new Error("Fake peer connection was not created.");
-      }
-      FakePeerConnection.instance.connectionState = "disconnected";
-      act(() => {
-        FakePeerConnection.instance?.emit("connectionstatechange", {});
-      });
-      expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
-        "Screen video interrupted. Reconnecting for up to 8 seconds...",
-      );
-      expect(screen.getByText("Your PC display appears here")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-      FakePeerConnection.instance.connectionState = "connected";
-      act(() => {
-        FakePeerConnection.instance?.emit("connectionstatechange", {});
-      });
-      expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
-        "Live - Encrypted WebRTC",
-      );
-
-      act(() => {
-        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [{}] });
-      });
-      await waitFor(() => expect(play).toHaveBeenCalledTimes(3));
-      FakePeerConnection.instance.connectionState = "failed";
-      act(() => {
-        FakePeerConnection.instance?.emit("connectionstatechange", {});
-      });
+      expect(screen.getByRole("status").textContent).toBe("Starting screen video...");
       await act(async () => {
-        rejectStalePlayback?.(new DOMException("The stream was closed."));
+        finishPlayback?.();
         await Promise.resolve();
       });
-      expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
-      expect(screen.getByText("Your PC display appears here")).toBeTruthy();
-      expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
-        "Screen video connection was lost. Tap Start to reconnect.",
-      );
-      act(() => {
-        staleMessageListener?.(new MessageEvent("message", { data: "stale invalid record" }));
+      fireEvent.playing(video);
+      expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
+      return;
+    }
+    if (scenario === "playback-error") {
+      play
+        .mockReset()
+        .mockRejectedValueOnce(new DOMException("Decoder unavailable.", "NotSupportedError"))
+        .mockResolvedValueOnce();
+      await act(async () => {
+        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
+        await Promise.resolve();
       });
-      expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
-        "Screen video connection was lost. Tap Start to reconnect.",
+      expect(screen.getByRole("status").textContent).toBe(
+        "Video could not start. Tap Show video to try again.",
       );
-    },
-  );
+      fireEvent.click(screen.getByRole("button", { name: "Show video" }));
+      await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+      fireEvent.playing(video);
+      expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
+      return;
+    }
+    if (scenario === "overlapping-playback") {
+      let rejectOlder!: (error: Error) => void;
+      play
+        .mockReset()
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((_resolve, reject) => {
+              rejectOlder = reject;
+            }),
+        )
+        .mockResolvedValueOnce();
+      await act(() => {
+        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
+        FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [] });
+        return Promise.resolve();
+      });
+      fireEvent.playing(video);
+      await act(() => {
+        rejectOlder(new DOMException("Playback request interrupted.", "AbortError"));
+        return Promise.resolve();
+      });
+
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("status").textContent).toBe("Live - Encrypted WebRTC");
+      expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
+      return;
+    }
+    act(() => {
+      FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [{}] });
+    });
+
+    const showVideo = await screen.findByRole("button", { name: "Show video" });
+    expect(screen.getByRole("status").textContent).toBe(
+      "Video is ready. Tap Show video to allow playback.",
+    );
+    act(() => {
+      FakePeerConnection.instance!.connectionState = "connected";
+      FakePeerConnection.instance?.emit("connectionstatechange", {});
+    });
+    expect(screen.getByRole("status").textContent).toBe(
+      "Video is ready. Tap Show video to allow playback.",
+    );
+    expect(screen.queryByText("Your PC display appears here")).toBeNull();
+    fireEvent.click(showVideo);
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Show video" })).toBeNull());
+    fireEvent.loadedData(video);
+
+    const audioCode = new TextEncoder().encode("audio-unavailable");
+    const audioMessage = new TextEncoder().encode("PC sound stopped. Video is still available.");
+    const audioRecord = new Uint8Array(5 + audioCode.length + audioMessage.length);
+    audioRecord[0] = 7;
+    audioRecord[1] = 0;
+    audioRecord[2] = audioCode.length;
+    new DataView(audioRecord.buffer).setUint16(3, audioMessage.length, false);
+    audioRecord.set(audioCode, 5);
+    audioRecord.set(audioMessage, 5 + audioCode.length);
+    vi.useFakeTimers();
+    act(() => staleMessageListener?.(new MessageEvent("message", { data: audioRecord.buffer })));
+    expect(document.querySelector(".screen-view-audio-notice")?.textContent).toBe(
+      "PC sound stopped. Video is still available.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View PC screen full screen" }));
+    expect(document.querySelector(".screen-view-workspace")?.classList).toContain("is-immersive");
+    expect(document.querySelector(".screen-view-audio-overlay")?.textContent).toBe(
+      "PC sound stopped. Video is still available.",
+    );
+    act(() => {
+      vi.advanceTimersByTime(7_999);
+    });
+    expect(document.querySelector(".screen-view-audio-overlay")).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(document.querySelector(".screen-view-audio-overlay")).toBeNull();
+    expect(document.querySelector(".screen-view-audio-notice")).toBeNull();
+    expect(video.muted).toBe(true);
+    expect(screen.getByRole("button", { name: "Play PC sound" }).getAttribute("title")).toBe(
+      "PC sound is unavailable",
+    );
+    vi.useRealTimers();
+
+    if (!FakePeerConnection.instance) {
+      throw new Error("Fake peer connection was not created.");
+    }
+    FakePeerConnection.instance.connectionState = "disconnected";
+    act(() => {
+      FakePeerConnection.instance?.emit("connectionstatechange", {});
+    });
+    expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
+      "Screen video interrupted. Reconnecting for up to 8 seconds...",
+    );
+    expect(screen.getByText("Your PC display appears here")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    FakePeerConnection.instance.connectionState = "connected";
+    act(() => {
+      FakePeerConnection.instance?.emit("connectionstatechange", {});
+    });
+    expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
+      "Live - Encrypted WebRTC",
+    );
+
+    act(() => {
+      FakePeerConnection.instance?.emit("track", { track: makeTrack("video"), streams: [{}] });
+    });
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(3));
+    FakePeerConnection.instance.connectionState = "failed";
+    act(() => {
+      FakePeerConnection.instance?.emit("connectionstatechange", {});
+    });
+    await act(async () => {
+      rejectStalePlayback?.(new DOMException("The stream was closed."));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
+    expect(screen.getByText("Your PC display appears here")).toBeTruthy();
+    expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
+      "Screen video connection was lost. Tap Start to reconnect.",
+    );
+    act(() => {
+      staleMessageListener?.(new MessageEvent("message", { data: "stale invalid record" }));
+    });
+    expect(document.querySelector('.screen-view-status-block [role="status"]')?.textContent).toBe(
+      "Screen video connection was lost. Tap Start to reconnect.",
+    );
+  });
 
   it("uses an in-app full-screen fallback and keeps an explicit exit control", async () => {
     const send = vi.fn<(message: ClientMessage) => void>();

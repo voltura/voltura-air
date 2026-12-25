@@ -103,7 +103,9 @@ export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
     );
   };
 
-  const generated = snapshot ? formatGeneratedAt(snapshot.generatedAt) : "Host snapshot not generated";
+  const generated = snapshot
+    ? formatGeneratedAt(snapshot.generatedAt)
+    : "Host snapshot not generated";
   const unavailableState = getUnavailableState(props);
 
   return (

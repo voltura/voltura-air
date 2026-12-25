@@ -154,7 +154,8 @@ function tryLegacyCopy(value: string): boolean {
           previousSelection?.start !== null &&
           previousSelection?.start !== undefined &&
           previousSelection.end !== null &&
-          (previousFocus instanceof HTMLInputElement || previousFocus instanceof HTMLTextAreaElement)
+          (previousFocus instanceof HTMLInputElement ||
+            previousFocus instanceof HTMLTextAreaElement)
         ) {
           previousFocus.setSelectionRange(
             previousSelection.start,

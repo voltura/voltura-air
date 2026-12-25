@@ -73,9 +73,10 @@ describe("CustomScreenBrowserPreview", () => {
   it("clears the previous request's error when switching to a new preview", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockRejectedValueOnce(new Error("Failed first preview")).mockImplementation(
-        () => new Promise(() => undefined),
-      ),
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error("Failed first preview"))
+        .mockImplementation(() => new Promise(() => undefined)),
     );
     const view = render(
       <CustomScreenBrowserPreview controlDepth={false} screenId="screen.first" />,

@@ -407,23 +407,32 @@ async function countJavaScriptTestCases(files) {
     let previous = {};
     try {
       previous = JSON.parse(await readFile(cache, "utf8"));
-    } catch { /* Missing or interrupted cache. */ }
+    } catch {
+      /* Missing or interrupted cache. */
+    }
     const next = {};
-    const counter = stripJavaScriptCommentsAndLiterals.toString() + countJavaScriptTestCases.toString();
-    const counts = await Promise.all(files.map(async file => {
-      const text = await readFile(file, "utf8");
-      const key = createHash("sha256").update(counter).update(text).digest("hex");
-      const saved = previous?.[key];
-      const count = Number.isSafeInteger(saved) && saved >= 0 ? saved : declaredCases(text);
-      next[key] = count;
-      return count;
-    }));
+    const counter =
+      stripJavaScriptCommentsAndLiterals.toString() + countJavaScriptTestCases.toString();
+    const counts = await Promise.all(
+      files.map(async (file) => {
+        const text = await readFile(file, "utf8");
+        const key = createHash("sha256").update(counter).update(text).digest("hex");
+        const saved = previous?.[key];
+        const count = Number.isSafeInteger(saved) && saved >= 0 ? saved : declaredCases(text);
+        next[key] = count;
+        return count;
+      }),
+    );
     await mkdir(path.dirname(cache), { recursive: true });
     await writeFile(cache, JSON.stringify(next));
     return counts.reduce((sum, count) => sum + count, 0);
   }
   function declaredCases(text) {
-    return [...stripJavaScriptCommentsAndLiterals(text).matchAll(/\btest(?:\.(?:each|only|skip|todo))*\s*\(/g)].length;
+    return [
+      ...stripJavaScriptCommentsAndLiterals(text).matchAll(
+        /\btest(?:\.(?:each|only|skip|todo))*\s*\(/g,
+      ),
+    ].length;
   }
   const selfTestFiles = files.filter((file) => path.basename(file) === "code-statistics.test.mjs");
   const runnableFiles = files.filter((file) => !selfTestFiles.includes(file));
@@ -588,7 +597,11 @@ function printAssetsReport({ total, counts }) {
 }
 
 function printTestsReport(tests) {
-  writeLine(incremental ? "Tests (repository automation counts declarations)" : "Tests (discovered cases; parameterized cases are expanded)");
+  writeLine(
+    incremental
+      ? "Tests (repository automation counts declarations)"
+      : "Tests (discovered cases; parameterized cases are expanded)",
+  );
   for (const { title, files, cases } of tests) {
     writeLine(`  ${title.padEnd(15)} ${formatNumber(files)} files  ${formatNumber(cases)} cases`);
   }

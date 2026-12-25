@@ -17,6 +17,7 @@
     "tests/VolturaAir.Host.Tests/PhoneWebcamTestData/**",
     "apps/mobile-web/src/styles/generated/**",
     "apps/mobile-web/src/ui/tokens.g.ts",
+    "apps/mobile-web/src/foundation/settings/themeColors.g.ts",
     "apps/windows-host/Styles/Generated/**",
     "apps/public-site/stats.html",
     "apps/public-site/screens/assets/catalog-preview.css",

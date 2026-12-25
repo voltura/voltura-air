@@ -158,14 +158,14 @@ async function verifyMaintainedInventory() {
     "libdatachannel 0.24.5",
     "libopus 1.6.1",
     "OpenSSL 3.6.3",
-    "Microsoft WebView2 SDK | 1.0.4370.26",
-    "Markdig | 1.6.0",
-    "QRCoder | 1.9.0",
-    "Vortice.Windows | 3.8.3",
+    "Microsoft WebView2 SDK | 1.0.4402.50",
+    "Markdig | 1.8.0",
+    "QRCoder | 1.10.0",
+    "Vortice.Windows | 3.9.0",
     "Vortice.Mathematics | 2.1.1",
     "SharpGen.Runtime and SharpGen.Runtime.COM | 2.4.2-beta",
     "Concentus | 2.2.3",
-    "NAudio.Wasapi and NAudio.Core | 3.3.0",
+    "NAudio.Wasapi and NAudio.Core | 3.4.0",
     "System.Numerics.Tensors | 10.0.16",
   ];
   for (const expected of requiredInventoryText) {
@@ -175,15 +175,15 @@ async function verifyMaintainedInventory() {
   }
 
   const directHostPackages = [
-    ["Microsoft.Web.WebView2", "1.0.4370.26"],
-    ["Markdig", "1.6.0"],
-    ["QRCoder", "1.9.0"],
-    ["Vortice.Direct3D11", "3.8.3"],
-    ["Vortice.D3DCompiler", "3.8.3"],
-    ["Vortice.MediaFoundation", "3.8.3"],
+    ["Microsoft.Web.WebView2", "1.0.4402.50"],
+    ["Markdig", "1.8.0"],
+    ["QRCoder", "1.10.0"],
+    ["Vortice.Direct3D11", "3.9.0"],
+    ["Vortice.D3DCompiler", "3.9.0"],
+    ["Vortice.MediaFoundation", "3.9.0"],
     ["Vortice.Mathematics", "2.1.1"],
     ["Concentus", "2.2.3"],
-    ["NAudio.Wasapi", "3.3.0"],
+    ["NAudio.Wasapi", "3.4.0"],
   ];
   for (const [name, version] of directHostPackages) {
     const escapedName = name.replaceAll(".", "\\.");
@@ -212,11 +212,17 @@ async function verifyMaintainedInventory() {
   }
 
   const host = path.join(repoRoot, "apps", "windows-host");
-  const source = await readFile(path.join(host, "ThirdPartyNotices", "libdatachannel", "SOURCE.txt"), "utf8");
+  const source = await readFile(
+    path.join(host, "ThirdPartyNotices", "libdatachannel", "SOURCE.txt"),
+    "utf8",
+  );
   for (const [file, hash] of Object.entries(nativeHashes)) {
     const binary = await readFile(path.join(host, "Native", "win-x64", file));
-    if (createHash("sha256").update(binary).digest("hex") !== hash ||
-        !inventory.includes(hash) || !source.includes(hash)) {
+    if (
+      createHash("sha256").update(binary).digest("hex") !== hash ||
+      !inventory.includes(hash) ||
+      !source.includes(hash)
+    ) {
       throw new Error(file + " changed without an updated source, hash, and notice record.");
     }
   }

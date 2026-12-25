@@ -38,7 +38,10 @@ export function CustomScreenVolumeSlider({
       return;
     }
     const nextVolume = Math.max(0, Math.min(100, Math.round(volume)));
-    if (send({ type: "audio.volume.set", inputContext: "custom-screens", volume: nextVolume }) === false) {
+    if (
+      send({ type: "audio.volume.set", inputContext: "custom-screens", volume: nextVolume }) ===
+      false
+    ) {
       return;
     }
     setOptimistic({

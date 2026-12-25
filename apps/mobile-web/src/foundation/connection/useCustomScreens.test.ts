@@ -9,7 +9,12 @@ import {
 
 function definition(id: string, revision: string): CustomScreenDefinition {
   return {
-    id, revision, name: id, orientationLayoutsEnabled: false, showNavigationHeader: true, sections: [],
+    id,
+    revision,
+    name: id,
+    orientationLayoutsEnabled: false,
+    showNavigationHeader: true,
+    sections: [],
   };
 }
 
@@ -72,7 +77,9 @@ describe("useCustomScreens", () => {
     const operationId = (send.mock.calls[0]![0] as { operationId: string }).operationId;
     act(() => {
       result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId, succeeded: true,
+        type: "custom.screen.get.result",
+        operationId,
+        succeeded: true,
         screen: definition("screen.one", "rev"),
       });
     });
@@ -101,7 +108,9 @@ describe("useCustomScreens", () => {
       const { operationId } = send.mock.lastCall![0] as { operationId: string };
       act(() => {
         result.current.completeCustomScreenGet({
-          type: "custom.screen.get.result", operationId, succeeded: true,
+          type: "custom.screen.get.result",
+          operationId,
+          succeeded: true,
           screen: definition(id, revision),
         });
       });
@@ -122,7 +131,9 @@ describe("useCustomScreens", () => {
     const { operationId } = send.mock.lastCall![0] as { operationId: string };
     act(() => {
       result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId, succeeded: true,
+        type: "custom.screen.get.result",
+        operationId,
+        succeeded: true,
         screen: definition("screen.one", "rev"),
       });
     });
@@ -151,7 +162,9 @@ describe("useCustomScreens", () => {
     const { operationId } = send.mock.lastCall![0] as { operationId: string };
     act(() => {
       result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId, succeeded: true,
+        type: "custom.screen.get.result",
+        operationId,
+        succeeded: true,
         screen: definition("screen.one", "rev"),
       });
     });
@@ -231,10 +244,14 @@ describe("useCustomScreens", () => {
 
     act(() => {
       expect(result.current.rejectCustomScreenGet(oldOperation)).toBe(false);
-      expect(result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId: oldOperation, succeeded: true,
-        screen: definition("screen.one", "previous"),
-      })).toBe(false);
+      expect(
+        result.current.completeCustomScreenGet({
+          type: "custom.screen.get.result",
+          operationId: oldOperation,
+          succeeded: true,
+          screen: definition("screen.one", "previous"),
+        }),
+      ).toBe(false);
     });
     expect(result.current.customScreenDefinition).toBeNull();
     expect(result.current.customScreenGetResult).toBeNull();
@@ -242,10 +259,14 @@ describe("useCustomScreens", () => {
     act(() => result.current.requestCustomScreen("screen.one"));
     const currentOperation = (send.mock.calls[1]![0] as { operationId: string }).operationId;
     act(() => {
-      expect(result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId: currentOperation, succeeded: true,
-        screen: definition("screen.one", "latest"),
-      })).toBe(true);
+      expect(
+        result.current.completeCustomScreenGet({
+          type: "custom.screen.get.result",
+          operationId: currentOperation,
+          succeeded: true,
+          screen: definition("screen.one", "latest"),
+        }),
+      ).toBe(true);
     });
     expect(result.current.customScreenDefinition?.revision).toBe("latest");
   });
@@ -253,23 +274,33 @@ describe("useCustomScreens", () => {
   it.each([
     ["screen.two", "old"],
     ["screen.one", "new"],
-  ])("keeps the current definition for %s at revision %s after a stale invocation", (id, revision) => {
-    const send = vi.fn();
-    const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
-    act(() => result.current.invokeCustomScreenButton("screen.one", "old", "button.one"));
-    const stale = (send.mock.calls[0]![0] as { operationId: string }).operationId;
-    act(() => result.current.requestCustomScreen(id));
-    const request = (send.mock.calls[1]![0] as { operationId: string }).operationId;
-    act(() => {
-      result.current.completeCustomScreenGet({
-        type: "custom.screen.get.result", operationId: request, succeeded: true,
-        screen: definition(id, revision),
+  ])(
+    "keeps the current definition for %s at revision %s after a stale invocation",
+    (id, revision) => {
+      const send = vi.fn();
+      const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+      act(() => result.current.invokeCustomScreenButton("screen.one", "old", "button.one"));
+      const stale = (send.mock.calls[0]![0] as { operationId: string }).operationId;
+      act(() => result.current.requestCustomScreen(id));
+      const request = (send.mock.calls[1]![0] as { operationId: string }).operationId;
+      act(() => {
+        result.current.completeCustomScreenGet({
+          type: "custom.screen.get.result",
+          operationId: request,
+          succeeded: true,
+          screen: definition(id, revision),
+        });
+        result.current.completeCustomScreenInvoke({
+          type: "custom.screen.invoke.result",
+          operationId: stale,
+          screenId: "screen.one",
+          buttonId: "button.one",
+          succeeded: false,
+          code: "stale-screen",
+          message: "Screen changed.",
+        });
       });
-      result.current.completeCustomScreenInvoke({
-        type: "custom.screen.invoke.result", operationId: stale, screenId: "screen.one",
-        buttonId: "button.one", succeeded: false, code: "stale-screen", message: "Screen changed.",
-      });
-    });
-    expect(result.current.customScreenDefinition).toEqual(definition(id, revision));
-  });
+      expect(result.current.customScreenDefinition).toEqual(definition(id, revision));
+    },
+  );
 });

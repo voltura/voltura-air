@@ -338,8 +338,10 @@ test("release packaging defaults to the prepared root version without npm argume
 
 test("release packaging stops immediately when a build command fails", () => {
   assert.match(packageWindowsScript, /package-workers\.ps1/u);
-  assert.match(readFileSync(new URL("../../scripts/package-workers.ps1", import.meta.url), "utf8"),
-    /function Assert-LastExitCode/u);
+  assert.match(
+    readFileSync(new URL("../../scripts/package-workers.ps1", import.meta.url), "utf8"),
+    /function Assert-LastExitCode/u,
+  );
   assert.match(
     packageWindowsScript,
     /npm run build --workspace apps\/mobile-web\s+Assert-LastExitCode "Mobile web build"/u,
@@ -413,22 +415,33 @@ test("release preparation synchronizes version-bearing files without editing the
   assert.doesNotMatch(prepareReleaseScript, /releaseWorkflowPath|release\.yml/u);
 });
 
-test("packaging joins workers and rejects a failed sibling before signing", { skip: process.platform !== "win32" }, () => {
-  const helper = readFileSync(new URL("../../scripts/package-workers.ps1", import.meta.url), "utf8");
-  const script = helper + [
-    "$ErrorActionPreference = 'Stop'",
-    "$env:VOLTURA_AIR_TIMING_DIR = $null",
-    "$state = [hashtable]::Synchronized(@{})",
-    "try {",
-    "  Invoke-PackageGroup -Inputs $state -Tasks @{",
-    "    failed = { throw 'injected worker failure' }",
-    "    other = { param($shared) Start-Sleep -Milliseconds 100; $shared.finished = $true }",
-    "  }",
-    "  throw 'worker failure was ignored'",
-    "} catch { if ($_.Exception.Message -notlike '*worker did not complete*') { throw } }",
-    "if (!$state.finished -or (Get-Job)) { throw 'sibling was not joined and cleaned up' }",
-  ].join("\n");
-  execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    windowsHide: true, stdio: "pipe", timeout: 30000,
-  });
-});
+test(
+  "packaging joins workers and rejects a failed sibling before signing",
+  { skip: process.platform !== "win32" },
+  () => {
+    const helper = readFileSync(
+      new URL("../../scripts/package-workers.ps1", import.meta.url),
+      "utf8",
+    );
+    const script =
+      helper +
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "$env:VOLTURA_AIR_TIMING_DIR = $null",
+        "$state = [hashtable]::Synchronized(@{})",
+        "try {",
+        "  Invoke-PackageGroup -Inputs $state -Tasks @{",
+        "    failed = { throw 'injected worker failure' }",
+        "    other = { param($shared) Start-Sleep -Milliseconds 100; $shared.finished = $true }",
+        "  }",
+        "  throw 'worker failure was ignored'",
+        "} catch { if ($_.Exception.Message -notlike '*worker did not complete*') { throw } }",
+        "if (!$state.finished -or (Get-Job)) { throw 'sibling was not joined and cleaned up' }",
+      ].join("\n");
+    execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true,
+      stdio: "pipe",
+      timeout: 30000,
+    });
+  },
+);

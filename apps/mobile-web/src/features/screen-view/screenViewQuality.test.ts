@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { preferLowDelayVideo, screenViewQualityFromStats, startScreenViewQualityMonitor } from "./screenViewQuality";
+import {
+  preferLowDelayVideo,
+  screenViewQualityFromStats,
+  startScreenViewQualityMonitor,
+} from "./screenViewQuality";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -68,9 +72,18 @@ describe("screenViewQualityFromStats", () => {
 
   it("takes a baseline during a slow first picture only when video bytes arrive", () => {
     const stats = (bytesReceived: number, framesDecoded?: number) =>
-      new Map([["video", {
-        id: "in", type: "inbound-rtp", kind: "video", bytesReceived, framesDecoded,
-      }]]) as unknown as RTCStatsReport;
+      new Map([
+        [
+          "video",
+          {
+            id: "in",
+            type: "inbound-rtp",
+            kind: "video",
+            bytesReceived,
+            framesDecoded,
+          },
+        ],
+      ]) as unknown as RTCStatsReport;
     expect(screenViewQualityFromStats(stats(0, 0), null, null, 250)).toBeNull();
     expect(screenViewQualityFromStats(stats(1024), null, null, 250)).toBeNull();
     const first = screenViewQualityFromStats(stats(1024, 0), null, null, 250);
@@ -78,8 +91,13 @@ describe("screenViewQualityFromStats", () => {
     expect(first?.feedback).toBeUndefined();
     const second = screenViewQualityFromStats(stats(2048, 0), null, first!.sample, 500);
     expect(second?.feedback).toEqual({
-      width: 0, height: 0, framesPerSecond: 0, framesDecoded: 0,
-      framesDropped: 0, freezeCount: 0, packetsLost: 0,
+      width: 0,
+      height: 0,
+      framesPerSecond: 0,
+      framesDecoded: 0,
+      framesDropped: 0,
+      freezeCount: 0,
+      packetsLost: 0,
     });
   });
 
@@ -98,9 +116,16 @@ describe("screenViewQualityFromStats", () => {
       videoHeight: { value: 1080 },
     });
     const report = new Map([
-      ["video", {
-        id: "video", type: "inbound-rtp", kind: "video", frameWidth: 640, frameHeight: height,
-      }],
+      [
+        "video",
+        {
+          id: "video",
+          type: "inbound-rtp",
+          kind: "video",
+          frameWidth: 640,
+          frameHeight: height,
+        },
+      ],
     ]) as unknown as RTCStatsReport;
     const result = screenViewQualityFromStats(
       report,
@@ -164,32 +189,35 @@ describe("screenViewQualityFromStats", () => {
   it.each([
     { previousStreamId: "old-video", previousAt: 1_000 },
     { previousStreamId: "video", previousAt: 2_000 },
-  ])("does not use an unrelated interval baseline at $previousAt for $previousStreamId", ({
-    previousStreamId,
-    previousAt,
-  }) => {
-    const report = new Map([
-      ["video", {
-        id: "video",
-        type: "inbound-rtp",
-        kind: "video",
-        framesPerSecond: 30,
-        bytesReceived: 8_000_000,
-        framesDropped: 300,
-      }],
-    ]) as unknown as RTCStatsReport;
+  ])(
+    "does not use an unrelated interval baseline at $previousAt for $previousStreamId",
+    ({ previousStreamId, previousAt }) => {
+      const report = new Map([
+        [
+          "video",
+          {
+            id: "video",
+            type: "inbound-rtp",
+            kind: "video",
+            framesPerSecond: 30,
+            bytesReceived: 8_000_000,
+            framesDropped: 300,
+          },
+        ],
+      ]) as unknown as RTCStatsReport;
 
-    const result = screenViewQualityFromStats(
-      report,
-      null,
-      { streamId: previousStreamId, sampledAt: previousAt, bytesReceived: 1_000_000 },
-      2_000,
-    );
+      const result = screenViewQualityFromStats(
+        report,
+        null,
+        { streamId: previousStreamId, sampledAt: previousAt, bytesReceived: 1_000_000 },
+        2_000,
+      );
 
-    expect(result?.text).toBe("30.0 fps");
-    expect(result?.feedback).toBeUndefined();
-    expect(result?.sample.streamId).toBe("video");
-  });
+      expect(result?.text).toBe("30.0 fps");
+      expect(result?.feedback).toBeUndefined();
+      expect(result?.sample.streamId).toBe("video");
+    },
+  );
 
   it("restarts optional counter baselines after a missing sample", () => {
     const video = {
@@ -198,8 +226,7 @@ describe("screenViewQualityFromStats", () => {
       kind: "video",
       framesPerSecond: 30,
     };
-    const report = (stats: object) =>
-      new Map([["video", stats]]) as unknown as RTCStatsReport;
+    const report = (stats: object) => new Map([["video", stats]]) as unknown as RTCStatsReport;
     const missing = screenViewQualityFromStats(
       report(video),
       null,
@@ -228,17 +255,20 @@ describe("screenViewQualityFromStats", () => {
 
   it("keeps receiver feedback within the host's numeric ranges", () => {
     const report = new Map([
-      ["video", {
-        id: "video",
-        type: "inbound-rtp",
-        kind: "video",
-        frameWidth: 16_385.5,
-        frameHeight: 1000.8,
-        framesPerSecond: Number.POSITIVE_INFINITY,
-        framesDecoded: Number.NaN,
-        framesDropped: 1_000_010,
-        packetsLost: 1,
-      }],
+      [
+        "video",
+        {
+          id: "video",
+          type: "inbound-rtp",
+          kind: "video",
+          frameWidth: 16_385.5,
+          frameHeight: 1000.8,
+          framesPerSecond: Number.POSITIVE_INFINITY,
+          framesDecoded: Number.NaN,
+          framesDropped: 1_000_010,
+          packetsLost: 1,
+        },
+      ],
     ]) as unknown as RTCStatsReport;
     const result = screenViewQualityFromStats(
       report,
@@ -259,7 +289,10 @@ describe("screenViewQualityFromStats", () => {
   });
 });
 
-function qualityPeer(getStats: () => Promise<RTCStatsReport>, connectionState: RTCPeerConnectionState = "connected") {
+function qualityPeer(
+  getStats: () => Promise<RTCStatsReport>,
+  connectionState: RTCPeerConnectionState = "connected",
+) {
   return Object.assign(new EventTarget(), { getStats, connectionState });
 }
 
@@ -269,8 +302,11 @@ describe("startScreenViewQualityMonitor", () => {
     for (const limit of [2, 8]) {
       const getStats = vi.fn().mockResolvedValue(new Map() as unknown as RTCStatsReport);
       const onReport = vi.fn();
-      const stop = startScreenViewQualityMonitor(qualityPeer(getStats), onReport,
-        () => limit === 8 || onReport.mock.calls.length < limit);
+      const stop = startScreenViewQualityMonitor(
+        qualityPeer(getStats),
+        onReport,
+        () => limit === 8 || onReport.mock.calls.length < limit,
+      );
       await vi.advanceTimersByTimeAsync(limit * 250);
       expect(getStats).toHaveBeenCalledTimes(limit);
       await vi.advanceTimersByTimeAsync(1_999);
@@ -352,7 +388,9 @@ describe("startScreenViewQualityMonitor", () => {
   it("discards a sample started before reconnection and keeps requests serial", async () => {
     vi.useFakeTimers();
     let resolveOld!: (report: RTCStatsReport) => void;
-    const old = new Promise<RTCStatsReport>((resolve) => { resolveOld = resolve; });
+    const old = new Promise<RTCStatsReport>((resolve) => {
+      resolveOld = resolve;
+    });
     const report = new Map() as unknown as RTCStatsReport;
     const getStats = vi.fn().mockReturnValueOnce(old).mockResolvedValue(report);
     const peer = qualityPeer(getStats);

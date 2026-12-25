@@ -15,15 +15,17 @@ describe("terminal modifiers", () => {
     expect(result.consumed).toBe(true);
   });
 
-  it.each([["3", 27], ["8", 127], ["_", 31], ["?", 127]])(
-    "maps Ctrl+%s to the correct terminal control byte",
-    (key, byte) => {
-      expect(applyTerminalModifier("ctrl", key)).toEqual({
-        bytes: Uint8Array.of(byte),
-        consumed: true,
-      });
-    },
-  );
+  it.each([
+    ["3", 27],
+    ["8", 127],
+    ["_", 31],
+    ["?", 127],
+  ])("maps Ctrl+%s to the correct terminal control byte", (key, byte) => {
+    expect(applyTerminalModifier("ctrl", key)).toEqual({
+      bytes: Uint8Array.of(byte),
+      consumed: true,
+    });
+  });
 
   it("does not convert unsupported Ctrl keys into unrelated control bytes", () => {
     expect(applyTerminalModifier("ctrl", "1")).toEqual({

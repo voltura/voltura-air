@@ -124,7 +124,9 @@ it("disables fullscreen shortcuts after input permission loss or disconnect", ()
     }
     expect(send).not.toHaveBeenCalled();
   };
-  rerender(workspace({ capability: { ...capability, directPointer: { permissionGranted: false } } }));
+  rerender(
+    workspace({ capability: { ...capability, directPointer: { permissionGranted: false } } }),
+  );
   expectShortcutsDisabled();
   rerender(workspace({ state: "disconnected" }));
   expectShortcutsDisabled();
@@ -185,15 +187,17 @@ it("sends pending direct movement before the next mouse button event", () => {
 
 it("does not release a remote button whose press never left this device", () => {
   const { surface, send } = setup();
-  send.mockImplementation((message) =>
-    message.type !== "screen.pointer.button" || message.action !== "down",
+  send.mockImplementation(
+    (message) => message.type !== "screen.pointer.button" || message.action !== "down",
   );
   fireEvent.mouseDown(surface, { button: 0, clientX: 20, clientY: 20 });
   fireEvent.mouseUp(surface, { button: 0, clientX: 20, clientY: 20 });
   fireEvent.contextMenu(surface, { button: 0, clientX: 20, clientY: 20 });
-  expect(send.mock.calls.map(([message]) => message).filter(
-    (message) => message.type === "screen.pointer.button",
-  )).toEqual([
+  expect(
+    send.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.type === "screen.pointer.button"),
+  ).toEqual([
     expect.objectContaining({ button: "left", action: "down" }),
     expect.objectContaining({ button: "right", action: "down" }),
   ]);

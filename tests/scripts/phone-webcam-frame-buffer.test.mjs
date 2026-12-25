@@ -61,7 +61,11 @@ test(
   },
   () =>
     runNativeTest("phone-webcam-frame-buffer", (output, visualStudio) => {
-      for (const name of ["SimpleFrameGenerator.cpp", "SimpleFrameGenerator.h", "CameraFrameCadence.h"]) {
+      for (const name of [
+        "SimpleFrameGenerator.cpp",
+        "SimpleFrameGenerator.h",
+        "CameraFrameCadence.h",
+      ]) {
         copyFileSync(path.join(nativeRoot, name), path.join(output, name));
       }
       copyFileSync(
@@ -148,11 +152,15 @@ test(
         windowsHide: true,
         timeout: 20_000,
       });
-      const result = execFileSync(path.join(output, "media-source.exe"), [dll, "--isolated-test-mode"], {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 10_000,
-      });
+      const result = execFileSync(
+        path.join(output, "media-source.exe"),
+        [dll, "--isolated-test-mode"],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 10_000,
+        },
+      );
       assert.match(result, /Native webcam activation, failed start, detach and shutdown passed/u);
       process.stdout.write(result);
     }),

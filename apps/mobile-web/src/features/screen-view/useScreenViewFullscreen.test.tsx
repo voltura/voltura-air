@@ -121,7 +121,9 @@ describe("Screen View fullscreen ownership", () => {
   it("releases a former workspace's late native entry during a replacement's fallback", async () => {
     const view = setup();
     let first!: Promise<void>;
-    act(() => { first = view.result.current.enterImmersive(); });
+    act(() => {
+      first = view.result.current.enterImmersive();
+    });
     await act(() => view.result.current.exitImmersive());
     view.result.current.workspaceRef.current = document.createElement("section");
     await act(() => view.result.current.enterImmersive());
@@ -139,7 +141,9 @@ describe("Screen View fullscreen ownership", () => {
     vi.useFakeTimers();
     const view = setup();
     let entry!: Promise<void>;
-    act(() => { entry = view.result.current.enterImmersive(); });
+    act(() => {
+      entry = view.result.current.enterImmersive();
+    });
     act(() => {
       view.setFullscreen(view.workspace);
       view.setFullscreen(null);
@@ -200,7 +204,9 @@ describe("Screen View fullscreen ownership", () => {
     vi.useFakeTimers();
     const view = setup();
     let entry!: Promise<void>;
-    act(() => { entry = view.result.current.enterImmersive(); });
+    act(() => {
+      entry = view.result.current.enterImmersive();
+    });
     await act(async () => {
       view.complete();
       await entry;

@@ -15,7 +15,11 @@ it("keeps the confirmed PC volume when the command transport refuses a change", 
     />,
   );
   fireEvent.change(screen.getByRole("slider"), { target: { value: "80" } });
-  expect(send).toHaveBeenCalledWith({ type: "audio.volume.set", inputContext: "custom-screens", volume: 80 });
+  expect(send).toHaveBeenCalledWith({
+    type: "audio.volume.set",
+    inputContext: "custom-screens",
+    volume: 80,
+  });
   expect(screen.getByText("50%")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Unmute PC" })).toBeTruthy();
 });
@@ -32,7 +36,10 @@ it("does not resurrect an optimistic volume after the first host state is cleare
   const view = render(<CustomScreenVolumeSlider {...props} />);
   fireEvent.change(screen.getByRole("slider"), { target: { value: "80" } });
   view.rerender(
-    <CustomScreenVolumeSlider {...props} audioState={{ type: "audio.state", volume: 70, muted: false }} />,
+    <CustomScreenVolumeSlider
+      {...props}
+      audioState={{ type: "audio.state", volume: 70, muted: false }}
+    />,
   );
   view.rerender(<CustomScreenVolumeSlider {...props} />);
   expect(screen.getByText("50%")).toBeTruthy();

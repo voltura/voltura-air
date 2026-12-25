@@ -134,6 +134,7 @@ export function useScreenViewFullscreen() {
 }
 
 function currentOrientation(): ScreenOrientationSnapshot {
-  return screen.orientation?.type ??
-    (window.innerWidth > window.innerHeight ? "landscape" : "portrait");
+  return (
+    screen.orientation?.type ?? (window.innerWidth > window.innerHeight ? "landscape" : "portrait")
+  );
 }

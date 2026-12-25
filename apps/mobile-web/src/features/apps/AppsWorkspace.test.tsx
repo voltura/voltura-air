@@ -41,6 +41,11 @@ describe("Apps workspace", () => {
     HTMLElement.prototype.scrollTo = vi.fn();
     previewPeer = null;
     vi.stubGlobal("RTCPeerConnection", StubRTCPeerConnection);
+    // Vitest 5.1.2 cannot convert jsdom 31.3 Blob internals to an object URL.
+    // The workspace tests care about distinct URL identity and ownership, not browser decoding.
+    let objectUrlId = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:apps-preview-${++objectUrlId}`);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -107,12 +112,14 @@ describe("Apps workspace", () => {
     vi.useFakeTimers();
     vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const send = vi.fn<(message: ClientMessage) => void>();
-    renderWorkspace(send, { activePc: {
-      customName: false,
-      id: "pc-local",
-      name: "Local PC",
-      url: "http://pc.test",
-    } });
+    renderWorkspace(send, {
+      activePc: {
+        customName: false,
+        id: "pc-local",
+        name: "Local PC",
+        url: "http://pc.test",
+      },
+    });
 
     act(() => {
       vi.advanceTimersByTime(0);
@@ -374,13 +381,15 @@ describe("Apps workspace", () => {
       });
     });
     expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(1);
-    act(() => publishAppsResult({
-      type: "apps.activate.result",
-      operationId: action.operationId,
-      windowId: action.windowId,
-      succeeded: true,
-      message: "Application activated.",
-    }));
+    act(() =>
+      publishAppsResult({
+        type: "apps.activate.result",
+        operationId: action.operationId,
+        windowId: action.windowId,
+        succeeded: true,
+        message: "Application activated.",
+      }),
+    );
     expect(send.mock.calls.filter(([message]) => message.type === "apps.list")).toHaveLength(2);
   });
 
@@ -393,22 +402,23 @@ describe("Apps workspace", () => {
         throw new TypeError("Expected Apps list request.");
       }
       const list = listResult(message.operationId);
-      act(() => publishAppsResult({
-        ...list,
-        windows: [
-          { ...list.windows[1]!, windowId: firstId, active: false },
-          list.windows[1]!,
-        ],
-      }));
+      act(() =>
+        publishAppsResult({
+          ...list,
+          windows: [{ ...list.windows[1]!, windowId: firstId, active: false }, list.windows[1]!],
+        }),
+      );
     };
     publishMatchingTitles(send.mock.calls[0]![0]);
     fireEvent.click(await screen.findByRole("button", { name: /refresh applications/i }));
     publishMatchingTitles(send.mock.lastCall![0]);
     fireEvent.click(await screen.findByRole("button", { name: /activate browser/i }));
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "apps.activate",
-      windowId: secondId,
-    }));
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "apps.activate",
+        windowId: secondId,
+      }),
+    );
   });
 
   it("refreshes Apps after a page lifecycle restore without a visibility change", async () => {
@@ -480,22 +490,26 @@ describe("Apps workspace", () => {
     if (action.type !== "apps.close") {
       throw new TypeError("Expected Apps close request.");
     }
-    act(() => publishAppsResult({
-      type: "apps.close.result",
-      operationId: action.operationId,
-      windowId: action.windowId,
-      succeeded: true,
-      message: "Close requested.",
-    }));
+    act(() =>
+      publishAppsResult({
+        type: "apps.close.result",
+        operationId: action.operationId,
+        windowId: action.windowId,
+        succeeded: true,
+        message: "Close requested.",
+      }),
+    );
     const refresh = send.mock.lastCall![0];
     if (refresh.type !== "apps.list") {
       throw new TypeError("Expected Apps refresh request.");
     }
     const response = listResult(refresh.operationId);
-    act(() => publishAppsResult({
-      ...response,
-      windows: [{ ...response.windows[1]!, windowId: firstId }],
-    }));
+    act(() =>
+      publishAppsResult({
+        ...response,
+        windows: [{ ...response.windows[1]!, windowId: firstId }],
+      }),
+    );
     expect(screen.queryByText("Check the PC for a save or confirmation prompt.")).toBeNull();
     expect(await screen.findByRole("button", { name: /activate browser/i })).toBeTruthy();
   });
@@ -975,7 +989,9 @@ describe("Apps workspace", () => {
       }
     }
     const currentPreview = () =>
-      screen.getByRole("button", { name: /activate browser/i }).querySelector<HTMLImageElement>("img")?.src;
+      screen
+        .getByRole("button", { name: /activate browser/i })
+        .querySelector<HTMLImageElement>("img")?.src;
     const retained = currentPreview();
     expect(retained).toMatch(/^blob:/u);
 
@@ -984,15 +1000,17 @@ describe("Apps workspace", () => {
     if (refresh.type !== "apps.list") {
       throw new Error("Expected a manual refresh.");
     }
-    act(() => publishAppsResult({
-      ...previewList,
-      operationId: refresh.operationId,
-      revision: "fedcba9876543210fedcba9876543210",
-      windows: previewList.windows.map((window) => ({
-        ...window,
-        previewSupported: window.windowId === secondId,
-      })),
-    }));
+    act(() =>
+      publishAppsResult({
+        ...previewList,
+        operationId: refresh.operationId,
+        revision: "fedcba9876543210fedcba9876543210",
+        windows: previewList.windows.map((window) => ({
+          ...window,
+          previewSupported: window.windowId === secondId,
+        })),
+      }),
+    );
     expect(currentPreview()).toBe(retained);
     const notesCard = screen.getByRole("button", { name: /select notes/i });
     expect(notesCard.querySelector("img")).toBeNull();
@@ -1016,23 +1034,27 @@ describe("Apps workspace", () => {
       throw new Error("Expected activation.");
     }
     const replacementId = "44444444444444444444444444444444";
-    act(() => publishAppsResult({
-      type: "apps.activate.result",
-      operationId: activate.operationId,
-      windowId: secondId,
-      succeeded: true,
-      message: "Application activated.",
-    }));
+    act(() =>
+      publishAppsResult({
+        type: "apps.activate.result",
+        operationId: activate.operationId,
+        windowId: secondId,
+        succeeded: true,
+        message: "Application activated.",
+      }),
+    );
     const refresh = send.mock.lastCall![0];
     if (refresh.type !== "apps.list") {
       throw new Error("Expected a refreshed list.");
     }
-    act(() => publishAppsResult({
-      ...previewList,
-      operationId: refresh.operationId,
-      revision: "fedcba9876543210fedcba9876543210",
-      windows: [{ ...previewList.windows[1]!, windowId: replacementId }],
-    }));
+    act(() =>
+      publishAppsResult({
+        ...previewList,
+        operationId: refresh.operationId,
+        revision: "fedcba9876543210fedcba9876543210",
+        windows: [{ ...previewList.windows[1]!, windowId: replacementId }],
+      }),
+    );
     const replacement = await screen.findByRole("button", { name: /activate browser/i });
     expect(replacement.querySelector("img")).toBeNull();
     expect(browserButton().textContent).toContain("Loading preview");
@@ -1040,7 +1062,9 @@ describe("Apps workspace", () => {
     unavailable[0] = 0x12;
     unavailable.set(new TextEncoder().encode(replacementId), 1);
     unavailable[42] = 1;
-    await act(() => channel.dispatchEvent(new MessageEvent("message", { data: unavailable.buffer })));
+    await act(() =>
+      channel.dispatchEvent(new MessageEvent("message", { data: unavailable.buffer })),
+    );
     expect(browserButton().textContent).toContain("Preview unavailable");
   });
 });
@@ -1058,15 +1082,20 @@ async function openPreviewWorkspace() {
     throw new Error("Expected an Apps list request.");
   }
   const previewList = listResult(list.operationId);
-  previewList.windows = previewList.windows.map((window) => ({ ...window, previewSupported: true }));
-  act(() => publishAppsResult(previewList));
-  act(() => publishAppsResult({
-    type: "apps.preview.offer",
-    operationId: list.operationId,
-    previewId: "33333333333333333333333333333333",
-    offerSdp: "offer-sdp",
-    hostSignature: "host-signature",
+  previewList.windows = previewList.windows.map((window) => ({
+    ...window,
+    previewSupported: true,
   }));
+  act(() => publishAppsResult(previewList));
+  act(() =>
+    publishAppsResult({
+      type: "apps.preview.offer",
+      operationId: list.operationId,
+      previewId: "33333333333333333333333333333333",
+      offerSdp: "offer-sdp",
+      hostSignature: "host-signature",
+    }),
+  );
   await waitFor(() =>
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "apps.preview.answer" })),
   );

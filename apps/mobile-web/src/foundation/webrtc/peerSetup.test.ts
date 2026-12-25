@@ -26,7 +26,9 @@ describe("WebRTC setup lifetime", () => {
   it("detaches its listener after a successful native step", async () => {
     const setup = new AbortController();
     const removeListener = vi.spyOn(setup.signal, "removeEventListener");
-    await expect(runWebRtcSetupStep(setup.signal, () => Promise.resolve("answer"))).resolves.toBe("answer");
+    await expect(runWebRtcSetupStep(setup.signal, () => Promise.resolve("answer"))).resolves.toBe(
+      "answer",
+    );
     expect(removeListener).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
@@ -51,9 +53,11 @@ describe("WebRTC setup lifetime", () => {
     const setup = new AbortController();
     const removeListener = vi.spyOn(setup.signal, "removeEventListener");
     const reason = new Error("Peer unavailable");
-    await expect(runWebRtcSetupStep(setup.signal, () => {
-      throw reason;
-    })).rejects.toBe(reason);
+    await expect(
+      runWebRtcSetupStep(setup.signal, () => {
+        throw reason;
+      }),
+    ).rejects.toBe(reason);
     expect(removeListener).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 });

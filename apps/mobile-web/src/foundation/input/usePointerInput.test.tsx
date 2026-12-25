@@ -15,8 +15,12 @@ function touchEvent(
   targetTouches: { identifier: number; clientX: number; clientY: number }[] = [],
   changedTouches = targetTouches,
 ): TouchEvent<HTMLDivElement> {
-  return { preventDefault: vi.fn(), targetTouches, changedTouches, timeStamp } as unknown as
-    TouchEvent<HTMLDivElement>;
+  return {
+    preventDefault: vi.fn(),
+    targetTouches,
+    changedTouches,
+    timeStamp,
+  } as unknown as TouchEvent<HTMLDivElement>;
 }
 
 describe("usePointerInput", () => {

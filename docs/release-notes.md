@@ -8,7 +8,7 @@ create one. Keep the shared notices in
 
 ## v1.7.9
 
-- Setup now explains what to do if installation fails. Automatic updates avoid a duplicate error dialog when Air can report the failure from its tray.
+- Setup now explains what to do if it cannot complete an installation.
 
 ## v1.7.8
 

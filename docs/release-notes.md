@@ -6,6 +6,10 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.7.9
+
+- Setup now explains what to do if it cannot complete an installation.
+
 ## v1.7.8
 
 - The feature explorer and documentation now explain that Relay usage limits

@@ -430,7 +430,7 @@ install_staging_ready:
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Voltura Air setup could not promote the staged installation. Its verified recovery state was retained."
+    MessageBox MB_ICONSTOP "Voltura Air could not complete the installation. Your settings have not been changed.$\r$\n$\r$\nClose Voltura Air if it is running, then run Setup again."
     Abort "Installer promotion failed."
   ${EndIf}
   nsExec::ExecToStack '"$INSTDIR\${EXE_NAME}" --installer-health-check --isolated-test-mode'

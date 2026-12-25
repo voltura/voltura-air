@@ -430,7 +430,7 @@ install_staging_ready:
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Setup could not replace the Voltura Air application files. Your settings have not been changed.$\r$\n$\r$\nClose Voltura Air if it is running, then try the installation again."
+    MessageBox MB_ICONSTOP "Voltura Air installation failed. Try again. If the problem persists, restart Windows and try again.$\r$\n$\r$\nError code: AIR-SETUP-01"
     Abort "Installer promotion failed."
   ${EndIf}
   nsExec::ExecToStack '"$INSTDIR\${EXE_NAME}" --installer-health-check --isolated-test-mode'

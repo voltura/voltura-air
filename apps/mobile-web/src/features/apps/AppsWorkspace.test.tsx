@@ -45,7 +45,7 @@ describe("Apps workspace", () => {
     // The workspace tests care about distinct URL identity and ownership, not browser decoding.
     let objectUrlId = 0;
     vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:apps-preview-${++objectUrlId}`);
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
   });
 
   afterEach(() => {

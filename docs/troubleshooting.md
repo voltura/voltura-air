@@ -40,6 +40,23 @@ Pause, leaving the screen, hiding, unmount, and errors cancel it. Audio-start
 alone does not suppress it. Native failures also show recovery guidance, except
 permission denial, which retains its specific permission message.
 
+## Installation failed (AIR-SETUP-01)
+
+Setup could not replace the application files during installation or an update.
+Try again. If the problem persists, restart Windows and try again. If Air does
+not open, download Setup from [voltura.se/air](https://voltura.se/air/).
+
+If the error continues, report `AIR-SETUP-01`, the version you tried to install,
+whether you started Setup manually or from Air, and whether retrying after a
+Windows restart helped. Do not delete the previous installation, staging files,
+or recovery journal manually; Setup uses them to recover safely.
+
+For support: `AIR-SETUP-01` identifies the `Promote` operation in
+`installer/InstallTransaction.ps1`. It covers payload or existing-installation
+verification, writing the transaction journal, and moving the application
+directories. In-use files or access errors can prevent a move; the code alone
+does not establish the underlying cause.
+
 ## Voltura Air could not start
 
 Choose **Copy details** before closing.

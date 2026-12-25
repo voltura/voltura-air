@@ -15,15 +15,15 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "tsx": "^4.23.15",
-    "ws": "^8.23.2"
+    "tsx": "^4.23.16",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261209.1",
+    "@cloudflare/workers-types": "5.20261216.1",
     "@types/node": "26.6.12",
     "@types/ws": "^8.18.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.0"
   }
 }

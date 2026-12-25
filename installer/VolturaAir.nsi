@@ -430,7 +430,15 @@ install_staging_ready:
   Pop $0
   Pop $1
   ${If} $0 != 0
+    ; The restarted host reports auto-update failure via its tray notification.
+    ; Retain the dialog if no host can be restarted or a reboot is pending.
+    ${If} $AutoUpdate == 1
+      IfRebootFlag promotion_error_dialog
+      IfFileExists "$INSTDIR\${EXE_NAME}" promotion_error_abort
+    ${EndIf}
+promotion_error_dialog:
     MessageBox MB_ICONSTOP "Voltura Air could not complete the installation. Your settings have not been changed.$\r$\n$\r$\nClose Voltura Air if it is running, then run Setup again."
+promotion_error_abort:
     Abort "Installer promotion failed."
   ${EndIf}
   nsExec::ExecToStack '"$INSTDIR\${EXE_NAME}" --installer-health-check --isolated-test-mode'

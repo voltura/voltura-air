@@ -8,7 +8,7 @@ Wire shape: [protocol](protocol.md). Failure UX:
 
 - **Direct local network** is the default and retains adapter, port, listener,
   host-served PWA, and direct pairing behavior.
-- **Cloud relay through Voltura** binds the local listener to loopback and opens
+- **Cloud Relay through Voltura** binds the local listener to loopback and opens
   an authenticated outbound relay connection. It hides adapter/port controls
   and never opens Direct automatically after failure.
 - Changing either method uses the existing save/restart/rollback flow.
@@ -21,9 +21,33 @@ Wire shape: [protocol](protocol.md). Failure UX:
   the hosted app and finish signaling; established controller traffic stays on
   the selected private IPv4 LAN. Relay always includes enhanced capabilities
   because `/a` already loads the secure hosted app; the saved Direct preference
-  is retained but does not alter Relay. `/a` and the existing Relay transport
-  remain unchanged. There is no probing, fallback, or automatic transport
-  switching.
+  is retained independently. The selected command connection never switches
+  automatically between Relay and Direct LAN.
+
+## Media paths in Cloud Relay
+
+The official service uses TURN by default for **View PC screen**, **Phone
+Webcam**, **Apps** previews, file and screenshot transfers, and **Terminal**
+input and output. Encrypted control commands always stay on Relay. The same
+pairing and feature permissions apply on every media path.
+
+On the PC, **Preferences → Developer tools → Direct media in Cloud Relay**
+is experimental and off by default. With compatible endpoints it allows new
+sessions to try direct connectivity alongside TURN when permitted. A direct
+attempt can expose network addresses to the other paired device even if
+TURN eventually carries the traffic. Leave the option off to avoid direct
+discovery in Cloud Relay. Older peers and custom relay endpoints retain
+their existing policy. This option leaves the saved adapter, port, QR link,
+Standard Local and Enhanced Direct unchanged.
+
+**Connection → How connections work → Play flow** illustrates possibilities
+for the pending endpoint. For live video, **View PC screen** and **Phone
+Webcam** show **Direct video** or **TURN video** when confirmed. **Checking
+video route** means the path is unknown. A connection can change paths as
+network conditions change. **Connection** shows the last reported shared
+TURN usage and limits. A quota cutoff stops new TURN grants. A negotiated,
+explicitly authorized direct path may still work. If neither path is
+available, control remains connected and the affected tool can be retried.
 
 ## Adapter
 
@@ -81,8 +105,9 @@ profile. A missing or mismatched pin requires a fresh scan of that PC rather
 than adding identity data to future QR codes.
 
 Relay profiles save service ID, opaque route, endpoint type, and pinned host
-identity. The official endpoint comes from `relay-service.json`; custom
-endpoints use the same protocol. Moving service infrastructure behind the same
+identity. The official endpoint comes from `relay-service.json`. Custom
+endpoints use the same control protocol and never opt into Voltura's direct
+media discovery. Moving service infrastructure behind the same
 hostname needs no profile change. A hostname change requires a new QR/profile
 update, not different host or mobile code.
 

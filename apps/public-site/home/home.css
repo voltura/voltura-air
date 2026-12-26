@@ -647,6 +647,7 @@ main:has(.page-light:not([hidden])) {
 }
 .section details > p,
 .feature-list details > div {
+  padding-top: 0.4em;
   padding-bottom: 1.4em;
 }
 .feature-list a {

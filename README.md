@@ -55,9 +55,14 @@ See the [YouTube guides](https://www.youtube.com/@voltura-air) for setup.
   locally, includes PC sound when Sound is on at the start, and then offers the
   same Save/Share flow in the browser-selected MP4 or WebM format.
 - Use a selected paired-phone camera as `Voltura Air Webcam` in Windows apps.
-  Enhanced Direct is free and unlimited; Relay initially shares the existing
-  service usage limits. Optional microphone audio is off by default, can be muted
-  from the phone, and leaves camera switching and recovery on the existing video track.
+  Tap **Preview** to check your framing privately, with an optional grid visible
+  only on the phone. Tap **Start** to send video. Choose **Auto** up to 1080p
+  or a **720p cap**. Auto can step down after sustained delivery problems and
+  try higher quality again once delivery recovers. Air checks for moving frames
+  before switching cameras. The microphone starts off and retains your mute
+  choice during a switch. **Capture** and **Encoded** show phone measurements.
+  On compatible PCs, **Received** shows what Windows decoded. Check your meeting
+  app separately to confirm it selected the webcam.
 - From another computer, use **View PC screen** with a mouse or trackpad and
   physical keyboard to move, left- or right-click, drag, scroll, and type on
   the selected Windows display. In fullscreen, tap Enter, Copy, or Paste at the
@@ -210,6 +215,16 @@ removal work the same way as Direct LAN. Initial Direct connections use a
 3-second startup window; Relay connections allow 10 seconds so VPN and managed
 network inspection can add latency without causing an early failure.
 
+On the PC, **Connection → How connections work → Play flow** illustrates
+the possible routes. To check a live Cloud Relay video session, look in
+**View PC screen** or **Phone Webcam**. **Direct video** and **TURN video**
+identify the video path when available. **Checking video route** means Air
+has not yet confirmed it. The encrypted control connection stays on Cloud Relay.
+
+With **Auto refresh** enabled, the hosted controller checks for updates while
+paired and idle. It waits during streaming, recording, transfers, Terminal
+sessions and unsaved edits. You can also choose **Refresh app**.
+
 Paired devices are remembered until removed or their browser data is cleared.
 New pairings receive the **My device** or **Remote controls** access profile selected
 in Preferences. Existing devices retain their effective access as **Custom**, and
@@ -241,10 +256,20 @@ the effective Phone webcam permission for the paired device.
 Direct LAN is intended for trusted local networks. Standard Local needs no cloud
 service. Enhanced Direct uses `voltura.se` to load the secure controller and
 exchange connection setup; established control traffic stays on the private
-LAN. Optional Cloud relay carries end-to-end encrypted command frames through a
-routing service and uses TURN for DTLS-SRTP screen media; the relay cannot read
-commands, screen pixels, or PC audio. Voltura Air is not file sync or a remote wake solution
-for a sleeping or shut-down PC.
+LAN. With Cloud Relay, end-to-end encrypted commands travel through the relay.
+By default, encrypted media and transfers use a relay service called TURN
+when permitted. TURN traffic uses a shared monthly allowance. The PC's
+**Connection** page shows reported usage and limits.
+
+On the official Voltura Cloud Relay, **Preferences → Developer tools → Direct
+media in Cloud Relay** lets compatible paired devices try a direct path for
+**View PC screen**, **Phone Webcam**, **Apps** previews, file and screenshot
+transfers, and **Terminal**. This experimental option is off by default.
+Enabling it can reveal network addresses to the other paired device. TURN
+remains available as a fallback when permitted. Existing device permissions
+still apply. Older clients and custom relay endpoints keep their existing routes.
+
+Voltura Air does not sync files or wake a sleeping or shut-down PC.
 
 Voltura Air is freeware from Voltura AB and is open source under the
 [MIT License](LICENSE). It can be used without payment, registration, trial

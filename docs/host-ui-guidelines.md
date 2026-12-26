@@ -67,7 +67,7 @@ change summary lists only changed values and provides **Discard changes** and
 
 Connection begins with exclusive Direct LAN and Cloud relay choices. Direct
 shows the adapter and port surfaces above. Relay replaces them with safe
-connection state, retry, a used-versus-remaining monthly screen-transfer bar,
+connection state, retry, a used-versus-remaining monthly TURN usage bar,
 2/4/8 Mbps quality, and a collapsed custom HTTPS endpoint. Relay failure never
 silently opens Direct. The first failed connection in an outage shows one danger-tone host
 toast while retries remain automatic and quiet; restoration shows one success
@@ -76,17 +76,28 @@ toast. Initial successful connection does not show a restoration toast.
 The Connection method card provides a compact themed **How connections work**
 dialog. It opens on the pending method, keeps its Direct and Relay selector
 read-only with respect to settings, and provides an illustration-only enhanced-
-features toggle that does not change the Connection preference. Labelled routes
-remain clear without motion, and the moving track glow is removed after two
-local-use passes or when the dialog closes. Automatic playback respects reduced
-motion; the explicit **Play flow** action replays the illustration. Enhanced
-Direct presents secure web-app loading once, followed by two normal local
-communication passes; Standard Local shows only the route without a stage heading.
-The Play flow coloured border glow appears only while the route is idle and
-Windows allows animations outside High Contrast. Normal
+features toggle that leaves the Connection preference unchanged. Labelled routes
+remain clear without motion. The moving track glow disappears after two passes
+or when the dialog closes. The route and idle button glow remain animated
+with Windows Reduce Motion. High Contrast disables automatic playback and
+the idle glow. **Play flow** explicitly replays the illustration. Enhanced Direct presents
+secure web-app loading once, followed by two normal local communication passes.
+Standard Local shows only the route without a stage heading.
+The Play flow coloured border glow appears only while the route is idle
+outside High Contrast. Normal
 button chrome replaces it during playback so it does not compete with the route
 animation. Enhanced-device guidance
 appears only in the Direct view because Relay always includes those features.
+
+The Relay illustration shows possible routes for the pending endpoint. Both
+passes keep encrypted commands on the relay. The official service shows TURN
+for media and transfers when permitted. **Preferences → Developer tools →
+Direct media in Cloud Relay** is experimental and off by default. When enabled,
+the guide shows the optional direct path on the first pass, the dashed TURN
+fallback on the second and a warning that paired devices can learn network
+addresses. A custom endpoint shows its own command route without the official
+service paths. Keep the labels and accessible descriptions independent of
+animation. Live video route evidence belongs in View PC screen and Phone Webcam.
 
 Preferences owns Direct Screen View quality. Automatic is the recommended
 adaptive default and preserves the Windows-scaling-derived readability floor.
@@ -115,7 +126,9 @@ A replacement opens once the previous reader has stopped. Updates to streaming
 dimensions keep the existing preview visible. The page keeps one pending frame
 and skips a draw when the compositor is still using the bitmap. Retrying the
 camera preview keeps the audio test running. Microphone readiness updates keep
-the camera preview open.
+the camera preview open. The phone's **Received** measurement reflects fresh
+decoded frames in Windows. The virtual camera's output size and a meeting
+app's choice of camera are independent of this measurement.
 An active microphone-enabled session exposes one explicit **Test audio** action;
 starting it monitors `CABLE Output` through the default speakers, and stopping,
 navigation, or session teardown releases it. The page warns that audible speakers

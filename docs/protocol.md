@@ -56,6 +56,9 @@ Both Relay adapters accept a signed JSON body of at most 4 KiB at
 `/v1/turn/<route>` for TURN credentials. Issuance requires the same authenticated
 host connection to still own the route after signature verification. Cloudflare
 also checks ownership before requesting credentials and before returning them.
+Each provider request including body reads has a four-second cancellation
+deadline. Usage and credential requests retain separate authorization and
+quota decisions. A missing usage reading cannot authorize an allocation.
 
 - Allowed origins: missing, same-origin, configured development, loopback, and
   private LAN. Unrelated public origins are rejected before upgrade.
@@ -622,6 +625,69 @@ Failures contain no `snapshot`. Expected codes are `permission-denied` and
 `diagnostics-unavailable`; a diagnostics failure does not terminate the paired
 connection.
 
+## Cloud media path negotiation
+
+The official, encrypted Cloud Relay control socket can advertise
+`capabilities.cloudMedia = "parallel-v1"` when the Windows user enables
+**Direct media in Cloud Relay** under Developer tools. The setting is off
+when absent or invalid. Direct paths can reveal network addresses to the
+paired device. A supporting phone explicitly requests
+`{"type":"cloud.media.negotiate","policy":"parallel-v1"}` on that authenticated
+socket. The selection expires with the socket. The host checks the setting
+again for each offer. Turning it off applies to new connections and renewals.
+An absent capability, an older peer, or a self-hosted relay retains the
+existing relay-only protocol. Local and Enhanced Direct are unchanged.
+
+The session-level SDP attribute `a=x-air-media:parallel-v1` is part of the
+signed offer hash, which also binds the answer and any late candidates. It
+permits direct discovery alongside the approved TURN servers. The alternative
+`a=x-air-media:direct-v1` forbids TURN and contains no TURN grant. It requires
+separate authorization for direct traffic and never overrides a permission,
+authentication or feature denial. Unknown, duplicate or unrequested policies
+are invalid. No attribute means the original policy and transcript. These
+rules cover Screen View, Phone Webcam, Apps previews, files, screenshots and
+Terminal. The control socket always retains its existing role. Windows and
+the phone use Cloudflare STUN only for negotiated routes. Disabling the
+experiment needs no re-pairing.
+
+A capable host advertises `relay-v1` when parallel routing is disabled.
+Negotiating this value keeps TURN-only candidates and allows Terminal to
+include `relayUsageCheckedAt`. Updated phones use the difference between
+the provider timestamps, measured from the monotonic request time, for
+Screen View, Phone Webcam and Terminal. Older peers keep the expiry-only
+fallback where the measurement timestamp is absent.
+
+In negotiated cloud mode the browser filters unsupported TCP and masked
+hostnames out of the signed answer without resolving them. Component 1 UDP
+candidates use numeric addresses and the current ICE generation. Host,
+server-reflexive and peer-reflexive candidates are valid for either new
+policy. Only parallel mode also permits relay candidates. An empty initial
+candidate set can still establish a route through browser-initiated checks.
+These exceptions never apply to a legacy TURN-only session.
+
+Windows gathers the approved STUN route and mapped TURN TLS endpoints
+together. A ready TURN offer need not wait for STUN. A usable direct
+snapshot can be sent after 250 ms when an optional TURN allocation is
+still pending. After verifying the signed answer, Windows can send one
+`cloud.media.ice` message with `offerHash`, `sdpMid`, `candidate` and
+`hostSignature` on the same encrypted socket. It signs five UTF-8 lines
+separated by LF, without a trailing newline. The lines are
+`VolturaAir cloud-media:ice:v1`, client ID, exact offer hash, media ID and
+candidate. The browser listens for ten seconds from sending its answer.
+The host's ten seconds begin when it accepts that answer. Retirement,
+expiry or a successful update ends the window. Only the original media ID,
+generation, numeric UDP relay route and pinned host proof are accepted.
+
+At the official quota cutoff, HTTP 429 with `quota-blocked` can authorize
+a direct-only attempt. Below cutoff HTTP 503 with `credential-unavailable`
+can do the same. Both require `allowed: false`, `directOnly: true`, a
+consistent usage snapshot with thresholds and no servers or expiry.
+These attempts use Data Saver. Invalid or missing authorization never
+becomes local-network access. Direct sessions can continue beyond an
+unused TURN deadline. At expiry Windows closes the TLS allocations and
+requires positive evidence of a direct candidate pair for continued use.
+A later TURN path requires a new grant. No route changes grant permissions.
+
 ## Encrypted screen viewing
 
 Screen viewing carries one display with Windows system-output audio to one viewer at a time. Its adaptive
@@ -753,10 +819,11 @@ oversized signaling is rejected and releases the pending peer.
 Stopping or replacing that peer ends the browser's wait for SDP and ICE.
 A later WebRTC callback cannot send an answer for the retired peer.
 
-Direct mode uses host ICE candidates without STUN or TURN. Relay mode requests
-a signed, single-use 15-minute TURN credential from the active route and uses
-relay-only ICE. Hosts advertise `screenView.relayRenewal: true`. Mobile starts a
-replacement negotiation one minute before expiry, using the existing
+Direct mode uses host ICE candidates without STUN or TURN. Cloud Relay
+normally uses TURN with a 15-minute credential from the active route.
+Negotiated routes follow the cloud media rules above. Hosts advertise
+`screenView.relayRenewal: true`. For relayed or unconfirmed paths the phone
+starts replacement one minute before expiry using the existing
 `screen.view.start` with optional `renewalOf` naming the original active start
 operation. This field has the operation-ID bounds and must differ from the new
 operation ID. Both start and offer signing transcripts append
@@ -778,11 +845,24 @@ already begun, the host waits for that bounded teardown before returning
 `renewal-unavailable`; the controller may then issue one ordinary start. A
 different client remains `busy` and is never displaced.
 
+A signed `screen.view.start` may specify `turnOnly: true` to require a
+fresh TURN route. The client appends `:turn-only` after any renewal suffix.
+Other values are invalid. The host requires a TURN grant on a cloud socket.
+A direct stream needs three consecutive samples of packet loss and visible
+degradation before a fallback attempt. Attempts have a one-minute cooldown
+and avoid an active recording. A single stall or static desktop is insufficient.
+
 Only one replacement can be pending. The host retains the original session ID,
 capture, encoder, audio run, display and quality controller. It waits at most
 15 seconds after the answer for connection readiness and acceptance of a
-keyframe for the current display selection. Until then the original remains
-active. After handover all subsequent frames use the replacement. Native teardown runs outside
+keyframe for the current display selection. For a negotiated replacement
+or an explicit TURN fallback the original also stays active while Windows
+sends the same encoded keyframe to the new peer. Its authenticated
+`screen-events` channel accepts a one-byte `8` from the browser only on
+that replacement. The browser sends it after decoding video with nonzero
+dimensions. Windows promotes on a subsequent accepted keyframe and returns
+one-byte `9` on the new channel. Only then does the phone replace the
+visible player. Failed probes leave the original in place. After handover all subsequent frames use the replacement. Native teardown runs outside
 the capture and command loops. Retired callbacks cannot stop the new transport.
 The browser keeps its current stream until the replacement video track receives
 media, preserving mute, fullscreen and input state. Failed preparation releases
@@ -798,8 +878,9 @@ bounded `iceServers`, `turnExpiresAt`, `relayUsageBytes`,
 continues to override the locally selected quality.
 In a Relay session with `screenView.relayTrickle: true`, the browser may send
 `screen.view.answer` with the optional field `relayTrickle: true` as soon as its
-local SDP contains a valid relay candidate. Every candidate in that SDP must be
-a component-1 UDP relay candidate with a numeric IP address. The signature
+local SDP satisfies the negotiated candidate policy. In the default relay-only
+policy this requires a component-1 UDP relay candidate with a numeric IP
+address and excludes all other candidate types. The signature
 hashes the exact SDP snapshot and appends `:trickle` to the answer signing
 transcript. The field is omitted for a one-shot answer. Other values are invalid.
 
@@ -818,7 +899,7 @@ across the initial answer and late updates, and closes the update window 10
 seconds after accepting the answer. The browser stops sending when gathering
 finishes or the peer is retired. Candidate updates have no separate result.
 
-Direct and Relay sessions using a one-shot answer wait for ICE gathering to
+Local Direct and legacy Relay sessions using a one-shot answer wait for ICE gathering to
 report `complete`. For those Relay sessions, the browser may use the nonempty
 relay-only SDP available at the existing 10-second deadline if gathering
 continues. Direct requires completion within the deadline. Published hosts and
@@ -910,7 +991,8 @@ always present on a supporting host:
 - `permissionGranted` is the resolved device-profile Phone webcam policy;
 - `canUse` additionally requires the current pinned host identity;
 - `requiresRepair` reports a missing current host-identity pin;
-- `microphoneAvailable` reports whether the host has resolved an active base VB-CABLE render endpoint; and
+- `microphoneAvailable` reports whether the host has resolved an active base VB-CABLE render endpoint.
+- Optional `decodeReceipts: true` advertises Windows decode feedback.
 - `maxWidth`, `maxHeight`, and `maxFramesPerSecond` describe the requested ceiling,
   not a claim about the actual browser capture.
 
@@ -925,6 +1007,10 @@ authenticated controller connection:
 
 The start signature covers UTF-8
 `VolturaAir phone-webcam:start:v2:<clientId>:<operationId>:<captureWidth>:<captureHeight>:<captureFps>:<useMicrophone>`.
+For a host advertising `decodeReceipts: true` the phone can include
+`decodeReceipts: true` in the start message. This appends the literal
+`:decode-receipts` to the signed start transcript. Otherwise both the field and
+suffix are absent. The host rejects a changed flag or an invalid field value.
 A successful `phone.webcam.start.result` echoes `operationId` and contains the
 bounded H.264 receive offer, with one Opus audio section only when requested, plus `hostSignature` and `maximumBitrate`. The host
 signature covers UTF-8
@@ -941,11 +1027,13 @@ bounds. The current v2 shapes are exact and v1 shapes are rejected. `useMicropho
 requires the advertised local target and exactly one Opus 48 kHz stereo media section;
 false rejects audio. One pending or active producer exists per host. The offer expires
 20 seconds after it is prepared. Busy, invalid proof, expired offer, invalid answer, permission denial,
-unavailable WebRTC/decoder, `microphone-unavailable`, and missing TURN credentials return bounded failure
+unavailable WebRTC/decoder, `microphone-unavailable`, and no permitted media route return bounded failure
 codes without closing the command channel.
 
 Enhanced Direct uses host ICE candidates and a 12 Mbps sender ceiling without STUN
-or TURN. Relay supplies the existing `iceServers`, `turnExpiresAt`, aggregate usage
+or TURN. Cloud Relay follows the negotiated policy above. When TURN is
+permitted the result supplies `iceServers` and `turnExpiresAt`. All cloud
+paths keep the aggregate usage
 snapshot, quota-derived quality, and an 8/4/2 Mbps effective ceiling in
 `maximumBitrate`. `relayQuality` remains `Standard` or `DataSaver`; it is omitted
 for High so previously published clients can consume the existing result shape.
@@ -956,12 +1044,31 @@ sender caps and v2 message fields unchanged. Windows sends receiver bitrate
 feedback only when the answer advertises `goog-remb` on the video section.
 The phone can send its single signed Relay answer as soon as the bundled transport
 has a Relay candidate, while the browser continues gathering other routes.
-Both peers reject a Relay answer containing an empty or non-relay candidate set. Before the 15-minute
-credential expires, the visible browser stops and disposes the old session, obtains
+Both peers reject empty or non-relay candidate sets under the legacy policy.
+When the path is relayed or unconfirmed and the 15-minute credential nears
+expiry, the visible browser stops and disposes the old session, obtains
 fresh credentials, and creates one new signed peer. The old peer is never
 renegotiated or reused.
 
-`phone.webcam.answer.result` confirms host answer acceptance;
+With the signed opt-in, the host sends `phone.webcam.received` only to the
+authenticated socket for this operation. The one-second video watchdog samples
+actual decoded width and height, each an integer from 1 through 4096. It
+reports the first image, dimension changes and stall transitions on the next
+tick. Otherwise it updates about every two seconds. A pending socket write
+coalesces subsequent samples. Repeated recovery images do not count.
+
+```json
+{ "type": "phone.webcam.received", "operationId": "webcam-start-1", "width": 720, "height": 1280, "fps": 8.5, "stalled": false }
+```
+
+`stalled` becomes true after three seconds without an advancing picture.
+`fps` is the decoded cadence over the sample interval, rounded to one decimal
+place. It is omitted on the first frame, on changes, during stalls and when no
+rate in the range above zero through 60 is available. The phone expires the
+reading after six seconds without an update. Neither the fixed virtual-camera
+canvas nor third-party app consumption is measured by this message.
+
+`phone.webcam.answer.result` confirms host answer acceptance.
 `phone.webcam.stop.result` confirms idempotent client stop. The host may send a
 terminal event correlated to the started operation with one current reason:
 
@@ -988,7 +1095,10 @@ Every terminal path releases the peer, decoder, bounded queues, local frame pipe
 phone tracks, Opus decoder, audio queue, and WASAPI output. Mute changes the browser audio track's enabled state and has no protocol message. Camera switching, rotation recovery, and bounded outbound-stall
 recovery are browser-local `replaceTrack` operations on the same healthy peer and
 add no protocol message. A manual camera switch takes precedence over an automatic
-refresh. Initial and replacement camera opens have a 10-second deadline. The
+refresh. Initial and replacement camera opens have a 10-second deadline. A
+replacement must report advancing video with positive dimensions within that
+same deadline. The browser checks any available device identity before attaching
+the track and keeps the existing microphone. The
 browser stops tracks returned after cancellation or expiry. Sender updates and
 rollback run in order. If a superseded switch already reached the sender, the
 browser restores the committed camera before the next sender update. An
@@ -996,11 +1106,11 @@ exclusive camera release leaves video unavailable until a camera opens. A
 sender mutation that exceeds five seconds ends the webcam session so a late
 mutation cannot affect the next peer. A committed camera switch clears
 measurements from the previous camera. After four seconds without a stats response, the browser
-clears the displayed bitrate and frame rate, resets stall detection, and
+clears the encoded measurements, resets stall detection, and
 discards the late sample. It waits for that request to settle before polling
-the same peer again. Page hiding is an immediate stop; one fresh
-foreground session is the only automatic recovery attempt for that background
-transition.
+the same peer again. Page hiding stops capture immediately. Only a session
+explicitly started for transmission can resume automatically in the foreground,
+with one fresh attempt. Private preview has no protocol messages or auto-resume.
 
 ## Custom screens
 
@@ -1526,7 +1636,7 @@ Binary records begin with version in the high nibble and kind in the low nibble 
 
 Files downloads require browse and transfer permissions plus one current file revision. The host opens a stable source and supplies its name and length. A screen capture requires connected Screen View media. Its cursor-free native pixel copy and bounded PNG encode run independently of the live capture lock, and the host rejects the result if the captured size differs from the active display geometry, the captured display changed, or the mirror stopped during preparation. The same transfer coordinator sends the generated PNG without a PC-side file. The browser checks estimated quota when available and writes an OPFS partial before exposing a fresh Save/Share activation. Canceling the native share sheet keeps that temporary file ready for retry while its owning view remains open; successful share handoff, explicit discard, fallback-download start, owner exit/start, disconnect, permission loss, cancellation, or failure removes it. Reload cleanup reuses an inherited OPFS owner only after acquiring its exclusive browser claim; a cloned live tab or unavailable claim gets a fresh owner and never sweeps the inherited directory. Uploads additionally require change permission. The host validates the Windows name, current destination revision, and available volume space before admission. An invalid name requires a replacement; conflicts use Replace, host-generated Keep both, or Cancel. Upload is admitted only by `file.transfer.start`, appears as a non-pausable existing mutation job, and queues behind other mutations. `file.job.create` does not accept `upload`.
 
-The host journals an upload partial before creating it, excludes every journal-owned partial or backup from all client directory revisions, ACKs only flushed bytes, and revalidates the captured destination directory before commit. A later panel refresh or navigation cannot redirect or cancel that upload. The original remains preserved until Replace commits or rolls back. Explicit cancel, 60 seconds without committed progress, control/data-channel loss, disconnect, unpair, owner exit, permission loss, and host shutdown cancel and clean up. Direct transfer duration is not capped and bypasses Relay admission. Relay requests sign the exact purpose `file-transfer`, receive a 60-minute credential, and stop at expiry; media credentials remain 15 minutes. For a screenshot using the official Voltura Cloud Relay, the host rejects before peer creation when aggregate usage is already at the provider cutoff or when `usage + (3 x PNG bytes) + 1 MiB` reaches it, and immediately disposes the PNG. Missing or unavailable official usage fails closed. Custom Relay has no Voltura cutoff. Aggregate Cloudflare analytics may lag and concurrent sessions are not reserved, so this is conservative admission rather than an exact one-byte reservation. Other file transfer bytes count toward the existing TURN warning and cutoff, but screen quality throttling is not applied to file bytes.
+The host journals an upload partial before creating it, excludes every journal-owned partial or backup from all client directory revisions, ACKs only flushed bytes, and revalidates the captured destination directory before commit. A later panel refresh or navigation cannot redirect or cancel that upload. The original remains preserved until Replace commits or rolls back. Explicit cancel, 60 seconds without committed progress, control/data-channel loss, disconnect, unpair, owner exit, permission loss, and host shutdown cancel and clean up. Local transfer duration is uncapped and bypasses Relay admission. Cloud transfers always require Relay admission. Relay requests sign the exact purpose `file-transfer`. The 60-minute TURN deadline ends relayed transfers. A positively identified direct transfer can continue after that allocation is retired. Video credentials remain 15 minutes. For official Cloud Relay screenshots the host excludes TURN at the provider cutoff or when `usage + (3 x PNG bytes) + 1 MiB` reaches it. If no direct route is permitted the host rejects before peer creation and immediately disposes the PNG. Missing or unavailable official usage fails closed. Custom Relay has no Voltura cutoff. Aggregate Cloudflare analytics may lag and concurrent sessions are not reserved, so this is conservative admission rather than an exact one-byte reservation. File bytes forwarded by TURN count toward its warning and cutoff. Screen quality throttling does not apply to file bytes.
 
 Every file control message remains within the existing 64 KiB frame limit. Paths, filenames, clipboard lists, conflict names, temporary names, tokens, keys, proofs, and file contents are excluded from application logs.
 
@@ -1564,8 +1674,9 @@ operation ID, preview ID, and unpadded base64url SHA-256 offer hash on separate
 lines. The answer transcript is `VolturaAir apps-preview:answer:v1` followed by
 those identity values, offer operation ID, answer operation ID, preview ID,
 offer hash, and answer hash. Relay offers may include bounded TURN servers and
-expiry, use the existing file-transfer Relay purpose/quota cutoff, and require
-relay-only candidates. The peer is a separate reliable ordered
+expiry and use the existing file-transfer purpose and quota cutoff. Cloud
+media negotiation can permit direct previews. At the projected cutoff the
+host excludes TURN and declines the preview unless direct use is authorized. The peer is a separate reliable ordered
 `voltura-apps-preview` data-channel-only connection; it shares lower-level
 ICE/TURN and TLS bridge code but no Files session, transfer coordinator, or
 Screen/Phone lifecycle.
@@ -1575,7 +1686,7 @@ cannot be sent, the browser releases the peer and attempts to stop the preview.
 A Relay host that accepts incremental ICE candidates includes the session-level
 SDP attribute `a=x-voltura-apps-relay-trickle:1` in its signed offer. With a
 matching single data-channel media section, the browser can sign and send its
-answer as soon as it has a valid TURN candidate. An early answer appends one
+answer as soon as the chosen policy permits it. An early answer appends one
 line, `trickle`, to the signed answer transcript. The host gives the browser
 its own signaling deadline after sending the offer.
 
@@ -1586,7 +1697,7 @@ separate lines in order: `VolturaAir apps-preview:ice:v1`, client ID, pinned
 host public key, offer operation ID, answer operation ID, preview ID, offer
 hash, answer hash, media ID, and the exact candidate. Updates apply only to the
 authorized socket and its signed preview answer. The media ID must match the
-negotiated data channel. The host accepts component-1 UDP relay candidates
+negotiated data channel. The host accepts permitted component-1 UDP candidates
 with numeric addresses and permits up to 24 distinct candidates, including
 those in the answer, within ten seconds of accepting it. Updates receive no
 separate response.
@@ -1629,7 +1740,7 @@ be sent, the browser reports the failure and leaves the operation available to r
 
 The host creates one reliable ordered `voltura-terminal` DataChannel. A transient ICE `disconnected` state is allowed to recover on that peer; `failed`, `closed`, DataChannel close, or record failure detaches it. Binary byte zero contains version `1` in the high nibble and kind in the low nibble: `1` input, `2` output, `3` cumulative output acknowledgement, `4` resize. Input/output records carry an unsigned 64-bit big-endian offset followed by 1–16,384 bytes (input offset is zero). Acknowledgement is exactly nine bytes. Resize is exactly five bytes: header plus unsigned 16-bit big-endian columns and rows. Invalid UTF-8 is terminal data, not JSON; xterm consumes the bytes without command-path decoding.
 
-Queued input is at most 256 KiB. Output offsets are monotonic; the host retains exactly the unacknowledged suffix up to 1 MiB and stops reading the ConPTY pipe at the bound. The peer also stops accepting sends at 1 MiB WebRTC buffered amount. Reconnect requires the same authenticated device, terminal ID, fresh signed attach, and the host's exact last acknowledged boundary within 15 minutes. Relay uses signed purpose `terminal`, 60-minute credentials, and a fresh attach/offer before expiry without restarting PowerShell. No command, output, current directory, or environment value enters logs, telemetry, JSON status, or persistence.
+Queued input is at most 256 KiB. Output offsets are monotonic; the host retains exactly the unacknowledged suffix up to 1 MiB and stops reading the ConPTY pipe at the bound. The peer also stops accepting sends at 1 MiB WebRTC buffered amount. Reconnect requires the same authenticated device, terminal ID, fresh signed attach, and the host's exact last acknowledged boundary within 15 minutes. Cloud Relay uses signed purpose `terminal` and 60-minute TURN credentials. A relayed or unconfirmed route uses a fresh attach and offer before expiry without restarting PowerShell. A confirmed direct route can continue while Windows retires TURN. No command, output, current directory, or environment value enters logs, telemetry, JSON status, or persistence.
 
 ### AI Assistant
 

@@ -24,15 +24,38 @@ Cloudflare TURN credential generation and renewal follow the
 [official credential API](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
 The Relay and private usage checks read the
 [official TURN analytics API](https://developers.cloudflare.com/realtime/turn/analytics/).
-The Relay treats an empty usage result as zero. Incomplete or unavailable usage
-temporarily blocks credential issuance while ordinary command relay remains available.
+The Relay treats an empty usage result as zero. Each analytics read and issuance
+has a separate four-second deadline through response consumption. The Worker
+checks the requesting host still owns its route before proceeding. Missing
+analytics, invalid limits and malformed credentials block issuance. Ordinary
+command relay remains available.
 
-Command pairing and control use outbound HTTPS/WebSocket only. Relay screen
-viewing on Windows also leaves through TCP 443: a bounded host-owned loopback
-bridge carries the existing libjuice TURN client's messages to Cloudflare's
-`turns` endpoint over certificate-validated TLS. No external UDP is required on
-the PC side. Verify the complete path from a network that blocks outbound UDP;
-an ordinary unrestricted-network test does not prove the TCP-only fallback.
+The warning threshold caps new video grants at Data saver. The cutoff blocks
+new TURN grants. A valid usage snapshot and an explicit direct-only decision
+from the official service can still authorize a direct attempt at the cutoff
+or during a credential-provider outage. A grant with no permitted TURN route
+cannot fall back to TURN. Missing authorization never enables discovery.
+Estimated screenshot and Apps preview traffic can exclude TURN before the
+cutoff. Reported usage is service-wide and subject to analytics lag.
+
+Pairing and encrypted control use outbound HTTPS/WebSocket. Screen viewing,
+Phone Webcam, Apps previews, files and screenshots, and Terminal default to
+TURN. The bounded Windows loopback bridge carries libjuice TURN traffic to
+Cloudflare's `turns` endpoint over certificate-validated TLS on TCP 443. This
+path works without external UDP on the PC. Verify it from a network that
+blocks outbound UDP and confirm a TURN selection while inspecting delivery.
+
+On the official service, compatible endpoints with **Preferences → Developer
+tools → Direct media in Cloud Relay** enabled can also try UDP directly.
+This option is off by default. Discovery uses Cloudflare STUN on UDP 3478
+and can reveal network addresses to the paired endpoint. Permitted TURN
+and direct candidates gather in parallel. A delayed TURN allocation can
+join the offer through an authenticated update. Check that direct and
+TURN paths both preserve encrypted control, feature permissions and quality
+limits. A confirmed direct stream can outlive an unused TURN grant. Returning
+to TURN after expiry requires fresh authorization. Use the video path label
+and local diagnostics for verification, without recording addresses,
+credentials or session descriptions. See [network selection](network-and-host-selection.md#media-paths-in-cloud-relay).
 
 The same Worker owns `/v1/secure/host/<route>` and
 `/v1/secure/device/<route>` plus its separate `SECURE_DIRECT_ROOMS` Durable
@@ -47,6 +70,9 @@ This path is for a future custom provider. It uses the same route, host
 authentication, pairing, encryption, WebSocket, and TURN response contracts as
 Cloudflare. The supplied composition contains the standalone relay, coturn,
 TLS/SNI edge, DuckDNS updater, health check, and bounded UDP allocation range.
+Custom endpoints retain their existing policy and use their own infrastructure.
+The optional direct media setting does not enable discovery through Cloudflare
+or add a dependency on Voltura's official TURN or analytics services.
 The standalone relay sends a WebSocket ping every 30 seconds to keep idle
 connections open through the edge. It retires sockets that miss the next probe.
 

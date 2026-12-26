@@ -100,7 +100,8 @@ sequenceDiagram
   Client->>Client: Verify exact offer hash and PC signature
   Client->>Control: bounded answer SDP + reconnect-key signature
   Control->>Peer: Apply authenticated answer
-  Peer->>Peer: Complete direct ICE or Relay-only TURN, then DTLS
+  Peer->>Peer: Gather permitted ICE routes and establish DTLS
+  Note over Peer: Cloud defaults to TURN. Opt-in allows direct media and address disclosure to the paired device.
   Peer->>DXGI: Begin selected-display duplication
   DXGI-->>Peer: GPU frame + cursor metadata
   Peer-->>Client: DTLS-SRTP H.264 video

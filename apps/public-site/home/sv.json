@@ -74,7 +74,7 @@
     },
     "webcam": {
       "title": "Använd mobilen som webbkamera",
-      "body": "Visa vad du har på skrivbordet under ett videosamtal. Välj tillägget Phone Webcam när du installerar på Windows. Anslut med Enhanced Direct eller Cloud relay. Mikrofonen är avstängd från början och kräver VB-CABLE, ett separat program från VB-Audio som finansieras med frivilliga bidrag.",
+      "body": "Välj Phone Webcam vid installationen i Windows och anslut med Enhanced Direct eller Cloud Relay. Tryck på Preview för att ställa in bilden i lugn och ro. Rutnätet syns bara på mobilen. Tryck på Start när du är redo. Mikrofonen är avstängd från början och kräver VB-CABLE, ett separat program från VB-Audio som finansieras med frivilliga bidrag.",
       "link": "Kom igång med webbkameran"
     },
     "presentation": {
@@ -90,7 +90,7 @@
     },
     "relay": {
       "title": "Titta till datorn när du är borta",
-      "body": "Välj Cloud relay innan du går och låt datorn vara vaken. Båda enheterna ansluter utåt via internet. Ljud och bild via relät delar på en gemensam månadskvot.",
+      "body": "Välj Cloud Relay innan du går och låt datorn vara vaken. Dina styrkommandon skickas krypterade via Voltura. På enheter som stöder det kan du låta video och filer gå direkt mellan enheterna för att minska trafiken via reläet.",
       "link": "Anslut på distans"
     },
     "trackpad": {
@@ -186,7 +186,7 @@
   },
   "trust": {
     "title": "Du väljer hur du ansluter",
-    "body": "Direct LAN är förvalt. Enhanced Direct använder en säker webbtjänst för att upprätta anslutningen. Därefter stannar styrningen i ditt privata nätverk. Cloud relay kräver inget undantag för inkommande trafik i datorns brandvägg. Kommandon och skärmdelning krypteras från ände till ände. Du behöver inget Voltura-konto för att parkoppla.",
+    "body": "Direct LAN är förvalt. Enhanced Direct använder en säker webbtjänst för att ansluta. Därefter stannar styrningen i ditt privata nätverk. Cloud Relay kräver inget undantag för inkommande trafik i datorns brandvägg. Kommandon och skärmdelning krypteras från ände till ände. Om du väljer direktöverföring kan den parkopplade enheten se nätverksadresser.",
     "remove": "Se parkopplade enheter och ta bort deras åtkomst när du vill.",
     "choose": "Bestäm vad varje parkopplad enhet får göra.",
     "local": "Parkopplingar, behörigheter, inställningar och sparade rapporter finns kvar på dina enheter.",
@@ -196,7 +196,7 @@
   "faq": {
     "install": {
       "q": "Måste jag installera en app på mobilen?",
-      "a": "Nej. Installera Voltura Air i Windows. Använd webbläsaren på mobilen, surfplattan eller datorn. Du kan lägga till sidan på hemskärmen utan att ladda ner en mobilapp eller skapa ett Voltura-konto."
+      "a": "Nej. Installera Voltura Air i Windows och öppna sidan i mobilens webbläsare. Du kan lägga till den på hemskärmen. Med Auto refresh söker webbappen på voltura.se efter uppdateringar när du gör en paus. Den väntar tills du har avslutat pågående sessioner och överföringar och sparat dina ändringar."
     },
     "pair": {
       "q": "Hur parkopplar jag en enhet?",
@@ -208,11 +208,11 @@
     },
     "outside": {
       "q": "Kan jag använda Voltura Air utanför hemnätverket?",
-      "a": "Ja. Välj Cloud relay på datorn och parkoppla innan du går. Låt datorn vara vaken, inloggad och ansluten till internet. Ljud och bild via relät delar på en gemensam månadskvot."
+      "a": "Ja. Välj Cloud Relay på datorn och parkoppla innan du går. Låt datorn vara vaken, inloggad och ansluten till internet. Som standard går video och filer via ett relä som kallas TURN när tjänsten tillåter det. Månadskvoten är gemensam för hela tjänsten. Du ser förbrukningen under Connection på datorn."
     },
     "network": {
       "q": "Lämnar mina data nätverket?",
-      "a": "Standard Local använder ingen molntjänst. Enhanced Direct använder voltura.se för att upprätta anslutningen, sedan stannar styrningen i det privata nätverket. Med Cloud relay skickas kommandon och skärmdelning över internet med kryptering från ände till ände."
+      "a": "Standard Local använder ingen molntjänst. Enhanced Direct använder voltura.se för att ansluta. Med Cloud Relay går krypterade styrkommandon alltid via reläet. Bara i Volturas officiella tjänst kan du slå på Direct media in Cloud Relay under Preferences → Developer tools. Funktionen är avstängd från början. Den låter skärmdelning, Phone Webcam, förhandsvisningar i Apps, filer, skärmbilder och Terminal ansluta direkt. Redan vid anslutningsförsöket kan den parkopplade enheten se nätverksadresser, även om trafiken sedan går via TURN."
     },
     "again": {
       "q": "Måste jag parkoppla varje gång?",
@@ -369,7 +369,7 @@
       ],
       [
         "Mobilen som webbkamera",
-        "Webbkamera för Windows med valfritt ljud, avstängt från början. Välj kamera, styr mikrofonen från mobilen och testa ljudet via VB-CABLE på datorn.",
+        "Förhandsvisa privat, byt kamera och välj Auto upp till 1080p eller högst 720p. Se vad Windows har tagit emot. Mikrofonljud via VB-CABLE är avstängt från början.",
         "Ej dokumenterat",
         "Egna namn för virtuella kameror och högupplöst strömning anges som Premium-funktioner"
       ],

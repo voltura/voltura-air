@@ -37,9 +37,11 @@ Use a trusted local network or the optional Cloud relay over the internet.
   One explicitly selected file can also be saved to the device or uploaded into
   the active PC folder. Transfer → Take photo saves the image returned by the
   camera or picker straight to that folder.
-- An optional Phone webcam tool with default-off audio that exposes a selected
-  paired-phone camera over Enhanced Direct or Relay. Active audio can be muted from
-  the phone and tested through the Windows page. Audio requires user-installed
+- Phone Webcam over Enhanced Direct or Cloud Relay offers private preview,
+  a phone-only grid, Auto up to 1080p and a 720p cap. Camera changes check
+  for advancing frames. Capture and Encoded describe the phone. Received
+  reports Windows decoding on compatible PCs. Optional audio starts off,
+  can be muted from the phone and tested on Windows. Audio requires user-installed
   VB-CABLE from VB-Audio; it is third-party donationware, Voltura Air does not include
   or distribute it, and the user is responsible for the applicable licence.
 - Keep Windows awake while Voltura Air runs, with an optional Keep screen on
@@ -51,7 +53,10 @@ Use a trusted local network or the optional Cloud relay over the internet.
 - Cloud relay makes the Windows PC and mobile device connect outward, avoids an
   incoming PC firewall exception, and supports encrypted commands plus live
   screen viewing with High, Standard, and Data saver quality choices under the
-  existing monthly usage protections.
+  existing monthly usage protections. View PC screen and Phone Webcam can
+  distinguish direct video from TURN video when the route is confirmed.
+- With Auto refresh enabled, the hosted controller checks for updates while
+  idle and defers refresh during active sessions, transfers and unsaved edits.
 - Initial Direct connections use a 3-second startup window; Relay connections
   allow 10 seconds to tolerate additional VPN or managed-network latency.
 - Reviewed custom screens can be browsed at https://voltura.se/air/screens/ and
@@ -59,10 +64,16 @@ Use a trusted local network or the optional Cloud relay over the internet.
 
 ## Product boundaries
 
-- No account is required for the app. Direct LAN is the default; optional Cloud
-  relay carries encrypted commands and TURN-relayed encrypted screen media.
+- No account is required for the app. Direct LAN is the default.
   The separate community library uses an
   optional account for submissions, ratings, and submission management.
+- Encrypted commands stay on Cloud Relay. Only the official Voltura service
+  supports Preferences → Developer tools → Direct media in Cloud Relay.
+  This experiment is off by default. It lets compatible paired devices try a
+  direct path for View PC screen, Phone Webcam, Apps previews, files and
+  screenshots, and Terminal. This may expose network addresses to the other
+  paired device. TURN is the default and the fallback when permitted. Its
+  monthly usage allowance is shared across the service.
 - Not a general remote-desktop, file-sync, bulk-transfer, or public-internet
   remote-control service. Device transfer is intentionally one selected file at
   a time.

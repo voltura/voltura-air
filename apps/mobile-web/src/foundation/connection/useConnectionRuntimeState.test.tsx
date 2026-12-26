@@ -95,6 +95,10 @@ describe("useConnectionRuntimeState", () => {
     act(() => result.current.updateCapabilities({ phoneWebcam: withMicrophone }));
     expect(result.current.phoneWebcamCapability).toBe(withMicrophone);
 
+    const withReceipts = { ...withMicrophone, decodeReceipts: true as const };
+    act(() => result.current.updateCapabilities({ phoneWebcam: withReceipts }));
+    expect(result.current.phoneWebcamCapability).toBe(withReceipts);
+
     act(() => result.current.updateCapabilities({}));
     expect(result.current.phoneWebcamCapability).toBeUndefined();
   });

@@ -6,6 +6,21 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.8.0
+
+- Try **Direct media in Cloud Relay** under Developer tools in the Windows
+  app. Screen viewing, Phone Webcam, Apps previews, files, screenshots and
+  Terminal can connect directly while commands stay on Cloud Relay. TURN
+  remains available when permitted. The setting is off by default because
+  direct connections can reveal network addresses to the paired device.
+- **How connections work** shows where commands and media travel. Local
+  diagnostics distinguish direct and relayed traffic.
+- Preview your camera privately, use a framing grid and choose Auto or a
+  720p limit. Air checks a replacement camera before sending it and shows
+  what Windows received alongside capture and encoding details.
+- Hosted phone apps can check for updates automatically and wait for active
+  sessions, transfers and unsaved work to finish before refreshing.
+
 ## v1.7.9
 
 - Setup now explains what to do if it cannot complete an installation.

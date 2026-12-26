@@ -1,3 +1,5 @@
+import { appRefreshBlocked } from "./refreshActivity";
+
 interface RegistrationLike {
   scope: string;
   unregister: () => boolean | Promise<boolean>;
@@ -41,6 +43,9 @@ export async function recoverFromChunkLoadError(
 ): Promise<boolean> {
   const resolvedStorage = resolveSessionStorage(storage);
   const refreshKey = `${chunkLoadRefreshGuardPrefix}.${buildId}`;
+  if (appRefreshBlocked()) {
+    return false;
+  }
   if (hasRefreshGuard(resolvedStorage, refreshKey) || hasRefreshUrlGuard(buildId)) {
     return false;
   }
@@ -106,16 +111,30 @@ export function clearChunkLoadUpdateNotice(storage?: Pick<Storage, "removeItem">
 
 export async function refreshWithFreshAppUrl(
   environment: FreshAppRefreshEnvironment = createBrowserEnvironment(),
-  beforeNavigate: () => void = () => {
+  beforeNavigate: () => void | false = () => {
     /* Optional session guard. */
   },
   refreshValue?: string,
 ): Promise<FreshAppRefreshResult> {
   const warnings: string[] = [];
+  const deferred: FreshAppRefreshResult = {
+    navigationStarted: false,
+    navigationMethod: null,
+    warnings,
+  };
+  if (appRefreshBlocked()) {
+    return deferred;
+  }
+  // The hosted service worker already fetches navigations network-first.
+  // Keep the installed shell and lazy chunks intact on automatic updates.
+  const reset = !refreshValue?.startsWith("hosted:");
 
-  if (environment.getRegistration) {
+  if (reset && environment.getRegistration) {
     try {
       const registration = await environment.getRegistration(environment.appScope);
+      if (appRefreshBlocked()) {
+        return deferred;
+      }
       // A lookup can return a worker registered at a parent scope.
       if (registration?.scope === environment.appScope) {
         await registration.unregister();
@@ -125,9 +144,15 @@ export async function refreshWithFreshAppUrl(
     }
   }
 
-  if (environment.getCacheNames && environment.deleteCache) {
+  if (appRefreshBlocked()) {
+    return deferred;
+  }
+  if (reset && environment.getCacheNames && environment.deleteCache) {
     try {
       const cacheNames = await environment.getCacheNames();
+      if (appRefreshBlocked()) {
+        return deferred;
+      }
       const appBase = new URL(environment.appScope).pathname;
       const cachePrefix = `voltura-air:scope:${encodeURIComponent(appBase)}:`;
       const ownedCacheNames = cacheNames.filter((cacheName) => cacheName.startsWith(cachePrefix));
@@ -147,7 +172,9 @@ export async function refreshWithFreshAppUrl(
     warnings.push(formatWarning("fresh URL creation", error));
   }
 
-  beforeNavigate();
+  if (appRefreshBlocked() || beforeNavigate() === false) {
+    return { navigationStarted: false, navigationMethod: null, warnings };
+  }
   if (freshUrl !== null) {
     try {
       environment.replace(freshUrl);

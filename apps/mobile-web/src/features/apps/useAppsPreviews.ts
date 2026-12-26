@@ -1,3 +1,5 @@
+import { expectHostRelay } from "../../foundation/webrtc/hostRelayCandidate";
+import { observeDataRoute } from "../../foundation/diagnostics/mediaDiagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { gatherAppsPreviewAnswer } from "../../foundation/apps/appsPreviewAnswer";
 import {
@@ -23,6 +25,7 @@ import type {
 } from "../../foundation/protocol/messages";
 import { runWebRtcSetupStep } from "../../foundation/webrtc/peerSetup";
 import { sendRelayCandidates } from "../../foundation/webrtc/relayIceCandidates";
+import { iceConfiguration, offerPolicy } from "../../foundation/webrtc/cloudMedia";
 import {
   hashSessionDescription,
   verifyHostSessionSignature,
@@ -348,13 +351,11 @@ export function useAppsPreviews({
       let peer: RTCPeerConnection | null = null;
       try {
         const relay = activePc.transportMode === "relay";
-        if (relay && !offer.iceServers?.length) {
+        const policy = offerPolicy(offer.offerSdp);
+        if (!policy || (relay && policy !== "direct" && !offer.iceServers?.length)) {
           throw new Error("Relay preview credentials were unavailable.");
         }
-        const connection = new RTCPeerConnection({
-          iceServers: offer.iceServers ?? [],
-          iceTransportPolicy: relay ? "relay" : "all",
-        });
+        const connection = new RTCPeerConnection(iceConfiguration(relay, policy, offer.iceServers));
         peer = connection;
         const setup = new AbortController();
         let answerSent = false;
@@ -367,6 +368,7 @@ export function useAppsPreviews({
         };
         peerRef.current = connection;
         peerSetupRef.current = setup;
+        observeDataRoute("Apps previews", connection, setup.signal);
         previewIdRef.current = offer.previewId;
         previewSetupTimeoutRef.current = window.setTimeout(() => {
           if (peerRef.current === connection) {
@@ -494,6 +496,15 @@ export function useAppsPreviews({
           throw new Error("Scan the PC pairing QR again before using Apps previews.");
         }
         answerOperationRef.current = operationId;
+        expectHostRelay(
+          policy,
+          offer.offerSdp,
+          offerHash,
+          clientId,
+          hostPublicKey,
+          connection,
+          setup.signal,
+        );
         const sent = send({
           type: "apps.preview.answer",
           operationId,
@@ -545,6 +556,7 @@ export function useAppsPreviews({
                   }) !== false
                 );
               },
+              policy,
             );
           }
         }

@@ -98,6 +98,23 @@ metadata, and encrypted frame sizes, but not command contents. Text, pointer coo
 opened web addresses, pairing tokens, private reconnect keys, and reconnect
 proofs are not included in Voltura Air application logs.
 
+With the official Voltura Cloud Relay, **Preferences → Developer tools →
+Direct media in Cloud Relay** is an experimental setting, off by default.
+When both paired devices support it, the PC and browser may try a direct
+connection for **View PC screen**, **Phone Webcam**, **Apps** previews,
+file and screenshot transfers, and **Terminal** input and output. Encrypted
+control commands still travel through Cloud Relay. Each device can learn
+the other device's network addresses during connection setup, even if TURN
+ultimately carries the traffic. Cloudflare's STUN service also receives
+network requests to discover reachable addresses. Leave this option off
+to keep the default relay-only media policy. Custom relay endpoints and older
+clients retain their existing behavior.
+
+The controller can distinguish direct video, TURN video and an unconfirmed
+route using connection statistics. Local measurements of startup, delivery
+and route changes do not add addresses, session descriptions or media content
+to usage statistics.
+
 When the optional Screen tool is enabled and permitted, selected-display video
 and current Windows system-output audio travel on WebRTC DTLS-SRTP media tracks;
 cursor/status/audio-availability updates use a DTLS-protected WebRTC data channel.
@@ -121,9 +138,9 @@ contain private content visible in those application windows. JPEG previews
 travel over a short-lived WebRTC DTLS-protected data channel and exist only in
 bounded PC and browser memory. They are not written to files, logged, added to
 telemetry, or retained after replacement, leaving Apps, disconnect, permission
-loss, or failure. Relay previews use Cloudflare TURN with the same encrypted
-content, network-metadata visibility, aggregate byte metering, and quota cutoff
-described for Relay file transfer; Cloudflare cannot decrypt the preview pixels.
+loss, or failure. When previews use Cloudflare TURN, the file-transfer
+metadata, metering and quota rules below apply. Cloudflare cannot decrypt
+the preview pixels.
 
 When Terminal is opened and **Terminal** permission is allowed, commands and
 PowerShell output travel over a dedicated WebRTC DTLS-protected data channel.
@@ -135,27 +152,30 @@ added to telemetry, or included in application logs. Commands still run with
 the signed-in Windows user's normal access and can read or change anything that
 account can access.
 
-Relay screen viewing uses Cloudflare TURN. Cloudflare processes participant IP
+Cloud Relay uses Cloudflare TURN by default for media and data channels,
+and as a fallback when permitted with direct media enabled. Cloudflare processes participant IP
 addresses, connection timing, credential requests, and byte counts while
 forwarding DTLS-SRTP ciphertext, but cannot decrypt screen pixels, PC audio, or the
-DTLS-protected data channel. Voltura Air queries aggregate current-month TURN
-ingress and egress solely for the local usage estimate and quota cutoff. TURN
-credentials expire after 15 minutes. Command relay remains available if screen
-credentials are blocked by quota.
+DTLS-protected data channel. The service can request TURN credentials while
+also trying a direct connection. Only traffic carried by TURN counts toward
+its shared allowance. Voltura Air queries aggregate current-month TURN
+ingress and egress for usage estimates, quality limits and quota checks.
+Screen and webcam TURN credentials last up to 15 minutes. Encrypted controls
+remain available at the TURN cutoff.
 
-Relay file transfer uses the same Cloudflare TURN processing, aggregate byte
-metering, warning, and quota cutoff. Its purpose-bound credentials expire after
-60 minutes; existing screen and webcam credentials remain 15 minutes. TURN can
-observe network metadata and encrypted byte counts but cannot decrypt the
-DTLS-protected file content.
+File transfer and Terminal TURN credentials have separate purposes and last
+up to 60 minutes. The same processing and quota rules apply. TURN can observe
+network metadata and encrypted byte counts but cannot decrypt the files,
+terminal input or PowerShell output.
 
 The user can explicitly capture the currently watched display as a cursor-free
 PNG. The PC holds that PNG only in bounded memory until transfer completes or
 fails and creates no screenshot file, history, timer, or background capture. The
 receiving browser uses the same per-tab temporary storage and Save/Share cleanup
-rules as a PC-file download. Official Relay admission conservatively estimates
-three times the PNG size plus 1 MiB against aggregate monthly usage; those
-analytics may lag and concurrent sessions are not reserved.
+rules as a PC-file download. Before allowing TURN for a screenshot, Air estimates
+three times the PNG size plus 1 MiB against aggregate monthly usage. Measurements
+may lag and concurrent sessions are not reserved. If the estimate reaches the
+limit, only an authorized direct transfer can proceed.
 
 On supporting browsers, the user can also explicitly record up to five minutes
 of the received screen video on that device. PC sound is included only when the
@@ -170,9 +190,14 @@ session can remove abandoned lock-protected temporary directories. Older or
 unlocked temporary files may remain until browser site data is cleared. Voltura Air keeps no recording history or recovery
 catalog.
 
-When Phone webcam is enabled and permitted, selected phone camera video and optional,
-explicitly enabled microphone audio travel on WebRTC DTLS-SRTP media tracks to the
-paired Windows host. Camera frames, audio samples, encoded media, SDP, credentials,
+In **Phone Webcam**, **Preview** keeps the picture on the phone and the
+optional framing grid is always local. **Start** sends the selected camera.
+When both devices support it, Windows returns a low-rate status to the phone
+with decoded dimensions, frame rate when measurable and interruptions.
+This confirms decoding in Windows. Check the meeting app separately to
+confirm which camera it uses. With permission, selected phone video and
+explicitly enabled microphone audio travel on WebRTC DTLS-SRTP media tracks
+to the paired Windows host. Camera frames, audio samples, encoded media, SDP, credentials,
 proofs, and decoded output are not logged or persisted; bounded memory holds them
 only while needed. Audio is sent only to the exact locally detected VB-CABLE endpoint.
 If the user explicitly starts **Test audio** during an active microphone session, the
@@ -180,9 +205,9 @@ Windows host holds a duration-bounded `CABLE Output` buffer and plays it through
 default local speakers; leaving the page, ending the session, or stopping the test
 releases that monitor. Monitored audio is not logged or persisted.
 Enhanced Direct keeps established media on the selected private
-LAN. Relay uses the same Cloudflare TURN processing, 15-minute credentials, aggregate
-byte metering, and quota cutoff described for Screen viewing; it adds no account,
-webcam-specific usage record, or billing data.
+LAN. Cloud Relay follows the media policy above, including the same TURN
+processing and usage limits as Screen viewing. It adds no account,
+webcam-specific usage record or billing data.
 
 Assigned Custom screens sent to mobile contain visual definitions, opaque
 screen/button IDs, and resolved availability only. Literal text, keyboard
@@ -210,6 +235,11 @@ and the app does not send it to the relay/signaling service, analytics, or
 ordinary access logs. The website and Cloudflare may still process normal
 request metadata such as IP address, user agent, path, opaque route, and
 timestamp for delivery and security.
+
+With **Auto refresh** enabled, the paired, idle hosted web app requests a
+small build identifier from the same website. The request omits credentials
+and the referring URL. The app defers refresh while streaming, recording,
+transferring files, using Terminal or holding unsaved edits.
 
 When the user starts live pairing QR scanning on the HTTPS PWA, the browser
 requests video-only camera access and Voltura Air decodes bounded camera frames

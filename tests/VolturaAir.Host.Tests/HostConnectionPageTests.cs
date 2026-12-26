@@ -119,8 +119,8 @@ public sealed partial class HostUiLayoutTests
             {
                 TransportMode = ConnectionTransportMode.Relay,
                 RelayUsagePercent = 50,
-                RelayUsageSummary = "425.0 GB used · 425.0 GB remaining before screen relay stops",
-                RelayUsageThresholds = "Data saver starts at 750 GB · Screen relay stops at 850 GB",
+                RelayUsageSummary = ConnectionPagePresenter.FormatRelayUsageSummary(425_000_000_000L, 850_000_000_000L),
+                RelayUsageThresholds = ConnectionPagePresenter.FormatRelayUsageThresholds(750_000_000_000L, 850_000_000_000L),
                 ShowsRelayUsageMeter = true
             };
 
@@ -128,7 +128,9 @@ public sealed partial class HostUiLayoutTests
             var panel = FindWpfDescendants<FrameworkElement>(page).Single(element => element.Name == "RelayUsageMeterPanel");
             Assert.Equal(50, meter.Value);
             Assert.Equal(Visibility.Visible, panel.Visibility);
-            Assert.Contains("425.0 GB remaining", AutomationProperties.GetName(meter), StringComparison.Ordinal);
+            Assert.Contains($"{425d:N1} GB remaining", AutomationProperties.GetName(meter), StringComparison.Ordinal);
+            var thresholds = Assert.IsType<TextBlock>(page.FindName("RelayUsageThresholdsText"));
+            Assert.Contains("New TURN sessions stop", thresholds.Text, StringComparison.Ordinal);
         });
     }
 

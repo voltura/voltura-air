@@ -1,3 +1,4 @@
+import { expectHostRelay } from "../webrtc/hostRelayCandidate";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeFileManagerResults } from "../connection/fileManagerResultBus";
 import { signClientPayload } from "../connection/pairingCredentials";
@@ -9,7 +10,19 @@ import type {
   FileTransferOfferMessage,
   FileTransferResultMessage,
 } from "../protocol/messages";
-import { hasOnlyRelayCandidates, waitForIceGathering } from "../webrtc/iceGathering";
+import {
+  hasOnlyRelayCandidates,
+  mediaSnapshotReady,
+  waitForIceGathering,
+} from "../webrtc/iceGathering";
+import {
+  credentialDeadline,
+  guardTurnExpiry,
+  iceConfiguration,
+  offerPolicy,
+} from "../webrtc/cloudMedia";
+import { observeDataRoute } from "../diagnostics/mediaDiagnostics";
+import { mediaAnswer } from "../webrtc/relayIceCandidates";
 import { runWebRtcSetupStep } from "../webrtc/peerSetup";
 import { hashSessionDescription, verifyHostSessionSignature } from "../webrtc/sessionCrypto";
 import {
@@ -386,7 +399,9 @@ export function useFileTransfer(
       runtime.fileName = message.fileName;
       runtime.declaredSize = message.declaredSize;
       const relayMode = activePc.transportMode === "relay";
-      if (relayMode && (!message.iceServers || message.iceServers.length === 0)) {
+      const policy = offerPolicy(message.offerSdp);
+      const receivedAt = performance.now();
+      if (!policy || (relayMode && policy !== "direct" && !message.iceServers?.length)) {
         fail(runtime, "Relay credentials were unavailable.");
         return;
       }
@@ -398,13 +413,27 @@ export function useFileTransfer(
         if (runtimeRef.current !== runtime) {
           return;
         }
-        const peer = new RTCPeerConnection({
-          iceServers: message.iceServers ?? [],
-          iceTransportPolicy: relayMode ? "relay" : "all",
-        });
+        const peer = new RTCPeerConnection(iceConfiguration(relayMode, policy, message.iceServers));
         const setup = new AbortController();
         runtime.peer = peer;
         runtime.peerSetup = setup;
+        observeDataRoute("Files", peer, setup.signal);
+        const deadline = credentialDeadline(
+          receivedAt,
+          message.turnExpiresAt,
+          message.relayUsageCheckedAt,
+        );
+        if (policy === "parallel" && deadline !== null) {
+          guardTurnExpiry(peer, deadline, setup.signal, () => {
+            if (
+              runtimeRef.current === runtime &&
+              !runtime.transportComplete &&
+              !hasTransferredData(runtime)
+            ) {
+              fail(runtime, "The Relay file-transfer session expired.");
+            }
+          });
+        }
         peer.addEventListener("datachannel", (event) => attachChannel(runtime, event.channel));
         peer.addEventListener("connectionstatechange", () => {
           if (
@@ -422,15 +451,21 @@ export function useFileTransfer(
         );
         const answer = await runWebRtcSetupStep(setup.signal, () => peer.createAnswer());
         await runWebRtcSetupStep(setup.signal, () => peer.setLocalDescription(answer));
-        await waitForIceGathering(peer, relayMode, setup.signal);
+        await waitForIceGathering(
+          peer,
+          relayMode,
+          setup.signal,
+          mediaSnapshotReady(peer, policy),
+          policy,
+        );
         if (runtimeRef.current !== runtime || runtime.peer !== peer) {
           return;
         }
-        const answerSdp = peer.localDescription?.sdp;
+        const answerSdp = mediaAnswer(peer.localDescription?.sdp ?? "", policy);
         if (
           !answerSdp ||
           answerSdp.length > 32 * 1024 ||
-          (relayMode && !hasOnlyRelayCandidates(answerSdp))
+          (relayMode && policy === "relay" && !hasOnlyRelayCandidates(answerSdp))
         ) {
           throw new Error("Invalid answer.");
         }
@@ -452,6 +487,15 @@ export function useFileTransfer(
         }
         const operationId = createLocalId();
         runtime.answerOperationId = operationId;
+        expectHostRelay(
+          policy,
+          message.offerSdp,
+          offerHash,
+          clientId,
+          activePc.hostIdentityPublicKey,
+          peer,
+          setup.signal,
+        );
         const sent = sendRef.current({
           type: "file.transfer.answer",
           operationId,

@@ -122,11 +122,10 @@ internal sealed class RelayHostConnection : IAsyncDisposable
             if (!response.IsSuccessStatusCode)
             {
                 var code = response.StatusCode == HttpStatusCode.TooManyRequests ? "quota-blocked" : "credential-unavailable";
-                if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                {
-                    await TryUpdateUsageSnapshotAsync(response, cancellationToken);
-                }
+                var direct = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+                    ? await ReadRefusalAsync(response, cancellationToken) : null;
                 _log.Write(new AppLogEntry("relay_turn", "windows_host", Action: code == "quota-blocked" ? "turn_quota_block" : "credential_refresh_failed", Outcome: "blocked", Code: code));
+                if (direct is not null) return direct;
                 if (IsOfficialFileTransferQuotaRejection(_endpoint.IsOfficial, response.StatusCode, purpose))
                     throw new RelayQuotaReachedException();
                 return null;
@@ -205,7 +204,7 @@ internal sealed class RelayHostConnection : IAsyncDisposable
     internal static bool IsOfficialFileTransferQuotaRejection(bool isOfficial, HttpStatusCode statusCode, string? purpose) =>
         isOfficial && statusCode == HttpStatusCode.TooManyRequests && purpose is "file-transfer" or "terminal";
 
-    private async Task TryUpdateUsageSnapshotAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private async Task<RelayTurnConfiguration?> ReadRefusalAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try
         {
@@ -214,12 +213,30 @@ internal sealed class RelayHostConnection : IAsyncDisposable
             if (ParseUsageSnapshot(root) is { } usage)
             {
                 StoreUsageSnapshot(usage);
+                if (_endpoint.IsOfficial) return ReadDirectGrant(root, response.StatusCode, usage);
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidDataException or InvalidOperationException or IOException)
         {
             // The bounded failure code is logged by the caller; a malformed optional snapshot is ignored.
         }
+        return null;
+    }
+
+    internal static RelayTurnConfiguration? ReadDirectGrant(
+        JsonElement root, HttpStatusCode status, RelayUsageSnapshot usage)
+    {
+        if (usage.CutoffBytes is not { } cutoff ||
+            !root.TryGetProperty("allowed", out var allowed) || allowed.ValueKind != JsonValueKind.False ||
+            !root.TryGetProperty("directOnly", out var direct) || direct.ValueKind != JsonValueKind.True ||
+            !root.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String ||
+            root.TryGetProperty("iceServers", out _) || root.TryGetProperty("expiresAt", out _))
+            return null;
+        if (status == HttpStatusCode.TooManyRequests && code.ValueEquals("quota-blocked") && usage.Bytes >= cutoff ||
+            status == HttpStatusCode.ServiceUnavailable && code.ValueEquals("credential-unavailable") && usage.Bytes < cutoff)
+            return new([], [], null, usage.Bytes, usage.CheckedAt, RelayScreenQuality.DataSaver,
+                usage.WarningBytes, cutoff, CloudMediaMode.Direct);
+        return null;
     }
 
     internal static RelayUsageSnapshot? ParseUsageSnapshot(JsonElement root)

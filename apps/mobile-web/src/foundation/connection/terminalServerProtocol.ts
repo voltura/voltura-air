@@ -30,6 +30,7 @@ export function validateTerminalServerMessage({
       "hostSignature",
       "iceServers",
       "turnExpiresAt",
+      "relayUsageCheckedAt",
     ]) &&
       id(value.operationId) &&
       terminalId(value.terminalId) &&
@@ -39,7 +40,8 @@ export function validateTerminalServerMessage({
       text(value.offerSdp, 32 * 1024) &&
       text(value.hostSignature, 128) &&
       optional(value, "iceServers", ice) &&
-      optional(value, "turnExpiresAt", (item) => text(item, 40))
+      optional(value, "turnExpiresAt", (item) => text(item, 40)) &&
+      optional(value, "relayUsageCheckedAt", (item) => text(item, 40))
       ? (value as unknown as TerminalServerMessage)
       : null;
   }

@@ -367,7 +367,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             {
                 try
                 {
-                    relay = await _getRelayTurnConfiguration(preview.Token).ConfigureAwait(false);
+                    relay = CloudMedia.Select(preview.Socket, await _getRelayTurnConfiguration(preview.Token).ConfigureAwait(false));
                 }
                 catch (RelayQuotaReachedException)
                 {
@@ -375,7 +375,10 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                     return;
                 }
 
-                if (relay is null || FileTransferNegotiation.WouldReachRelayCutoff(
+                if (relay is { RelayOnly: false } && FileTransferNegotiation.WouldReachRelayCutoff(
+                        relay.UsageBytes, relay.CutoffBytes, AppsProtocol.MaximumPreviewBytes))
+                    relay = relay.WithoutTurn();
+                if (relay is null || relay.RelayOnly && FileTransferNegotiation.WouldReachRelayCutoff(
                         relay.UsageBytes,
                         relay.CutoffBytes,
                         AppsProtocol.MaximumPreviewBytes))
@@ -388,7 +391,10 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             preview.Relay = relay;
             preview.Peer = _peerFactory.Create(new FileTransferPeerConfiguration(
                 relay?.HostIceServerUris ?? [],
-                RelayOnly: relay is not null,
+                RelayOnly: relay?.RelayOnly == true,
+                DiscoveryUri: relay?.DiscoveryUri,
+                LateCandidate: relay?.LateCandidate,
+                TurnExpiresAt: relay?.ExpiresAt,
                 DataChannelLabel: AppsProtocol.DataChannelLabel,
                 MinimumRecordBytes: AppsProtocol.MinimumRecordBytes,
                 MaximumRecordBytes: AppsProtocol.MaximumRecordBytes,
@@ -396,7 +402,8 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
             using (var signaling = CancellationTokenSource.CreateLinkedTokenSource(preview.Token))
             {
                 signaling.CancelAfter(PreviewSignalingLifetime);
-                string offerSdp = preview.PrepareOffer(await preview.Peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false));
+                string offerSdp = CloudMedia.BindOffer(
+                    preview.PrepareOffer(await preview.Peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false)), relay);
                 preview.OfferHash = FileTransferNegotiation.HashSdp(offerSdp);
                 string transcript = OfferTranscript(
                     preview.ClientId,
@@ -411,7 +418,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                     previewId = preview.Id,
                     offerSdp,
                     hostSignature = _pairingManager.HostIdentity.Sign(Encoding.UTF8.GetBytes(transcript)),
-                    iceServers = relay?.IceServers,
+                    iceServers = relay?.BrowserServers,
                     turnExpiresAt = relay?.ExpiresAt
                 }, signaling.Token).ConfigureAwait(false);
             }
@@ -528,7 +535,7 @@ internal sealed class AppsPreviewSessionCoordinator : IAsyncDisposable
                 return;
             }
 
-            if (preview.Relay is { } relay &&
+            if (preview.Relay is { Mode: not CloudMediaMode.Direct } relay &&
                 FileTransferNegotiation.WouldReachRelayCutoff(
                     GetProjectedRelayUsage(relay.UsageBytes, preview.RelayPayloadBytes),
                     relay.CutoffBytes,

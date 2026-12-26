@@ -1,5 +1,16 @@
+import { expectHostRelay } from "../../foundation/webrtc/hostRelayCandidate";
+import { mediaDiagnostics } from "../../foundation/diagnostics/mediaDiagnostics";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Camera, CameraOff, Maximize2, Mic, MicOff, Minimize2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Camera,
+  CameraOff,
+  Grid3X3,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+} from "lucide-react";
 import type { PcProfile } from "../../foundation/connection/pcProfiles";
 import { signClientPayload } from "../../foundation/connection/pairingCredentials";
 import { subscribePhoneWebcamResults } from "../../foundation/connection/phoneWebcamResultBus";
@@ -16,11 +27,25 @@ import {
 } from "../../foundation/webrtc/sessionCrypto";
 import {
   hasOnlyRelayCandidates,
+  mediaSnapshotReady,
   IceGatheringTimeoutError,
   waitForIceGathering,
 } from "../../foundation/webrtc/iceGathering";
 import { runWebRtcSetupStep } from "../../foundation/webrtc/peerSetup";
 import { readOutboundVideoReport, validStat } from "./outboundVideoStats";
+import {
+  credentialDeadline,
+  guardTurnExpiry,
+  iceConfiguration,
+  offerPolicy,
+  selectedMediaPath,
+  type MediaPath,
+} from "../../foundation/webrtc/cloudMedia";
+import { mediaAnswer } from "../../foundation/webrtc/relayIceCandidates";
+import { selectedCameraSettings, verifyCameraFrames } from "./cameraFrames";
+import { PreviewGrid } from "./PreviewGrid";
+import { useWebcamFeedback } from "./useWebcamFeedback";
+import { cameraConstraints, type CameraLimit, type VideoQuality } from "./webcamQuality";
 import "./phone-webcam.css";
 
 interface PhoneWebcamWorkspaceProps {
@@ -40,18 +65,13 @@ interface CameraChoice {
 }
 interface PendingStart {
   operationId: string;
+  requestedAt: number;
   stream: MediaStream;
   useMicrophone: boolean;
 }
 interface PendingReplacement {
   updatingSender: boolean;
   stop: () => void;
-}
-interface SendQuality {
-  width?: number;
-  height?: number;
-  fps?: number;
-  bitrateMbps?: number | undefined;
 }
 interface OutboundVideoSample {
   bytes: number;
@@ -60,11 +80,10 @@ interface OutboundVideoSample {
   sampledAt?: number;
   observedAt: number;
 }
-type CameraChangeReason = "selection" | "orientation" | "stalled";
-type Phase = "idle" | "connecting" | "streaming" | "interrupted" | "recovering";
+type CameraChangeReason = "selection" | "orientation" | "stalled" | CameraLimit;
+type Phase = "idle" | "preview" | "connecting" | "streaming" | "interrupted" | "recovering";
 
 const preferredWidth = 1920;
-const preferredHeight = 1080;
 const preferredFps = 30;
 const stalledStatsSampleLimit = 3;
 const stalledRecoveryCooldownMs = 10_000;
@@ -82,6 +101,7 @@ const cameraPauseNoticeMs = 2_000;
 const previewFrameDeadlineMs = 2_500;
 const previewCheckIntervalMs = 5_000;
 const chooseCameraStatus = "Choose a camera, then start webcam.";
+const previewStatus = "Private preview. Only you can see this.";
 const noCameraStatus = "No camera is available.";
 const pcMicrophoneStopped = "The PC microphone output stopped. Restoring video…";
 const recoverableEndReasons = new Set([
@@ -137,7 +157,7 @@ function captureValue(actual: number | undefined, fallback: number, limit: numbe
     : fallback;
 }
 
-function readCaptureQuality(settings: MediaTrackSettings): SendQuality {
+function readCaptureQuality(settings: MediaTrackSettings): VideoQuality {
   const { width, height, frameRate } = settings;
   return {
     ...(validStat(width, 1) && validStat(height, 1) ? { width, height } : {}),
@@ -191,6 +211,47 @@ function openCameraCapture(signal: AbortSignal, constraints: MediaStreamConstrai
   );
 }
 
+async function startFromPreview(
+  stream: MediaStream,
+  deviceId: string,
+  includeMicrophone: boolean,
+  signal: AbortSignal,
+  limit: CameraLimit,
+) {
+  const video = stream.getVideoTracks()[0];
+  if (!video || video.muted || isEndedTrack(video)) {
+    throw new Error("The preview stopped.");
+  }
+  let audio: MediaStream | undefined;
+  let useMicrophone = false;
+  if (includeMicrophone) {
+    try {
+      audio = await openCameraCapture(signal, { audio: true, video: false });
+      signal.throwIfAborted();
+      const microphone = audio.getAudioTracks()[0];
+      if (!microphone || isEndedTrack(microphone)) {
+        throw new Error("No live microphone.");
+      }
+      stream.addTrack(microphone);
+      useMicrophone = true;
+    } catch (error) {
+      audio?.getTracks().forEach((track) => track.stop());
+      if (signal.aborted) {
+        throw error;
+      }
+    }
+  }
+  if (video.muted || isEndedTrack(video)) {
+    throw new Error("The preview stopped.");
+  }
+  return {
+    stream,
+    settings: selectedCameraSettings(video, deviceId, limit),
+    useMicrophone,
+    microphoneFallback: includeMicrophone && !useMicrophone,
+  };
+}
+
 function scheduleCameraDeadline(capture: AbortController) {
   return window.setTimeout(() => {
     capture.abort(new DOMException("The camera did not become available.", "TimeoutError"));
@@ -225,8 +286,24 @@ export default function PhoneWebcamWorkspace({
   const [isCameraViewExpanded, setIsCameraViewExpanded] = useState(false);
   const [cameraPaused, setCameraPaused] = useState(false);
   const [status, setStatus] = useState(initialStatus(capability));
-  const [quality, setQuality] = useState<SendQuality>({});
-  const captureQualityRef = useRef<SendQuality>({});
+  const [mediaPath, setMediaPath] = useState<MediaPath | null>(null);
+  const directSampleRef = useRef(-Infinity);
+  const mixedPeerRef = useRef<RTCPeerConnection | null>(null);
+  const [cap720, setCap720] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const privatePreviewRef = useRef(false);
+  const [previewReady, setPreviewReady] = useState(false);
+  const {
+    capture: captureQuality,
+    setCapture,
+    encoded,
+    updateEncoded,
+    received,
+    clearReceived,
+    noteReceived,
+    resetAuto,
+    auto,
+  } = useWebcamFeedback();
   const videoRef = useRef<HTMLVideoElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const focusedExpandedActionRef = useRef<HTMLButtonElement | null>(null);
@@ -257,6 +334,7 @@ export default function PhoneWebcamWorkspace({
   const acquiringGenerationRef = useRef<number | null>(null);
   const initialCaptureRef = useRef<AbortController | null>(null);
   const operationIdRef = useRef<string | null>(null);
+  const receiptsRequestedRef = useRef(false);
   const recoveringOperationIdsRef = useRef(new Set<string>());
   const resumeRef = useRef(false);
   const releasePausedTrackRef = useRef<(() => void) | null>(null);
@@ -328,11 +406,18 @@ export default function PhoneWebcamWorkspace({
         }
       }
       operationIdRef.current = null;
+      receiptsRequestedRef.current = false;
+      clearReceived();
+      updateEncoded({});
       pendingRef.current = null;
       senderRef.current = null;
       const retiredPeer = peerRef.current;
+      mediaDiagnostics("Phone webcam").stop(performance.now());
       const retiredSetup = peerSetupRef.current;
       peerRef.current = null;
+      mixedPeerRef.current = null;
+      directSampleRef.current = -Infinity;
+      setMediaPath(null);
       peerSetupRef.current = null;
       retiredSetup?.abort();
       retiredPeer?.close();
@@ -344,14 +429,17 @@ export default function PhoneWebcamWorkspace({
         }
       }
     },
-    [send, state],
+    [send, state, clearReceived, updateEncoded],
   );
 
   const releaseLocal = useCallback(
     (notifyHost: boolean, message: string, recovering = false, pausedTrack?: MediaStreamTrack) => {
+      privatePreviewRef.current = false;
+      setPreviewReady(false);
       releasePausedTrackRef.current?.();
       resumeRef.current = recovering;
       if (!recovering) {
+        resetAuto();
         recoveryAttemptRef.current = 0;
         foregroundRecoveryRef.current = null;
         recoveringOperationIdsRef.current.clear();
@@ -431,17 +519,20 @@ export default function PhoneWebcamWorkspace({
       }
       setMicrophoneActive(false);
       setMicrophoneMuted(false);
-      captureQualityRef.current = {};
-      setQuality(captureQualityRef.current);
+      setCapture({});
       setStatus(message);
     },
-    [retirePeer],
+    [retirePeer, setCapture, resetAuto],
   );
   useEffect(() => {
     releaseRef.current = releaseLocal;
   }, [releaseLocal]);
 
   const recoverSession = useCallback((notifyHost: boolean, message: string) => {
+    if (privatePreviewRef.current) {
+      releaseRef.current(false, message);
+      return;
+    }
     if (
       foregroundRecoveryRef.current === "attempted" ||
       recoveryAttemptRef.current >= recoveryDelaysMs.length
@@ -514,16 +605,9 @@ export default function PhoneWebcamWorkspace({
   const clearEncodedQuality = useCallback(() => {
     lastStatsRef.current = null;
     stalledStatsSamplesRef.current = 0;
-    const { width, height } = captureQualityRef.current;
-    setQuality((current) =>
-      current.width === width &&
-      current.height === height &&
-      current.fps === undefined &&
-      current.bitrateMbps === undefined
-        ? current
-        : { ...(width !== undefined && height !== undefined ? { width, height } : {}) },
-    );
-  }, []);
+    updateEncoded({});
+    auto.current.resetEvidence();
+  }, [updateEncoded, auto]);
 
   const watchActiveVideo = useCallback(
     (stream: MediaStream, generation: number) => {
@@ -787,6 +871,36 @@ export default function PhoneWebcamWorkspace({
     };
   }, [permissionGranted]);
 
+  useEffect(() => {
+    if (!permissionGranted || !navigator.permissions?.query) {
+      return;
+    }
+    const watch = new AbortController();
+    void (async () => {
+      try {
+        const permission = await navigator.permissions.query({ name: "camera" });
+        if (watch.signal.aborted) {
+          return;
+        }
+        const revoked = () => {
+          if (permission.state !== "denied") {
+            return;
+          }
+          setPermissionGranted(false);
+          setCameras([]);
+          setUseMicrophone(false);
+          setMicrophonePermissionGranted(false);
+          releaseRef.current(true, "Camera access was not allowed.");
+        };
+        permission.addEventListener("change", revoked, { signal: watch.signal });
+        revoked();
+      } catch {
+        // Some browsers support permission queries only for other devices.
+      }
+    })();
+    return () => watch.abort();
+  }, [permissionGranted]);
+
   const requestMicrophone = useCallback(async (enabled: boolean) => {
     if (
       enabled &&
@@ -854,14 +968,10 @@ export default function PhoneWebcamWorkspace({
       useMicrophone: boolean;
       microphoneFallback: boolean;
     }> => {
+      const limit = cap720 ? 720 : auto.current.limit;
       const constraints: MediaStreamConstraints = {
         audio: includeMicrophone,
-        video: {
-          ...(selectedCameraId ? { deviceId: { exact: selectedCameraId } } : {}),
-          width: { ideal: preferredWidth, max: preferredWidth },
-          height: { ideal: preferredHeight, max: preferredHeight },
-          frameRate: { ideal: preferredFps, max: preferredFps },
-        },
+        video: cameraConstraints(selectedCameraId, limit),
       };
       let stream: MediaStream | undefined;
       let microphoneIncluded = includeMicrophone;
@@ -886,10 +996,6 @@ export default function PhoneWebcamWorkspace({
         stream = await openCameraCapture(signal, { ...constraints, audio: false });
         microphoneIncluded = false;
         microphoneFallback = true;
-        if (generationRef.current === generation) {
-          setUseMicrophone(false);
-          setMicrophonePermissionGranted(false);
-        }
       }
       if (!stream) {
         throw new Error("Camera stream unavailable.");
@@ -902,7 +1008,7 @@ export default function PhoneWebcamWorkspace({
         track.contentHint = "motion";
         return {
           stream,
-          settings: track.getSettings(),
+          settings: selectedCameraSettings(track, selectedCameraId, limit),
           useMicrophone: microphoneIncluded,
           microphoneFallback,
         };
@@ -911,16 +1017,24 @@ export default function PhoneWebcamWorkspace({
         throw error;
       }
     },
-    [selectedCameraId],
+    [selectedCameraId, cap720, auto],
   );
 
   const requestSession = useCallback(
     (opened: Awaited<ReturnType<typeof openSelectedCamera>>) => {
-      const width = captureValue(opened.settings.width, preferredWidth, 4096);
-      const height = captureValue(opened.settings.height, preferredHeight, 4096);
+      const limit = cap720 ? 720 : auto.current.limit;
+      const width = captureValue(
+        opened.settings.width,
+        limit === 720 ? 1280 : preferredWidth,
+        4096,
+      );
+      const height = captureValue(opened.settings.height, limit, 4096);
       const fps = captureValue(opened.settings.frameRate, preferredFps, 60);
       const operationId = createLocalId();
-      const transcript = `VolturaAir phone-webcam:start:v2:${clientId}:${operationId}:${width}:${height}:${fps}:${String(opened.useMicrophone)}`;
+      const decodeReceipts = capability.decodeReceipts === true;
+      const transcript =
+        `VolturaAir phone-webcam:start:v2:${clientId}:${operationId}:${width}:${height}:${fps}:${String(opened.useMicrophone)}` +
+        (decodeReceipts ? ":decode-receipts" : "");
       const signature = signClientPayload(clientId, activePc.id, transcript);
       if (!signature) {
         releaseLocal(false, "The PC reconnect key is unavailable.");
@@ -928,12 +1042,13 @@ export default function PhoneWebcamWorkspace({
       }
       pendingRef.current = {
         operationId,
+        requestedAt: performance.now(),
         stream: opened.stream,
         useMicrophone: opened.useMicrophone,
       };
       operationIdRef.current = operationId;
-      captureQualityRef.current = readCaptureQuality(opened.settings);
-      setQuality(captureQualityRef.current);
+      receiptsRequestedRef.current = decodeReceipts;
+      setCapture(readCaptureQuality(opened.settings));
       setStatus(
         opened.microphoneFallback
           ? "The microphone could not be opened. Starting encrypted video only…"
@@ -948,6 +1063,7 @@ export default function PhoneWebcamWorkspace({
         captureHeight: height,
         captureFps: fps,
         useMicrophone: opened.useMicrophone,
+        ...(decodeReceipts ? { decodeReceipts: true as const } : {}),
         clientSignature: signature,
       });
       if (sent === false) {
@@ -967,11 +1083,22 @@ export default function PhoneWebcamWorkspace({
         activePc.transportMode === "relay" ? relayStartResponseTimeoutMs : startResponseTimeoutMs,
       );
     },
-    [activePc.id, activePc.transportMode, clientId, recoverSession, releaseLocal, send],
+    [
+      activePc.id,
+      activePc.transportMode,
+      capability.decodeReceipts,
+      clientId,
+      recoverSession,
+      releaseLocal,
+      send,
+      auto,
+      cap720,
+      setCapture,
+    ],
   );
 
   const start = useCallback(
-    async (mode: "initial" | "recover" | "renew" = "initial") => {
+    async (mode: "initial" | "preview" | "recover" | "renew" = "initial") => {
       if (mode === "renew") {
         const stream = streamRef.current;
         const video = stream?.getVideoTracks()[0];
@@ -1002,6 +1129,7 @@ export default function PhoneWebcamWorkspace({
         recoveryAttemptRef.current = 1;
         setPhase("connecting");
         try {
+          mediaDiagnostics("Phone webcam").begin("renewal");
           requestSession({
             stream,
             settings: video.getSettings(),
@@ -1014,9 +1142,16 @@ export default function PhoneWebcamWorkspace({
         return;
       }
       const recovering = mode === "recover";
+      const preview = mode === "preview";
+      const retainedPreview =
+        mode === "initial" && phase === "preview" && privatePreviewRef.current
+          ? streamRef.current
+          : null;
       if (
         !supportedTransport ||
-        phase !== (recovering ? "recovering" : "idle") ||
+        phase !== (recovering ? "recovering" : retainedPreview ? "preview" : "idle") ||
+        (retainedPreview && (!previewReady || selectedCameraId !== activeCameraIdRef.current)) ||
+        acquiringReplacementGenerationRef.current !== null ||
         (recovering && !resumeRef.current) ||
         acquiringGenerationRef.current !== null ||
         permissionLoadingRef.current ||
@@ -1037,7 +1172,7 @@ export default function PhoneWebcamWorkspace({
         releaseLocal(false, "The selected camera is unavailable. Choose a camera, then tap Start.");
         return;
       }
-      if (typeof RTCPeerConnection === "undefined") {
+      if (!preview && typeof RTCPeerConnection === "undefined") {
         releaseLocal(false, "This browser does not provide WebRTC video.");
         return;
       }
@@ -1049,28 +1184,54 @@ export default function PhoneWebcamWorkspace({
         }
       }
       setSelectedCameraId(selectedCameraId);
+      privatePreviewRef.current = preview;
+      setPreviewReady(false);
       const generation = ++generationRef.current;
       acquiringGenerationRef.current = generation;
       const capture = new AbortController();
       initialCaptureRef.current = capture;
       const captureDeadline = scheduleCameraDeadline(capture);
       setPhase("connecting");
-      setStatus("Opening the selected camera…");
+      setStatus(preview ? "Opening private preview…" : "Opening the selected camera…");
       try {
-        const opened = await openSelectedCamera(
+        const includeMicrophone =
+          !preview &&
           useMicrophone &&
-            microphonePermissionGranted &&
-            capability.microphoneAvailable &&
-            !recoverVideoOnlyRef.current,
-          generation,
-          capture.signal,
-        );
+          microphonePermissionGranted &&
+          capability.microphoneAvailable &&
+          !recoverVideoOnlyRef.current;
+        const opened = retainedPreview
+          ? await startFromPreview(
+              retainedPreview,
+              selectedCameraId,
+              includeMicrophone,
+              capture.signal,
+              cap720 ? 720 : 1080,
+            )
+          : await openSelectedCamera(includeMicrophone, generation, capture.signal);
         if (generationRef.current !== generation || acquiringGenerationRef.current !== generation) {
-          opened.stream.getTracks().forEach((track) => track.stop());
+          if (!retainedPreview) {
+            opened.stream.getTracks().forEach((track) => track.stop());
+          }
           return;
         }
-        acquiringGenerationRef.current = null;
+        if (opened.microphoneFallback) {
+          setUseMicrophone(false);
+          setMicrophonePermissionGranted(false);
+        }
         streamRef.current = opened.stream;
+        if (preview) {
+          opened.settings = await verifyCameraFrames(
+            opened.stream,
+            selectedCameraId,
+            capture.signal,
+            cap720 ? 720 : 1080,
+          );
+          if (generationRef.current !== generation) {
+            return;
+          }
+        }
+        acquiringGenerationRef.current = null;
         activeCameraIdRef.current = selectedCameraId;
         setMicrophoneActive(opened.useMicrophone);
         watchActiveVideo(opened.stream, generation);
@@ -1104,7 +1265,15 @@ export default function PhoneWebcamWorkspace({
             return;
           }
         }
-        requestSession(opened);
+        if (preview) {
+          setCapture(readCaptureQuality(opened.settings));
+          setPhase("preview");
+          setPreviewReady(true);
+          setStatus(previewStatus);
+        } else {
+          mediaDiagnostics("Phone webcam").begin(recovering ? "retry" : "start");
+          requestSession(opened);
+        }
       } catch (error) {
         if (generationRef.current === generation) {
           const cameraFailure = error instanceof DOMException ? error.name : undefined;
@@ -1140,6 +1309,9 @@ export default function PhoneWebcamWorkspace({
       microphonePermissionGranted,
       openSelectedCamera,
       phase,
+      previewReady,
+      cap720,
+      setCapture,
       preferredCameraAvailable,
       recoverSession,
       recoverWithoutMicrophone,
@@ -1253,7 +1425,11 @@ export default function PhoneWebcamWorkspace({
           let report: RTCStatsReport;
           try {
             report = await runWebRtcSetupStep(signal, () =>
-              useSenderStats && sender ? sender.getStats() : peer.getStats(track),
+              mixedPeerRef.current === peer && !useSenderStats
+                ? peer.getStats()
+                : useSenderStats && sender
+                  ? sender.getStats()
+                  : peer.getStats(track),
             );
           } catch {
             // A browser may reject track selection even on a healthy peer.
@@ -1269,6 +1445,12 @@ export default function PhoneWebcamWorkspace({
           }
           if (expired || !ownsStats()) {
             return;
+          }
+          const path = selectedMediaPath(report);
+          mediaDiagnostics("Phone webcam").sample(path, performance.now());
+          if (mixedPeerRef.current === peer) {
+            directSampleRef.current = path === "direct" ? performance.now() : -Infinity;
+            setMediaPath(path);
           }
           const outbound = readOutboundVideoReport(report);
           if (!outbound) {
@@ -1336,25 +1518,15 @@ export default function PhoneWebcamWorkspace({
             ...(sampledAt === undefined ? {} : { sampledAt }),
             observedAt: now,
           };
-          const captureQuality = captureQualityRef.current;
           const dimensions =
             outbound.frameWidth !== undefined && outbound.frameHeight !== undefined
               ? { width: outbound.frameWidth, height: outbound.frameHeight }
               : {};
-          const nextQuality = {
-            ...captureQuality,
+          updateEncoded({
             ...dimensions,
             ...(outbound.framesPerSecond === undefined ? {} : { fps: outbound.framesPerSecond }),
             bitrateMbps: validStat(bitrateMbps) ? bitrateMbps : undefined,
-          };
-          setQuality((current) =>
-            current.width === nextQuality.width &&
-            current.height === nextQuality.height &&
-            current.fps === nextQuality.fps &&
-            current.bitrateMbps === nextQuality.bitrateMbps
-              ? current
-              : nextQuality,
-          );
+          });
           if (
             stalledStatsSamplesRef.current >= stalledStatsSampleLimit &&
             now >= stalledRecoveryAfterRef.current &&
@@ -1373,34 +1545,48 @@ export default function PhoneWebcamWorkspace({
         })();
       }, 1000);
     },
-    [clearEncodedQuality, recoverSession],
+    [clearEncodedQuality, recoverSession, updateEncoded],
   );
 
   const scheduleCredentialRenewal = useCallback(
-    (expiresAt?: string | null, relayCheckedAt?: string | null) => {
+    (requestedAt: number, expiresAt?: string | null, relayCheckedAt?: string | null) => {
       window.clearTimeout(renewalTimerRef.current);
       if (!expiresAt || activePc.transportMode !== "relay") {
         return;
       }
-      const expiry = Date.parse(expiresAt);
-      if (!Number.isFinite(expiry)) {
+      const deadline = credentialDeadline(requestedAt, expiresAt, relayCheckedAt);
+      if (deadline === null) {
         return;
       }
-      const relayTime = relayCheckedAt ? Date.parse(relayCheckedAt) : Number.NaN;
-      const relayLifetime = expiry - relayTime;
-      const remaining =
-        relayLifetime > 0 && relayLifetime <= 24 * 60 * 60_000
-          ? relayLifetime
-          : expiry - Date.now();
-      const delay = remaining - 60_000;
       const operationId = operationIdRef.current;
-      renewalTimerRef.current = window.setTimeout(
-        () => {
-          if (operationId && operationId === operationIdRef.current) {
+      const peer = peerRef.current;
+      const setup = peerSetupRef.current;
+      if (peer && setup && mixedPeerRef.current === peer) {
+        guardTurnExpiry(peer, deadline, setup.signal, () => {
+          if (peerRef.current === peer && operationId === operationIdRef.current) {
             startRef.current("renew");
           }
-        },
-        Math.max(5_000, delay),
+        });
+      }
+      const renew = () => {
+        if (!operationId || operationId !== operationIdRef.current) {
+          return;
+        }
+        if (
+          peerRef.current?.connectionState === "connected" &&
+          performance.now() - directSampleRef.current < 4_000
+        ) {
+          if (performance.now() >= deadline) {
+            return;
+          }
+          renewalTimerRef.current = window.setTimeout(renew, 2_000);
+          return;
+        }
+        startRef.current("renew");
+      };
+      renewalTimerRef.current = window.setTimeout(
+        renew,
+        Math.max(0, deadline - performance.now() - 60_000),
       );
     },
     [activePc.transportMode],
@@ -1453,15 +1639,15 @@ export default function PhoneWebcamWorkspace({
         return;
       }
       const relayMode = activePc.transportMode === "relay";
-      if (relayMode && (!message.iceServers || message.iceServers.length === 0)) {
+      const policy = offerPolicy(message.offerSdp);
+      if (!policy || (relayMode && policy !== "direct" && !message.iceServers?.length)) {
         recoverSession(true, "Relay credentials are temporarily unavailable.");
         return;
       }
       let peer: RTCPeerConnection;
       try {
         peer = new RTCPeerConnection({
-          iceServers: message.iceServers ?? [],
-          iceTransportPolicy: relayMode ? "relay" : "all",
+          ...iceConfiguration(relayMode, policy, message.iceServers),
           bundlePolicy: "max-bundle",
           rtcpMuxPolicy: "require",
         });
@@ -1470,6 +1656,10 @@ export default function PhoneWebcamWorkspace({
         return;
       }
       peerRef.current = peer;
+      if (policy !== "relay") {
+        mixedPeerRef.current = peer;
+        setMediaPath("unknown");
+      }
       const setup = new AbortController();
       peerSetupRef.current = setup;
       startResponseTimerRef.current = window.setTimeout(() => {
@@ -1493,7 +1683,13 @@ export default function PhoneWebcamWorkspace({
           window.clearTimeout(disconnectedTimerRef.current);
           disconnectedTimerRef.current = undefined;
           setPhase("streaming");
-          setStatus(relayMode ? "Streaming through Relay" : "Streaming through Enhanced Direct");
+          setStatus(
+            relayMode
+              ? policy === "relay"
+                ? "Streaming through Relay"
+                : "Streaming"
+              : "Streaming through Enhanced Direct",
+          );
           if (statsTimerRef.current === undefined) {
             beginStats(peer, setup.signal);
           }
@@ -1504,6 +1700,10 @@ export default function PhoneWebcamWorkspace({
             }, stableConnectionMs);
           }
         } else if (peer.connectionState === "disconnected") {
+          directSampleRef.current = -Infinity;
+          if (mixedPeerRef.current === peer) {
+            setMediaPath("unknown");
+          }
           window.clearTimeout(stableTimerRef.current);
           stableTimerRef.current = undefined;
           if (disconnectedTimerRef.current !== undefined) {
@@ -1511,6 +1711,7 @@ export default function PhoneWebcamWorkspace({
           }
           statsGenerationRef.current += 1;
           clearEncodedQuality();
+          clearReceived();
           setPhase("interrupted");
           setStatus("Webcam video interrupted. Reconnecting…");
           disconnectedTimerRef.current = window.setTimeout(() => {
@@ -1594,13 +1795,16 @@ export default function PhoneWebcamWorkspace({
           peer,
           relayMode,
           setup.signal,
-          relayMode ? () => hasOnlyRelayCandidates(peer.localDescription?.sdp ?? "") : undefined,
+          relayMode && policy === "relay"
+            ? () => hasOnlyRelayCandidates(peer.localDescription?.sdp ?? "")
+            : mediaSnapshotReady(peer, policy),
+          policy,
         );
         if (!isCurrent()) {
           return;
         }
         negotiationStage = "validating the media answer";
-        const answerSdp = peer.localDescription?.sdp;
+        const answerSdp = mediaAnswer(peer.localDescription?.sdp ?? "", policy);
         if (
           !answerSdp ||
           answerSdp.length > 32 * 1024 ||
@@ -1608,7 +1812,7 @@ export default function PhoneWebcamWorkspace({
         ) {
           throw new Error("Invalid Phone webcam answer.");
         }
-        if (relayMode && !hasOnlyRelayCandidates(answerSdp)) {
+        if (relayMode && policy === "relay" && !hasOnlyRelayCandidates(answerSdp)) {
           if (!/^a=candidate:/mu.test(answerSdp)) {
             recoverSession(true, "The browser could not find a Relay route for webcam video.");
             return;
@@ -1621,6 +1825,15 @@ export default function PhoneWebcamWorkspace({
         if (!signature) {
           throw new Error("Reconnect key unavailable.");
         }
+        expectHostRelay(
+          policy,
+          offerSdp,
+          offerHash,
+          clientId,
+          activePc.hostIdentityPublicKey,
+          peer,
+          setup.signal,
+        );
         const sent = send({
           type: "phone.webcam.answer",
           operationId: message.operationId,
@@ -1636,7 +1849,11 @@ export default function PhoneWebcamWorkspace({
         }
         answerSent = true;
         pendingRef.current = null;
-        scheduleCredentialRenewal(message.turnExpiresAt, message.relayUsageCheckedAt);
+        scheduleCredentialRenewal(
+          pending.requestedAt,
+          message.turnExpiresAt,
+          message.relayUsageCheckedAt,
+        );
         setStatus(
           pending.useMicrophone
             ? "Connecting encrypted webcam video and audio…"
@@ -1666,12 +1883,40 @@ export default function PhoneWebcamWorkspace({
       recoverWithoutMicrophone,
       releaseLocal,
       scheduleCredentialRenewal,
+      clearReceived,
       send,
     ],
   );
 
   const handleResult = useCallback(
     (message: PhoneWebcamServerMessage) => {
+      if (message.type === "phone.webcam.received") {
+        if (
+          !receiptsRequestedRef.current ||
+          message.operationId !== operationIdRef.current ||
+          peerRef.current?.connectionState !== "connected" ||
+          acquiringReplacementGenerationRef.current !== null
+        ) {
+          return;
+        }
+        if (!message.stalled) {
+          mediaDiagnostics("Phone webcam").firstPicture();
+        }
+        const previous = lastStatsRef.current;
+        const deviceId = activeCameraIdRef.current;
+        const target = noteReceived(
+          message,
+          !cap720 &&
+            previous !== null &&
+            performance.now() - previous.observedAt <= 2_500 &&
+            stalledStatsSamplesRef.current === 0 &&
+            !streamRef.current?.getVideoTracks()[0]?.muted,
+        );
+        if (deviceId && target) {
+          void changeCameraRef.current(deviceId, target);
+        }
+        return;
+      }
       if (message.type === "phone.webcam.start.result") {
         void acceptOffer(message);
         return;
@@ -1722,7 +1967,15 @@ export default function PhoneWebcamWorkspace({
         }
       }
     },
-    [acceptOffer, recoverSession, recoverWithoutMicrophone, releaseLocal, useMicrophone],
+    [
+      acceptOffer,
+      recoverSession,
+      recoverWithoutMicrophone,
+      releaseLocal,
+      useMicrophone,
+      cap720,
+      noteReceived,
+    ],
   );
 
   useEffect(() => subscribePhoneWebcamResults(handleResult), [handleResult]);
@@ -1739,18 +1992,35 @@ export default function PhoneWebcamWorkspace({
       }
       const sender = senderRef.current;
       const peerSignal = peerSetupRef.current?.signal;
-      if (!sender || !peerSignal || phase !== "streaming") {
+      const preview = phase === "preview" && privatePreviewRef.current;
+      if (!preview && (!sender || !peerSignal || phase !== "streaming")) {
         setSelectedCameraId(deviceId);
         return;
       }
+      if (preview) {
+        setPreviewReady(false);
+      }
+      auto.current.resetEvidence();
+      const automatic = typeof reason === "number";
+      const limit = automatic
+        ? reason
+        : cap720
+          ? 720
+          : reason === "selection"
+            ? 1080
+            : auto.current.limit;
       const previousCameraId = activeCameraIdRef.current ?? selectedCameraId;
       setSelectedCameraId(deviceId);
       setStatus(
-        reason === "orientation"
-          ? "Refreshing camera after rotation…"
-          : reason === "stalled"
-            ? "Restoring camera video…"
-            : "Switching camera…",
+        automatic
+          ? reason === 720
+            ? "Adjusting video to 720p…"
+            : "Checking higher video quality…"
+          : reason === "orientation"
+            ? "Refreshing camera after rotation…"
+            : reason === "stalled"
+              ? "Restoring camera video…"
+              : "Switching camera…",
       );
       const generation = generationRef.current;
       const replacementGeneration = ++replacementGenerationRef.current;
@@ -1774,6 +2044,12 @@ export default function PhoneWebcamWorkspace({
         return completion;
       };
       const updateSender = async (track: MediaStreamTrack | null) => {
+        if (preview) {
+          return;
+        }
+        if (!peerSignal || !sender) {
+          throw new Error("The video sender stopped.");
+        }
         const deadline = window.setTimeout(() => {
           if (hasCurrentSender()) {
             recoverSession(true, "The camera switch timed out.");
@@ -1791,12 +2067,7 @@ export default function PhoneWebcamWorkspace({
       try {
         const constraints: MediaStreamConstraints = {
           audio: false,
-          video: {
-            deviceId: { exact: deviceId },
-            width: { ideal: preferredWidth, max: preferredWidth },
-            height: { ideal: preferredHeight, max: preferredHeight },
-            frameRate: { ideal: preferredFps, max: preferredFps },
-          },
+          video: cameraConstraints(deviceId, limit),
         };
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (!ownsReplacement()) {
@@ -1809,7 +2080,13 @@ export default function PhoneWebcamWorkspace({
             const denied =
               error instanceof DOMException &&
               (error.name === "NotAllowedError" || error.name === "SecurityError");
-            if (!ownsReplacement() || capture.signal.aborted || denied || attempt === 1) {
+            if (
+              !ownsReplacement() ||
+              capture.signal.aborted ||
+              denied ||
+              automatic ||
+              attempt === 1
+            ) {
               throw error;
             }
             const requiresExclusiveCapture =
@@ -1823,6 +2100,9 @@ export default function PhoneWebcamWorkspace({
                 const activeStream = streamRef.current;
                 const previousVideoWasReleased = activeVideoLossRef.current === "released";
                 activeVideoLossRef.current = "released";
+                setCapture({});
+                clearEncodedQuality();
+                clearReceived();
                 if (!activeStream?.getAudioTracks()[0]) {
                   streamRef.current = null;
                 }
@@ -1855,7 +2135,6 @@ export default function PhoneWebcamWorkspace({
         if (!replacement) {
           throw new Error("Camera replacement did not open a video stream.");
         }
-        window.clearTimeout(captureDeadline);
         if (!ownsReplacement()) {
           return;
         }
@@ -1884,12 +2163,14 @@ export default function PhoneWebcamWorkspace({
           return;
         }
         nextTrack.contentHint = "motion";
-        const settings = nextTrack.getSettings();
+        const settings = await verifyCameraFrames(stream, deviceId, capture.signal, limit);
         await serializeSenderUpdate(async () => {
           if (!ownsReplacement()) {
             return;
           }
-          if (isEndedTrack(nextTrack)) {
+          capture.signal.throwIfAborted();
+          window.clearTimeout(captureDeadline);
+          if (isEndedTrack(nextTrack) || nextTrack.muted) {
             throw new Error("The replacement camera stopped.");
           }
           candidate.updatingSender = true;
@@ -1897,7 +2178,7 @@ export default function PhoneWebcamWorkspace({
           if (!hasCurrentSender()) {
             return;
           }
-          const ended = isEndedTrack(nextTrack);
+          const ended = isEndedTrack(nextTrack) || nextTrack.muted;
           if (!ownsReplacement() || ended) {
             try {
               const currentTrack =
@@ -1926,8 +2207,14 @@ export default function PhoneWebcamWorkspace({
           watchActiveVideo(stream, generation);
           committed = true;
           statsGenerationRef.current += 1;
-          lastStatsRef.current = null;
-          stalledStatsSamplesRef.current = 0;
+          clearEncodedQuality();
+          clearReceived();
+          if (automatic) {
+            auto.current.changed(reason, performance.now());
+          }
+          if (reason === "selection") {
+            resetAuto();
+          }
           activeVideoLossRef.current = null;
           setSelectedCameraId(deviceId);
           if (videoRef.current) {
@@ -1937,12 +2224,15 @@ export default function PhoneWebcamWorkspace({
           if (!previousVideoWasReleased) {
             previous?.getVideoTracks().forEach((track) => track.stop());
           }
-          captureQualityRef.current = readCaptureQuality(settings);
-          setQuality(captureQualityRef.current);
-          if (peerRef.current?.connectionState === "connected") {
+          setCapture(readCaptureQuality(settings));
+          if (preview) {
+            setStatus(previewStatus);
+          } else if (peerRef.current?.connectionState === "connected") {
             setStatus(
               activePc.transportMode === "relay"
-                ? "Streaming through Relay"
+                ? mixedPeerRef.current
+                  ? "Streaming"
+                  : "Streaming through Relay"
                 : "Streaming through Enhanced Direct",
             );
           }
@@ -1962,13 +2252,18 @@ export default function PhoneWebcamWorkspace({
         }
         setSelectedCameraId(previousCameraId);
         setStatus(
-          error instanceof DOMException && error.name === "TimeoutError"
-            ? "The selected camera did not open in time."
-            : "The selected camera could not replace the active camera.",
+          automatic
+            ? "Continuing at the current video quality."
+            : error instanceof DOMException && error.name === "TimeoutError"
+              ? "The selected camera did not open in time."
+              : "The selected camera could not replace the active camera.",
         );
       } finally {
         if (acquiringReplacementGenerationRef.current === replacementGeneration) {
           acquiringReplacementGenerationRef.current = null;
+          if (preview && privatePreviewRef.current) {
+            setPreviewReady(true);
+          }
         }
         if (replacementRef.current === ownedReplacement) {
           replacementRef.current = null;
@@ -1988,6 +2283,12 @@ export default function PhoneWebcamWorkspace({
     },
     [
       activePc.transportMode,
+      cap720,
+      resetAuto,
+      auto,
+      clearEncodedQuality,
+      clearReceived,
+      setCapture,
       phase,
       recoverSession,
       requestPreviewPlayback,
@@ -2029,6 +2330,13 @@ export default function PhoneWebcamWorkspace({
       cameraRefreshRef.current?.abort();
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = undefined;
+      if (privatePreviewRef.current) {
+        releaseRef.current(
+          false,
+          "Private preview stopped while Voltura Air is in the background.",
+        );
+        return;
+      }
       if (
         acquiringGenerationRef.current !== null ||
         streamRef.current ||
@@ -2089,6 +2397,7 @@ export default function PhoneWebcamWorkspace({
     if (state === "needs-pairing" || state === "rejected") {
       if (
         operationIdRef.current ||
+        privatePreviewRef.current ||
         acquiringGenerationRef.current !== null ||
         resumeRef.current ||
         permissionCaptureRef.current ||
@@ -2135,7 +2444,10 @@ export default function PhoneWebcamWorkspace({
 
   useEffect(() => {
     microphoneAvailableRef.current = capability.microphoneAvailable;
-    if (capability.microphoneAvailable || (phase !== "idle" && phase !== "recovering")) {
+    if (
+      capability.microphoneAvailable ||
+      (phase !== "idle" && phase !== "preview" && phase !== "recovering")
+    ) {
       return;
     }
     microphoneRequestGenerationRef.current += 1;
@@ -2206,11 +2518,15 @@ export default function PhoneWebcamWorkspace({
     !permissionLoading &&
     !microphonePermissionLoading &&
     selectedCameraId &&
-    phase === "idle";
+    (phase === "idle" || (phase === "preview" && previewReady && !cameraPaused));
   const cameraAccessReady = permissionGranted && cameras.length > 0;
-  const visibleStatus = cameraPaused ? "Camera paused by the browser." : status;
+  const visibleStatus = cameraPaused
+    ? "Camera paused by the browser."
+    : received?.stalled
+      ? "Windows video stalled."
+      : status;
   const selectedCameraMissing = !preferredCameraAvailable && phase !== "idle" && selectedCameraId;
-  const expandedStatus = phase !== "streaming" || cameraPaused;
+  const expandedStatus = phase !== "streaming" || cameraPaused || received?.stalled;
   useLayoutEffect(() => {
     // Restore keyboard access before paint when a session update removes the focused action.
     const focused = focusedExpandedActionRef.current;
@@ -2281,6 +2597,12 @@ export default function PhoneWebcamWorkspace({
           autoPlay
           aria-label="Selected phone camera view"
           onPause={resumePausedPreview}
+          onResize={() => {
+            const track = streamRef.current?.getVideoTracks()[0];
+            if (track && !isEndedTrack(track) && activeVideoLossRef.current === null) {
+              setCapture(readCaptureQuality(track.getSettings()));
+            }
+          }}
         />
         <button
           type="button"
@@ -2299,10 +2621,35 @@ export default function PhoneWebcamWorkspace({
             <Maximize2 aria-hidden="true" />
           )}
         </button>
+        {(phase === "streaming" || phase === "preview") && (
+          <>
+            {showGrid && <PreviewGrid video={videoRef} />}
+            <button
+              type="button"
+              className="phone-webcam-grid-toggle"
+              aria-pressed={showGrid}
+              title="Private framing grid"
+              aria-label="Private framing grid"
+              onFocus={(event) => {
+                if (isCameraViewExpanded) {
+                  focusedExpandedActionRef.current = event.currentTarget;
+                }
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget) {
+                  focusedExpandedActionRef.current = null;
+                }
+              }}
+              onClick={() => setShowGrid((enabled) => !enabled)}
+            >
+              <Grid3X3 aria-hidden="true" />
+            </button>
+          </>
+        )}
         {phase === "idle" && !isCameraViewExpanded && (
           <div className="phone-webcam-placeholder">
             <Camera aria-hidden="true" />
-            <span>Camera view appears when streaming starts</span>
+            <span>Preview privately or start your webcam</span>
           </div>
         )}
         {isCameraViewExpanded && (
@@ -2331,7 +2678,7 @@ export default function PhoneWebcamWorkspace({
               {microphoneActive && (
                 <MicrophoneMuteButton muted={microphoneMuted} onClick={toggleMicrophoneMute} />
               )}
-              {phase === "idle" ? (
+              {(phase === "idle" || phase === "preview") && (
                 <button
                   type="button"
                   disabled={!canStart}
@@ -2342,7 +2689,8 @@ export default function PhoneWebcamWorkspace({
                 >
                   Start
                 </button>
-              ) : (
+              )}
+              {phase !== "idle" && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2376,27 +2724,40 @@ export default function PhoneWebcamWorkspace({
           </button>
         )}
         {cameraAccessReady && (
-          <label>
-            Camera
-            <select
-              value={selectedCameraId}
-              disabled={phase !== "idle" && phase !== "streaming"}
-              onChange={(event) => {
-                void changeCamera(event.target.value);
-              }}
-            >
-              {selectedCameraMissing && (
-                <option value={selectedCameraId} disabled>
-                  Selected camera unavailable
-                </option>
-              )}
-              {cameras.map((camera) => (
-                <option key={camera.deviceId} value={camera.deviceId}>
-                  {camera.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="phone-webcam-settings">
+            <label>
+              Camera
+              <select
+                value={selectedCameraId}
+                disabled={phase !== "idle" && phase !== "streaming" && phase !== "preview"}
+                onChange={(event) => {
+                  void changeCamera(event.target.value);
+                }}
+              >
+                {selectedCameraMissing && (
+                  <option value={selectedCameraId} disabled>
+                    Selected camera unavailable
+                  </option>
+                )}
+                {cameras.map((camera) => (
+                  <option key={camera.deviceId} value={camera.deviceId}>
+                    {camera.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Quality
+              <select
+                value={cap720 ? "720" : "auto"}
+                disabled={phase !== "idle"}
+                onChange={(event) => setCap720(event.target.value === "720")}
+              >
+                <option value="auto">Auto ≤1080p</option>
+                <option value="720">720p cap</option>
+              </select>
+            </label>
+          </div>
         )}
         {((cameraAccessReady && capability.microphoneAvailable) || microphoneActive) && (
           <div className="phone-webcam-microphone">
@@ -2406,7 +2767,7 @@ export default function PhoneWebcamWorkspace({
                   type="checkbox"
                   checked={useMicrophone}
                   disabled={
-                    phase !== "idle" ||
+                    (phase !== "idle" && phase !== "preview") ||
                     permissionLoading ||
                     microphonePermissionLoading ||
                     !canConfigureCapture
@@ -2424,6 +2785,11 @@ export default function PhoneWebcamWorkspace({
           </div>
         )}
         <div className="phone-webcam-actions">
+          {cameraAccessReady && phase === "idle" && (
+            <button type="button" disabled={!canStart} onClick={() => void start("preview")}>
+              Preview
+            </button>
+          )}
           <button
             type="button"
             className="primary-button"
@@ -2435,10 +2801,12 @@ export default function PhoneWebcamWorkspace({
             <Camera aria-hidden="true" />
             Start
           </button>
-          <button type="button" disabled={phase === "idle"} onClick={stop}>
-            <CameraOff aria-hidden="true" />
-            Stop
-          </button>
+          {(!cameraAccessReady || phase !== "idle") && (
+            <button type="button" disabled={phase === "idle"} onClick={stop}>
+              <CameraOff aria-hidden="true" />
+              Stop
+            </button>
+          )}
         </div>
       </div>
 
@@ -2450,33 +2818,63 @@ export default function PhoneWebcamWorkspace({
       >
         <strong>
           {phase === "streaming"
-            ? "Streaming"
-            : phase === "connecting"
-              ? "Connecting"
-              : phase === "idle"
-                ? "Ready"
-                : "Reconnecting"}
+            ? received?.stalled
+              ? "Interrupted"
+              : "Sending"
+            : phase === "preview"
+              ? "Preview"
+              : phase === "connecting"
+                ? "Connecting"
+                : phase === "idle"
+                  ? "Ready"
+                  : "Reconnecting"}
         </strong>
         <span>
           {supportedTransport ? visibleStatus : "Phone webcam requires Enhanced Direct or Relay."}
         </span>
-        {quality.width && quality.height && (
-          <span aria-live="off">
-            {Math.round(quality.width)}×{Math.round(quality.height)}
-            {quality.fps !== undefined ? ` at ${quality.fps.toFixed(1)} fps` : ""}
-            {quality.bitrateMbps !== undefined ? `; ${quality.bitrateMbps.toFixed(2)} Mbps` : ""}
-          </span>
+        {phase !== "idle" && (
+          <div className="phone-webcam-quality" aria-live="off">
+            <QualityLine label="Capture" quality={captureQuality} />
+            <QualityLine label="Encoded" quality={encoded} />
+            {received ? (
+              <QualityLine
+                label={received.stalled ? "Last received" : "Received"}
+                quality={received}
+              />
+            ) : (
+              phase === "streaming" && capability.decodeReceipts && <span>Waiting for Windows</span>
+            )}
+          </div>
         )}
         {supportedTransport && (
           <span>
             {activePc.transportMode === "relay"
-              ? "Relay · shared usage limits apply"
+              ? mediaPath === null
+                ? "Relay · shared usage limits apply"
+                : mediaPath === "direct"
+                  ? "Cloud control · Direct video"
+                  : mediaPath === "relay"
+                    ? "Cloud control · TURN video"
+                    : "Cloud control · Checking video route"
               : "Enhanced Direct · free and unlimited"}
           </span>
         )}
       </div>
     </section>
   );
+}
+
+function QualityLine({ label, quality }: { label: string; quality: VideoQuality }) {
+  const { width, height, fps, bitrateMbps } = quality;
+  const dimensions = width && height ? `${Math.round(width)}×${Math.round(height)}` : "";
+  const cadence = fps === undefined ? "" : `${dimensions ? " at " : ""}${fps.toFixed(1)} fps`;
+  const rate = bitrateMbps === undefined ? "" : `${bitrateMbps.toFixed(2)} Mbps`;
+  const measurement = [dimensions + cadence, rate].filter(Boolean).join(" · ");
+  return measurement ? (
+    <span>
+      {label} {measurement}
+    </span>
+  ) : null;
 }
 
 function MicrophoneMuteButton({ muted, onClick }: { muted: boolean; onClick: () => void }) {

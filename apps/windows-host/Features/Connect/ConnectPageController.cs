@@ -48,7 +48,7 @@ internal sealed class ConnectPageController(
             PairingQrCodeRenderer.Create(pairingLink, _includeIcon),
             pairingLink,
             webHost.ServerUrl,
-            webHost.SelectedAdapterName,
+            webHost.RelayEndpoint?.IsOfficial == false ? "Custom relay" : webHost.SelectedAdapterName,
             hasMultipleAdapters,
             webHost.AdvertisedHostAddress,
             webHost.Port.ToString(CultureInfo.InvariantCulture),

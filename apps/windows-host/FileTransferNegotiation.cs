@@ -23,10 +23,16 @@ internal static class FileTransferNegotiation
         try
         {
             signaling.Token.ThrowIfCancellationRequested();
-            RelayTurnConfiguration? relay;
+            RelayTurnConfiguration? relay = null;
             try
             {
-                relay = relayMode ? await getRelayTurnConfiguration(signaling.Token).ConfigureAwait(false) : null;
+                if (relayMode)
+                {
+                    var grant = await getRelayTurnConfiguration(signaling.Token).ConfigureAwait(false);
+                    relay = CloudMedia.Select(transfer.Socket, grant);
+                    if (relay is null && grant is { Mode: CloudMediaMode.Direct, CutoffBytes: long cutoff } &&
+                        grant.UsageBytes >= cutoff) throw new RelayQuotaReachedException();
+                }
             }
             catch (RelayQuotaReachedException)
             {
@@ -42,7 +48,10 @@ internal static class FileTransferNegotiation
                 throw new FileTransferWebRtcException("Relay credentials were unavailable.");
             }
             if (relayMode && relay is null) throw new FileTransferWebRtcException("Relay credentials were unavailable.");
-            if (relay is not null && transfer.SourceKind == FileTransferSourceKind.ScreenCapture &&
+            if (relay is { RelayOnly: false } && transfer.SourceKind == FileTransferSourceKind.ScreenCapture &&
+                WouldReachRelayCutoff(relay.UsageBytes, relay.CutoffBytes, transfer.DeclaredSize))
+                relay = relay.WithoutTurn();
+            if (relay is { RelayOnly: true } && transfer.SourceKind == FileTransferSourceKind.ScreenCapture &&
                 WouldReachRelayCutoff(relay.UsageBytes, relay.CutoffBytes, transfer.DeclaredSize))
             {
                 lock (transfer.Gate)
@@ -53,7 +62,9 @@ internal static class FileTransferNegotiation
                 throw new FileTransferWebRtcException(transfer.FailureMessage);
             }
             signaling.Token.ThrowIfCancellationRequested();
-            IFileTransferWebRtcPeer peer = peerFactory.Create(relay is null ? null : new FileTransferPeerConfiguration(relay.HostIceServerUris, RelayOnly: true));
+            IFileTransferWebRtcPeer peer = peerFactory.Create(relay is null ? null : new FileTransferPeerConfiguration(
+                relay.HostIceServerUris, relay.RelayOnly, DiscoveryUri: relay.DiscoveryUri, LateCandidate: relay.LateCandidate,
+                TurnExpiresAt: relay.ExpiresAt));
             bool admitted;
             lock (transfer.Gate)
             {
@@ -65,7 +76,7 @@ internal static class FileTransferNegotiation
                 await peer.DisposeAsync().ConfigureAwait(false);
                 throw new OperationCanceledException(cancellationToken);
             }
-            string offerSdp = await peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false);
+            string offerSdp = CloudMedia.BindOffer(await peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false), relay);
             signaling.Token.ThrowIfCancellationRequested();
             string offerHash = HashSdp(offerSdp);
             lock (transfer.Gate) transfer.OfferHash = offerHash;
@@ -79,7 +90,7 @@ internal static class FileTransferNegotiation
                 declaredSize = transfer.DeclaredSize,
                 offerSdp,
                 hostSignature = pairingManager.HostIdentity.Sign(Encoding.UTF8.GetBytes(transcript)),
-                iceServers = relay?.IceServers,
+                iceServers = relay?.BrowserServers,
                 turnExpiresAt = relay?.ExpiresAt,
                 relayUsageBytes = relay?.UsageBytes,
                 relayUsageCheckedAt = relay?.CheckedAt

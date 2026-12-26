@@ -7,8 +7,40 @@ public static class AppDeveloperSettings
     private static string SettingsKeyPath => HostSettingsRegistry.SettingsKeyPath;
     private const string DeveloperModeValueName = "DeveloperMode";
     private const string EnableGestureDebugValueName = "EnableGestureDebug";
+    private const string DirectCloudMediaValueName = "DirectCloudMedia";
+    private static bool _directCloudMedia;
+
+    static AppDeveloperSettings()
+    {
+        HostSettingsRegistry.SettingsScopeChanged += RefreshMediaPolicy;
+        RefreshMediaPolicy();
+    }
 
     public static event EventHandler? Changed;
+
+    public static bool DirectCloudMedia() => Volatile.Read(ref _directCloudMedia);
+
+    private static void RefreshMediaPolicy()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
+            Volatile.Write(ref _directCloudMedia, key?.GetValue(DirectCloudMediaValueName) is 1);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Volatile.Write(ref _directCloudMedia, false);
+        }
+    }
+
+    public static void SetDirectCloudMedia(bool enabled)
+    {
+        if (DirectCloudMedia() == enabled) return;
+        using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true);
+        key.SetValue(DirectCloudMediaValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
+        Volatile.Write(ref _directCloudMedia, enabled);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
 
     public static bool EnableGestureDebug()
     {

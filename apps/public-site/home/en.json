@@ -74,7 +74,7 @@
     },
     "webcam": {
       "title": "Use your phone as a webcam",
-      "body": "Show your desk during a call. Select the optional Phone Webcam component during Windows installation, then use Enhanced Direct or Cloud relay. Microphone audio starts off and requires VB-CABLE, separate donationware from VB-Audio.",
+      "body": "Choose Phone Webcam during Windows setup and connect with Enhanced Direct or Cloud Relay. Tap Preview to frame your shot in private. The grid stays on your phone. Tap Start when you’re ready. Microphone audio starts off and requires VB-CABLE, separate donationware from VB-Audio.",
       "link": "Set up the webcam"
     },
     "presentation": {
@@ -90,7 +90,7 @@
     },
     "relay": {
       "title": "Check your PC away from home",
-      "body": "Choose Cloud relay before you leave and keep the PC awake. Both devices connect outward over the internet. Relay media uses a shared monthly allowance.",
+      "body": "Choose Cloud Relay before you leave and keep the PC awake. Your encrypted controls go through Voltura. On compatible devices, you can let video and transfers travel directly to reduce relay usage.",
       "link": "See the remote setup"
     },
     "trackpad": {
@@ -186,7 +186,7 @@
   },
   "trust": {
     "title": "You choose the connection",
-    "body": "Direct LAN is the default. Enhanced Direct uses secure hosted setup and keeps established controls on your private network. Cloud relay needs no inbound firewall exception on your PC. It uses end-to-end encryption for commands and screen media. Pairing needs no Voltura account.",
+    "body": "Direct LAN is the default. Enhanced Direct uses secure online setup and keeps controls on your private network. Cloud Relay needs no incoming firewall rule on your PC. Commands and screen media are encrypted end to end. Optional direct media can reveal network addresses to the paired device.",
     "remove": "Review paired devices and remove access at any time.",
     "choose": "Choose what each paired device is allowed to do.",
     "local": "Keep pairing, permissions, settings and saved reports on your devices.",
@@ -196,7 +196,7 @@
   "faq": {
     "install": {
       "q": "Do I need to install an app on my phone?",
-      "a": "No. Install Voltura Air on Windows. Use the browser on your phone, tablet or computer. You can add the page to your home screen without downloading a phone app or creating a Voltura account."
+      "a": "No. Install Voltura Air on Windows and open it in your phone’s browser. You can add the page to your home screen. With Auto refresh on, the hosted web app checks for updates while idle and waits for active sessions, transfers and unsaved edits to finish."
     },
     "pair": {
       "q": "How do I pair a device?",
@@ -208,11 +208,11 @@
     },
     "outside": {
       "q": "Can I use Voltura Air outside my home network?",
-      "a": "Yes. Select Cloud relay on the PC and pair before you leave. Keep the PC awake, signed in and connected to the internet. Relay media shares a monthly service allowance."
+      "a": "Yes. Select Cloud Relay on the PC and pair before you leave. Keep the PC awake, signed in and online. By default, video and transfers use a relay called TURN when permitted. Its monthly allowance is shared across the service. Check usage under Connection on the PC."
     },
     "network": {
       "q": "Does my data leave my network?",
-      "a": "Standard Local uses no cloud service. Enhanced Direct uses voltura.se for setup, then controls stay on your chosen private network. Cloud relay carries end-to-end encrypted commands and screen media over the internet."
+      "a": "Standard Local uses no cloud service. Enhanced Direct uses voltura.se for setup. With Cloud Relay, encrypted commands always pass through the relay. On Voltura’s official service only, you can turn on Direct media in Cloud Relay under Preferences → Developer tools. It’s off by default. Screen viewing, Phone Webcam, Apps previews, files, screenshots and Terminal can then connect directly. Trying a direct connection can reveal network addresses to the paired device, even if TURN carries the traffic."
     },
     "again": {
       "q": "Do I have to pair again every time?",
@@ -369,7 +369,7 @@
       ],
       [
         "Phone as webcam",
-        "Windows webcam with optional audio, off by default. Choose a camera, toggle the microphone on your phone and test sound via VB-CABLE on the PC.",
+        "Private preview, camera switching and Auto up to 1080p or a 720p cap. Check what Windows received. Optional microphone audio via VB-CABLE starts off.",
         "Not documented",
         "Custom virtual camera names and high-resolution streaming are listed as Premium features"
       ],

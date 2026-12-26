@@ -52,10 +52,9 @@
                         <RadioButton x:Name="RelayRadioButton"
                                      GroupName="ConnectionMethod"
                                      Foreground="{DynamicResource TextBrush}"
-                                     Content="Cloud relay through Voltura" />
-                        <TextBlock Margin="24,0,0,0"
+                                     Content="Cloud Relay through Voltura" />
+                        <TextBlock x:Name="RelayDescriptionText" Margin="24,0,0,0"
                                    Foreground="{DynamicResource MutedTextBrush}"
-                                   Text="Best away from this PC or when Direct is unavailable. Both devices connect securely through Voltura—no router or firewall setup is needed."
                                    TextWrapping="Wrap" />
                     </ui:SpacingStackPanel>
                 </Border>
@@ -95,7 +94,7 @@
                                 Background="{DynamicResource SubtleSurfaceBrush}"
                                 CornerRadius="{DynamicResource RadiusSmall}">
                             <ui:SpacingStackPanel Spacing="{DynamicResource SpaceXs}">
-                                <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Text="Relay status" />
+                                <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Text="Control connection" />
                                 <TextBlock x:Name="RelayConnectionStatusText" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="RelayUsageText" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <ui:SpacingStackPanel x:Name="RelayUsageMeterPanel"
@@ -103,13 +102,13 @@
                                                       Visibility="Collapsed">
                                     <TextBlock FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextBrush}"
-                                               Text="Monthly screen relay allowance" />
+                                               Text="Shared monthly TURN allowance" />
                                     <ProgressBar x:Name="RelayUsageProgressBar"
                                                  Height="10"
                                                  Minimum="0"
                                                  Maximum="100"
                                                  Foreground="{DynamicResource AccentStrongBrush}"
-                                                 AutomationProperties.HelpText="Estimated current-month screen relay usage" />
+                                                 AutomationProperties.HelpText="Estimated shared usage for media and transfers relayed through TURN this month" />
                                     <TextBlock x:Name="RelayUsageSummaryText"
                                                Foreground="{DynamicResource TextBrush}"
                                                TextWrapping="Wrap" />

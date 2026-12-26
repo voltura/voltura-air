@@ -98,7 +98,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         bool useMicrophone,
         string clientSignature,
         Func<CancellationToken, Task<RelayTurnConfiguration?>>? getRelayTurnConfiguration,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<PhoneWebcamReceipt, CancellationToken, Task>? sendReceipt = null)
     {
         if (!CanStart(clientId))
         {
@@ -115,7 +116,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             return Failure("microphone-unavailable", "VB-CABLE is not ready on this PC.");
         }
 
-        string startTranscript = StartTranscript(clientId, operationId, captureWidth, captureHeight, captureFps, useMicrophone);
+        string startTranscript = StartTranscript(clientId, operationId, captureWidth, captureHeight, captureFps, useMicrophone, sendReceipt is not null);
         if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(startTranscript), clientSignature))
         {
             return Failure("invalid-proof", "The Phone webcam request could not be authenticated.");
@@ -132,6 +133,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             {
                 _pending = pending = new PendingSession(owner, clientId, operationId, useMicrophone)
                 {
+                    SendReceipt = sendReceipt,
                     Generation = ++_sessionGeneration
                 };
             }
@@ -166,7 +168,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             RelayTurnConfiguration? relay = null;
             if (getRelayTurnConfiguration is not null)
             {
-                relay = await getRelayTurnConfiguration(offerLifetime.Token).ConfigureAwait(false);
+                relay = CloudMedia.Select(owner, await getRelayTurnConfiguration(offerLifetime.Token).ConfigureAwait(false));
                 offerLifetime.Token.ThrowIfCancellationRequested();
                 if (relay is null)
                     return Failure("turn-unavailable", "Relay Phone webcam is temporarily unavailable.");
@@ -174,7 +176,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             IPhoneWebcamWebRtcPeer peer = _peerFactory.Create(relay, useMicrophone);
             pending.AttachPeer(peer);
             offerLifetime.Token.ThrowIfCancellationRequested();
-            string offerSdp = await peer.CreateOfferAsync(offerLifetime.Token).ConfigureAwait(false);
+            string offerSdp = CloudMedia.BindOffer(await peer.CreateOfferAsync(offerLifetime.Token).ConfigureAwait(false), relay);
             string offerHash = HashSdp(offerSdp);
             string offerTranscript = OfferTranscript(clientId, operationId, offerHash);
             string signature = _pairingManager.HostIdentity.Sign(Encoding.UTF8.GetBytes(offerTranscript));
@@ -197,7 +199,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 "The encrypted Phone webcam connection is ready.",
                 offerSdp,
                 signature,
-                relay?.IceServers,
+                relay?.BrowserServers,
                 relay?.ExpiresAt,
                 relay?.UsageBytes,
                 relay?.CheckedAt,
@@ -428,6 +430,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
 
         long openedAt = _timeProvider.GetTimestamp();
         long? lastRequest = null;
+        Task receiptSend = Task.CompletedTask;
         using var timer = new PeriodicTimer(VideoCheckInterval, _timeProvider);
         try
         {
@@ -438,12 +441,25 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
                 if (idle >= VideoIdleLimit)
                 {
                     await StopSpecificAsync(active, "decoder-failed", lastFrame).ConfigureAwait(false);
+                    continue;
                 }
                 else if (idle >= VideoCheckInterval && !retired.IsCancellationRequested &&
                     (lastRequest is null || _timeProvider.GetElapsedTime(lastRequest.Value) >= VideoKeyFrameRetryInterval))
                 {
                     lastRequest = _timeProvider.GetTimestamp();
                     active.RequestKeyFrame();
+                }
+
+                // Allow one write at a time. While it is pending only counters change.
+                if (active.SendReceipt is { } send && receiptSend.IsCompleted)
+                {
+                    PhoneWebcamReceipt? sample;
+                    lock (_gate)
+                    {
+                        if (!ReferenceEquals(_active, active)) return;
+                        sample = active.Receipts?.Sample(_timeProvider, active.LastVideoTimestamp);
+                    }
+                    if (sample is not null) receiptSend = send(sample, retired);
                 }
             }
         }
@@ -690,8 +706,9 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         await StopAllAsync("host-stopped").ConfigureAwait(false);
     }
 
-    internal static string StartTranscript(string clientId, string operationId, int width, int height, int fps, bool useMicrophone) =>
-        $"VolturaAir phone-webcam:start:v2:{clientId}:{operationId}:{width}:{height}:{fps}:{useMicrophone.ToString().ToLowerInvariant()}";
+    internal static string StartTranscript(string clientId, string operationId, int width, int height, int fps, bool useMicrophone, bool decodeReceipts = false) =>
+        $"VolturaAir phone-webcam:start:v2:{clientId}:{operationId}:{width}:{height}:{fps}:{useMicrophone.ToString().ToLowerInvariant()}" +
+        (decodeReceipts ? ":decode-receipts" : string.Empty);
     internal static string OfferTranscript(string clientId, string operationId, string offerHash) =>
         $"VolturaAir phone-webcam:offer:v2:{clientId}:{operationId}:{offerHash}";
     internal static string AnswerTranscript(string clientId, string operationId, string offerHash, string answerHash) =>
@@ -706,7 +723,11 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         {
             if (_active is { } active && active.Generation == generation)
             {
-                if (!frame.IsRepeatedRecoveryFrame) active.NoteVideoPublished(_timeProvider.GetTimestamp());
+                if (!frame.IsRepeatedRecoveryFrame)
+                {
+                    active.NoteVideoPublished(_timeProvider.GetTimestamp());
+                    active.Receipts?.NoteFrame(frame.DecodedSize.Width, frame.DecodedSize.Height);
+                }
                 _feature.Publish(frame);
                 return;
             }
@@ -804,6 +825,7 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         internal string ClientId { get; }
         internal string OperationId { get; }
         internal bool UseMicrophone { get; }
+        internal Func<PhoneWebcamReceipt, CancellationToken, Task>? SendReceipt { get; init; }
         internal CancellationToken Lifetime { get; }
         internal long? PreparedTimestamp { get; set; }
         internal string? OfferHash { get; set; }
@@ -871,6 +893,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
             ClientId = pending.ClientId;
             OperationId = pending.OperationId;
             Generation = pending.Generation;
+            SendReceipt = pending.SendReceipt;
+            if (SendReceipt is not null) Receipts = new PhoneWebcamDecodeReceipts();
             _peer = pending.Peer;
             Pipeline = pipeline;
             Pipeline.KeyFrameRequested += OnKeyFrameRequested;
@@ -928,6 +952,8 @@ internal sealed class PhoneWebcamCoordinator : IAsyncDisposable
         internal Task Retirement => _cleanupCompleted.Task;
         internal Task MicrophoneRetirement => _microphoneRetired?.Task ?? Task.CompletedTask;
         internal long LastVideoTimestamp => Volatile.Read(ref _lastVideoTimestamp);
+        internal PhoneWebcamDecodeReceipts? Receipts { get; }
+        internal Func<PhoneWebcamReceipt, CancellationToken, Task>? SendReceipt { get; }
         internal PhoneWebcamVideoPipeline Pipeline { get; }
         internal bool HasMicrophone => _audioPipeline is not null;
         internal string? FailureReason => Volatile.Read(ref _failureReason);

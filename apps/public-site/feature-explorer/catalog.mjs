@@ -1,6 +1,6 @@
 export const SOURCE = {
-  sha: "ff55ff58c53aa0d414c2b445d7ca236229e033f0",
-  date: "20 December 2026",
+  sha: "becf45d36cbe114c4232350dc378bcf04d768767",
+  date: "26 December 2026",
   base: "https://github.com/voltura/voltura-air",
 };
 export const devices = {
@@ -71,11 +71,11 @@ export const modes = {
     icon: "cloud",
     subtitle: "Different or restricted networks",
     description:
-      "Both devices connect outward through Voltura. Use it across networks or where inbound PC connections are blocked. Internet is required throughout.",
-    route: "Encrypted connection through Voltura’s relay",
+      "Both devices connect outward over the internet. Encrypted commands stay on Voltura Cloud Relay. Compatible devices can send video and transfers directly if you opt in.",
+    route: "Encrypted commands through Voltura Cloud Relay",
     setup:
       "On the PC, open Connection → Cloud relay through Voltura, then Save and restart. Open Connect and use the new QR or Copy link.",
-    note: "Relay does not automatically fall back to Direct. Media shares a service-wide monthly allowance; this is not a personal data allocation.",
+    note: "Only the official Voltura service supports Preferences → Developer tools → Direct media in Cloud Relay. This experiment is off by default. A direct connection can reveal network addresses to the paired device. TURN remains a fallback when permitted.",
   },
 };
 export const goals = [
@@ -128,7 +128,7 @@ export const features = [
     id: "screen",
     demoStart: 0,
     keywords:
-      "movie, watch PC, stream video, screen mirroring, remote desktop, remote PC screen, PC audio, Cloud Relay, away from home, check progress",
+      "movie, watch PC, stream video, screen mirroring, remote desktop, remote PC screen, PC audio, Cloud Relay, away from home, check progress, direct media, TURN video",
     title: "View PC screen",
     icon: "monitor-play",
     goals: ["screen", "control"],
@@ -143,6 +143,7 @@ export const features = [
       "In fullscreen, use Enter, Copy or Paste on the PC. Copy and Paste use the Windows clipboard.",
       "On touch devices, move the pointer with one finger. Pinch and pan locally up to 10×, or switch two fingers to PC scrolling.",
       "Turn on Sound to hear PC system audio. Every new connection starts muted.",
+      "With Cloud Relay, look for Direct video or TURN video to see the confirmed path. Checking video route means the path is still unknown.",
     ],
     limits: [
       "One viewing device and one display at a time. The Windows PC must be awake and signed in.",
@@ -402,7 +403,7 @@ export const features = [
     id: "webcam",
     demoStart: 18,
     keywords:
-      "phone as webcam, phone as a webcam, video calls, camera for PC, virtual camera, video conferencing",
+      "phone as webcam, phone as a webcam, video calls, camera for PC, virtual camera, video conferencing, framing grid, 720p, 1080p",
     title: "Use phone as webcam",
     icon: "camera",
     goals: ["camera"],
@@ -414,17 +415,18 @@ export const features = [
     extra:
       "Install the optional Phone Webcam component on Windows. Installed apps → Voltura Air → Modify lets you add or repair it and may ask for administrator approval.",
     capabilities: [
-      "Choose an available camera before starting, and switch while streaming.",
-      "Select Voltura Air Webcam as the camera in a Windows app.",
-      "Optional phone microphone audio is a separate setup; it starts off.",
+      "Frame your shot in a private preview. The optional grid stays on the phone.",
+      "Choose Auto up to 1080p or a 720p cap. Auto can lower resolution if delivery slows and try higher quality once it recovers.",
+      "Switch cameras during a call. Air checks for moving frames first and keeps your microphone mute setting.",
+      "Compare Capture and Encoded on the phone with Received from Windows. Last received marks a stalled picture.",
     ],
     limits: [
-      "Keep the controller page visible: hiding it immediately releases the camera.",
-      "One selected camera session. Video requests up to 1080p at 30 fps; actual quality depends on the camera and connection.",
+      "Keep the page visible. Hiding it releases the camera. Microphone audio is optional and starts off.",
+      "Quality depends on your phone and connection. Received needs a compatible PC and describes what Windows decoded. Check the picture in your meeting app too.",
     ],
     steps: [
       "On the PC, check Phone webcam reports that the component is ready.",
-      "Open Menu → Phone webcam. Choose Allow camera access, select a camera and tap Start.",
+      "Open Menu → Phone webcam. Choose Allow camera access, select a camera and tap Preview to check the picture privately. Tap Start to send video, with or without a preview.",
       "In the Windows app, select Voltura Air Webcam as the camera. Tap Stop on your phone when finished.",
     ],
     source: "phone-webcam",
@@ -551,6 +553,7 @@ export const features = [
       "Center a window and tap it to focus, or use Close. Use Open app for approved shortcuts.",
     ],
     source: "apps",
+    media: true,
   },
   {
     id: "presentation",
@@ -753,7 +756,7 @@ export const features = [
     ],
     steps: [
       "On the controller, open Menu → Diagnostics if permitted. The Show me tour in the introduction explains where to find tools.",
-      "On the PC, open Connection → How connections work → Play flow to see the route. Use Diagnostics for connection details.",
+      "On the PC, open Connection → How connections work → Play flow for examples. Check the live video path in View PC screen or Phone Webcam when available.",
     ],
     source: "diagnostics",
   },

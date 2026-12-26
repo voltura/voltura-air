@@ -40,6 +40,7 @@ performs startup, rollback, and shutdown.
 | Framing, socket registration, serialized sends                                                                                  | `WebSocketTransport`                                                                                                                                                                           |
 | Portable relay rooms, bounds, and provider contracts                                                                            | `services/relay/src/core`                                                                                                                                                                      |
 | Cloudflare and standalone relay adapters                                                                                        | `services/relay/src/cloudflare` and `services/relay/src/standalone`                                                                                                                            |
+| Cloud media policy, ICE, credential lifetime and route evidence                                                                  | Host `CloudMedia`, `CloudIceTransport`, `CloudTurnLease` and `LateRelayCandidate`, mobile `foundation/webrtc` and `foundation/diagnostics/mediaDiagnostics.ts`                                    |
 | Screen-view tickets, single-viewer arbitration, encrypted records, and capture lifecycle                                        | `ScreenViewCoordinator`, `ScreenViewCrypto`, and `DxgiScreenViewCaptureSource`                                                                                                                 |
 | Opaque open-window discovery, action revalidation, and short-lived static previews                                              | `AppsCommandHandler`, `WindowsAppsWindowAdapter`, `AppsPreviewSessionCoordinator`, `AppsWindowPreviewCapture`, and mobile `features/apps`                                                      |
 | Phone-webcam producer arbitration, video/audio receive pipelines, explicit local audio monitor, frame pipe, and virtual devices | `PhoneWebcamCoordinator`, `PhoneWebcamVideoPipeline`, `PhoneWebcamAudioPipeline`, `PhoneWebcamAudioMonitor`, `PhoneWebcamAudioTarget`, `PhoneWebcamFeature`, and `Features/PhoneWebcam/Native` |
@@ -162,6 +163,29 @@ bounded and independent from media, TURN/usage work, persistence, logging, and
 UI. Slow consumers close instead of building lag; screen media may degrade or
 stop while commands remain responsive. Status UI reads one immutable snapshot.
 
+On the official Relay, **Direct media in Cloud Relay** is an opt-in Windows
+setting. `HostStatusPayloadFactory` advertises support and the browser
+negotiates on the authenticated socket. `RelayVirtualWebSocket` owns that
+decision for the connection. `CloudMedia.Select` combines it with each
+authorized grant. `CloudMedia.BindOffer` includes the chosen policy in the
+signed offer. An absent grant cannot imply LAN or direct access. This
+applies to Screen View, Phone Webcam, Apps previews, files and screenshots,
+and Terminal. Custom endpoints and older clients retain their original
+policy. Standard Local and Enhanced Direct retain their existing ICE rules.
+The [connection guide](network-and-host-selection.md#media-paths-in-cloud-relay)
+describes the address disclosure and the separate command and media paths.
+
+`foundation/webrtc/cloudMedia.ts` owns the browser policy, ICE configuration,
+selected-pair classification and credential timing. It accepts a direct
+result only when both sides of a successful selected pair are recognized
+non-relay candidates. A relay at either end means TURN. Ambiguous or missing
+evidence stays unknown. `foundation/diagnostics/mediaDiagnostics.ts` keeps
+per-tool page-lifetime counts, first delivery timing, route durations and
+bounded failure categories. Video features reuse their quality samples.
+Each active data channel owns its polling and abort signal. These local
+diagnostics carry no addresses, raw signaling, device identity or media and
+do not create usage telemetry.
+
 Screen viewing is navigation/capability wiring in the initial PWA bundle. Its
 workspace, WebRTC video renderer, event parser, host-identity verification, and
 diagnostics stay in the Screen dynamic chunk and load only when the tool opens.
@@ -176,6 +200,13 @@ accepts Brotli or gzip. The entry document and pairing routes remain uncached.
 Each host resolves its web root and build ID once at startup. Status updates
 read one immutable pairing record per device, resolve preferences outside the
 pairing lock and send independently through each connection's send gate.
+`foundation/pwa/usePwaLifecycle.ts` owns guarded refresh. Hosted controllers
+read their own same-origin build identifier while paired, visible and idle.
+`hostedBuild.ts` cancels pending reads when checks stop. Feature-owned
+`refreshActivity.ts` holds defer refresh during streaming, recording,
+transfers, Terminal and unsaved edits, including work outside the visible
+tool. Local controllers continue to use their host's build identifier.
+
 The JSON control socket owns discovery, signed offer/answer signaling,
 source-switch, stop, and optional direct-pointer commands. Mobile allows one source switch at a time; an unconfirmed switch stops local viewing after ten seconds so an unknown display is not left active. Direct mouse mode is
 browser-local; `ScreenViewCoordinator` authorizes the active viewer/display,
@@ -183,7 +214,10 @@ maps normalized positions inside the selected monitor's Windows desktop bounds
 and then across the virtual desktop, and owns held-button cleanup. The existing input dispatcher and
 `SendInputInjector` perform guarded atomic absolute position/action batches.
 Mobile drops queued pointer movement and scrolling when the authenticated control
-session changes.
+session changes. `screenDelivery.ts` observes the first presented picture
+once per active stream, with a decoded-frame fallback. It records subsequent
+progress separately. An unchanged desktop may remain visible indefinitely.
+
 Screen media uses H.264 and Opus RTP tracks on one sending peer. For Relay
 credential renewal, the existing coordinator and mobile workspace prepare one
 bounded replacement through signed start/answer messages. The active session ID,
@@ -248,9 +282,25 @@ Phone webcam follows the same lazy mobile feature boundary and authenticated
 connection owner, with media direction reversed. The phone selects and sends one
 H.264 camera track; `PhoneWebcamCoordinator` owns the single pending or active
 producer, signed offer/answer expiry, permission and pairing revocation, Relay
-credential reuse, and terminal cleanup. The phone polls one source of outbound
+credential renewal, and terminal cleanup. The phone polls one source of outbound
 statistics at a time. If the browser rejects track selection it tries the video
 sender on the next tick, returning to the peer if the sender also fails.
+`cameraFrames.ts` stages a muted replacement and checks dimensions, available
+identity and advancing frames before the sender changes. The workspace owns
+the capture deadline, cancellation, optional private preview and phone-only
+grid. `webcamQuality.ts` uses sustained encoder and receiver evidence to step
+down, cool down and probe recovery within the 1080p Auto ceiling. A 720p cap
+can be selected instead. This leaves microphone state and the independent
+packet-loss rate controller intact.
+
+Compatible paired sessions can negotiate Windows decode feedback.
+`PhoneWebcamDecodeReceipts` counts new published pictures and their visible
+dimensions. The existing session watchdog samples cadence and stalls. It
+coalesces sends outside the decoder and discards stale work on retirement.
+`useWebcamFeedback.ts` keeps capture, encoding and Windows reception separate.
+The fixed virtual-camera canvas and any meeting application's camera choice
+are independent of those observations.
+
 The H.264 RTP receiver ignores recent
 duplicates and late packets and can reorder one adjacent pair of NAL fragments.
 After loss it drops the incomplete picture and resumes at the next known frame
@@ -356,7 +406,7 @@ still owns a delayed storage open or commit and removes only that recording's
 partial after the active filesystem operation settles. The shared owner sweep
 covers partials left behind when the browser exits or cleanup fails.
 
-`TerminalCoordinator` owns the single host-wide terminal lifecycle, paired-device ownership, signed setup/re-attachment, exact acknowledged output buffer, reconnect deadline, and permission/revocation response. `ConPtyTerminalProcessFactory` creates Windows PowerShell suspended, attaches it to ConPTY and a kill-on-close Job Object, then resumes it; failure before ownership transfer terminates the suspended process. `TerminalWebRtcPeer` owns the dedicated `voltura-terminal` DataChannel and direct or relay-only ICE. Bounded queues and pipe backpressure isolate terminal traffic from `WebSocketSessionHandler`. The mobile `features/terminal` chunk owns xterm.js, the peer, rendered-offset acknowledgement, mobile keys, resize, and in-memory-only terminal state; App keeps that chunk mounted after first entry so ordinary in-app navigation does not stop the session.
+`TerminalCoordinator` owns the single host-wide terminal lifecycle, paired-device ownership, signed setup and reattachment, acknowledged output buffer, reconnect deadline and permission checks. `ConPtyTerminalProcessFactory` creates Windows PowerShell suspended, attaches it to ConPTY and a kill-on-close Job Object, then resumes it. Failure before ownership transfer terminates the suspended process. `TerminalWebRtcPeer` owns the dedicated `voltura-terminal` DataChannel and negotiated ICE path. Bounded queues and pipe backpressure isolate Terminal traffic from `WebSocketSessionHandler`. The mobile `features/terminal` chunk owns xterm.js, the peer, rendered-offset acknowledgement, mobile keys, resize and in-memory terminal state. App keeps that chunk mounted after first entry so ordinary navigation and credential renewal preserve the shell.
 
 Terminal output keeps a next-unsent list cursor under the session gate and coalesces data and capacity notifications to one pending wakeup each. Attach resets the cursor to the first retained chunk.
 
@@ -476,23 +526,38 @@ transform and enters bounded capture recovery on the existing peer.
 Optional low-latency and
 peak-constrained rate controls preserve existing budgets and driver fallback.
 A bundled libdatachannel peer sends
-the Annex-B access units as H.264 RTP and owns DTLS-SRTP, direct or relay-only ICE,
+the Annex-B access units as H.264 RTP and owns DTLS-SRTP, negotiated ICE,
 sender reports, NACK retransmission, and keyframe requests. The controller sends
 bounded aggregate receiver-health counters over the authenticated command path.
-Relay sessions receive short-lived TURN credentials through the
-authenticated routing identity. The Windows peer keeps libjuice as the ICE/TURN
-owner and supplies it a loopback-only TURN endpoint. A host-owned bounded bridge
+Relay sessions request grants through the authenticated routing identity.
+`CloudIceTransport` owns discovery per peer. For permitted TURN, the Windows
+peer keeps libjuice as the ICE/TURN owner and supplies it a loopback-only
+TURN endpoint. A host-owned bounded bridge
 connects that endpoint to the issued `turns` service with certificate-validated
 TLS/TCP, translates only RFC 8656 datagram/stream framing, accepts one loopback
 owner, and ends with the peer. Each direction owns one 64 KiB scratch buffer;
-its socket write completes before that buffer is reused. Direct sessions create
-no bridge or TURN service.
-For Screen View Relay sessions with support on both ends, the browser signs
-its answer when the local SDP contains a relay candidate and signs subsequent
-candidate updates separately. The coordinator binds a bounded update window to
-the exact peer and its authenticated command socket. libdatachannel adds each
-accepted update to the existing libjuice ICE transport. Direct and legacy
-Relay sessions use the shared one-shot gathering helper. The capture loop
+its socket write completes before that buffer is reused. LAN and direct-only
+cloud peers create no TURN bridge.
+
+Parallel cloud peers gather authorized TURN and direct candidates together.
+A usable offer need not wait for every route. `LateRelayCandidate` can add
+one delayed TURN candidate after an authenticated answer, bound to the exact
+offer, client, media section and ICE generation within a ten-second window.
+The browser's `hostRelayCandidate.ts` verifies the host signature and retires
+its listener on completion, cancellation or expiry. Screen View and Apps also
+support separately signed browser candidate updates scoped to their peer and
+command socket. Browser address masking remains enabled. Unsupported
+candidates stay local. Legacy peers retain their existing answer format.
+
+Cloud quality ceilings apply regardless of the path. On parallel peers
+`CloudTurnLease` retires unused TURN bridges at expiry and checks the native
+selected pair independently of the browser. Confirmed direct video or Terminal
+can continue. Unknown or relayed paths require renewal or stop. File transfers
+with TURN credentials retain their transfer deadline. Fresh TURN use requires
+a new grant. The [relay service](relay-deployment.md#voltura-operated-service)
+owns provider timeouts, shared usage thresholds and direct-only decisions.
+
+The capture loop
 disposes the previous encoder and duplication session after each
 source switch or capture stop. The new source begins with a keyframe. Frame-rate
 changes reset encoder pacing and retain GPU conversion resources when the

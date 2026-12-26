@@ -16,7 +16,8 @@ internal sealed class RelayIceCandidateUpdates(
     string iceUfrag,
     HashSet<string> candidates,
     WebSocket owner,
-    DateTimeOffset expiresAt)
+    DateTimeOffset expiresAt,
+    CloudMediaMode mode)
 {
     private const int MaximumCandidates = 24;
     internal const string BundleMid = "0";
@@ -33,37 +34,47 @@ internal sealed class RelayIceCandidateUpdates(
     public bool IsOwnedBy(WebSocket? socket) => ReferenceEquals(owner, socket);
 
     public static RelayIceCandidateUpdates? FromAnswer(
-        IScreenViewWebRtcPeer peer, string operationId, string offerHash, string answerHash, string sdp, WebSocket owner, DateTimeOffset now)
+        IScreenViewWebRtcPeer peer, string operationId, string offerHash, string answerHash, string sdp, WebSocket owner, DateTimeOffset now,
+        CloudMediaMode mode = CloudMediaMode.Relay)
     {
         string[] lines = sdp.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         string? bundle = lines.FirstOrDefault(line => line.StartsWith("a=group:BUNDLE ", StringComparison.Ordinal));
         if (bundle?.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [_, BundleMid, ..]) return null;
 
         return FromDescription(peer.TryAddRemoteCandidate, () => peer.TransportStopped,
-            BundleMid, lines, operationId, offerHash, answerHash, owner, now);
+            BundleMid, lines, operationId, offerHash, answerHash, owner, now, mode);
     }
 
     internal static RelayIceCandidateUpdates? FromDescription(
         Func<string, string, bool> addRemoteCandidate, Func<bool> transportStopped, string mid,
-        string[] lines, string operationId, string offerHash, string answerHash, WebSocket owner, DateTimeOffset now)
+        string[] lines, string operationId, string offerHash, string answerHash, WebSocket owner, DateTimeOffset now,
+        CloudMediaMode mode = CloudMediaMode.Relay)
+    {
+        return ReadInitial(lines, mode, out string ufrag, out var initial)
+            ? new(addRemoteCandidate, transportStopped, mid, operationId, offerHash, answerHash,
+                ufrag, initial, owner, now.AddSeconds(10), mode)
+            : null;
+    }
+
+    internal static bool ReadInitial(string[] lines, CloudMediaMode mode, out string ufrag, out HashSet<string> initial)
     {
         const string UfragPrefix = "a=ice-ufrag:";
         string[] ufrags = [.. lines.Where(line => line.StartsWith(UfragPrefix, StringComparison.Ordinal))
             .Select(line => line[UfragPrefix.Length..]).Distinct(StringComparer.Ordinal)];
-        if (ufrags is not [var ufrag] || ufrag.Length == 0) return null;
+        initial = new(StringComparer.Ordinal);
+        ufrag = ufrags.Length == 1 ? ufrags[0] : "";
+        if (ufrag.Length == 0 || ufrag.Length > 256) return false;
 
-        var initial = new HashSet<string>(StringComparer.Ordinal);
         foreach (string line in lines)
         {
             if (!line.StartsWith("a=candidate:", StringComparison.OrdinalIgnoreCase)) continue;
             string value = line[2..];
-            if (!IsRelayCandidate(value, ufrag)) return null;
+            if (!IsAllowedCandidate(value, ufrag, mode)) return false;
             initial.Add(value);
         }
-        return initial.Count is > 0 and <= MaximumCandidates
-            ? new(addRemoteCandidate, transportStopped, mid, operationId, offerHash, answerHash,
-                ufrag, initial, owner, now.AddSeconds(10))
-            : null;
+        // A privacy-masked browser may initiate checks from its own local
+        // address without ever exposing that address in its signed SDP.
+        return initial.Count <= MaximumCandidates && (initial.Count > 0 || mode != CloudMediaMode.Relay);
     }
 
     public bool AcceptsCandidate(string candidate, string candidateMid)
@@ -72,7 +83,7 @@ internal sealed class RelayIceCandidateUpdates(
         {
             if (_retired || candidates.Count >= MaximumCandidates || candidates.Contains(candidate)) return false;
         }
-        return string.Equals(candidateMid, mid, StringComparison.Ordinal) && IsRelayCandidate(candidate, iceUfrag);
+        return string.Equals(candidateMid, mid, StringComparison.Ordinal) && IsAllowedCandidate(candidate, iceUfrag, mode);
     }
 
     public bool TryQueue(string candidate)
@@ -123,7 +134,7 @@ internal sealed class RelayIceCandidateUpdates(
         Retire();
     }
 
-    private static bool IsRelayCandidate(string candidate, string iceUfrag)
+    internal static bool IsAllowedCandidate(string candidate, string iceUfrag, CloudMediaMode mode)
     {
         const string Prefix = "candidate:";
         if (candidate.Length is < 1 or > 1024 || !candidate.StartsWith(Prefix, StringComparison.Ordinal) ||
@@ -134,10 +145,13 @@ internal sealed class RelayIceCandidateUpdates(
             !uint.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
             !IsLiteralAddress(fields[4]) ||
             !ushort.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) || port == 0 ||
-            fields[6] != "typ" || fields[7] != "relay") return false;
+            fields[6] != "typ") return false;
+        if (fields[7] == "relay" ? mode == CloudMediaMode.Direct :
+            mode == CloudMediaMode.Relay || fields[7] is not ("host" or "srflx" or "prflx")) return false;
         for (int index = 8; index < fields.Length; index += 2)
         {
             if (fields[index] == "ufrag" && fields[index + 1] != iceUfrag) return false;
+            if (fields[index] == "raddr" && !IsLiteralAddress(fields[index + 1])) return false;
         }
         return true;
     }

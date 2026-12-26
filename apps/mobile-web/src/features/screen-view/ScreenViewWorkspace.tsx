@@ -1,3 +1,20 @@
+import { expectHostRelay } from "../../foundation/webrtc/hostRelayCandidate";
+import {
+  credentialDeadline as mediaCredentialDeadline,
+  guardTurnExpiry,
+  iceConfiguration,
+  offerPolicy,
+  selectedMediaPath,
+  type CloudPolicy,
+  type MediaPath,
+} from "../../foundation/webrtc/cloudMedia";
+import { mediaAnswer } from "../../foundation/webrtc/relayIceCandidates";
+import { mediaDiagnostics } from "../../foundation/diagnostics/mediaDiagnostics";
+import {
+  networkPressure,
+  observeScreenPictures,
+  prepareReplacementPicture,
+} from "./screenDelivery";
 import {
   useEffect,
   useEffectEvent,
@@ -111,6 +128,7 @@ interface Props {
 
 interface PendingOffer {
   operationId: string;
+  turnOnly?: boolean;
   displayId: string;
   requestedAt: number;
   renewalOf?: string;
@@ -127,6 +145,7 @@ interface RelayRecovery {
 }
 
 const disconnectedRecoveryMs = 8_000;
+const diagnostics = mediaDiagnostics("Screen View");
 const directStartResponseTimeoutMs = 15_000;
 const relayStartResponseTimeoutMs = 25_000;
 const peerSetupTimeoutMs = 30_000;
@@ -205,6 +224,11 @@ export default function ScreenViewWorkspace({
   const cursorUrlRef = useRef<string | null>(null);
   const cursorFrameRef = useRef<number | undefined>(undefined);
   const hasVisualFrameRef = useRef(false);
+  const decodedRef = useRef<ReturnType<typeof observeScreenPictures> | null>(null);
+  const pathRef = useRef<{ policy: CloudPolicy; path: MediaPath; at: number } | null>(null);
+  const [mediaPath, setMediaPath] = useState<MediaPath | null>(null);
+  const fallbackAfterRef = useRef(0);
+  const downgradeRef = useRef<(() => void) | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const peerSetupRef = useRef<AbortController | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -770,7 +794,7 @@ export default function ScreenViewWorkspace({
     setSelected(displayId);
   }
 
-  function start(displayId = selectedDisplayRef.current, renewalOf?: string) {
+  function start(displayId = selectedDisplayRef.current, renewalOf?: string, turnOnly = false) {
     if (
       !displayId ||
       state !== "paired" ||
@@ -790,7 +814,7 @@ export default function ScreenViewWorkspace({
     }
     const operationId = createLocalId();
     traceScreenView(renewalOf ? "renewal_requested" : "start_requested");
-    const transcript = `VolturaAir screen-view:start:v2:${clientId}:${operationId}:${displayId}${renewalOf ? `:renew:${renewalOf}` : ""}`;
+    const transcript = `VolturaAir screen-view:start:v2:${clientId}:${operationId}:${displayId}${renewalOf ? `:renew:${renewalOf}` : ""}${turnOnly ? ":turn-only" : ""}`;
     const signature = signClientPayload(clientId, activePc.id, transcript);
     if (!signature) {
       setStatus("The reconnect key is unavailable. Pair this device again.");
@@ -800,7 +824,17 @@ export default function ScreenViewWorkspace({
     if (!renewalOf && !relayRecoveryRef.current) {
       fallbackFromOperationRef.current = null;
     }
-    pendingOfferRef.current = createPendingOffer(operationId, displayId, renewalOf);
+    pendingOfferRef.current = {
+      ...createPendingOffer(operationId, displayId, renewalOf),
+      turnOnly,
+    };
+    diagnostics.begin(
+      relayRecoveryRef.current || fallbackFromOperationRef.current
+        ? "retry"
+        : renewalOf
+          ? "renewal"
+          : "start",
+    );
     if (renewalOf) {
       renewalRef.current = { operationId, peer: null };
     } else {
@@ -813,6 +847,7 @@ export default function ScreenViewWorkspace({
       displayId,
       clientSignature: signature,
       ...(renewalOf ? { renewalOf } : {}),
+      ...(turnOnly ? { turnOnly: true as const } : {}),
     });
     if (sent === false) {
       if (renewalOf) {
@@ -830,6 +865,7 @@ export default function ScreenViewWorkspace({
           return;
         }
         pendingOfferRef.current = null;
+        diagnostics.failed("setup");
         if (renewalOf) {
           failRenewal(
             "The PC did not respond while reconnecting Screen View. Ending the previous session...",
@@ -1033,6 +1069,7 @@ export default function ScreenViewWorkspace({
       pending.renewalOf !== undefined &&
       relayRecoveryRef.current?.operationId === pending.renewalOf;
     const failStart = (text: string) => {
+      diagnostics.failed("setup");
       if (renewing) {
         failRenewal(text);
       } else {
@@ -1060,6 +1097,15 @@ export default function ScreenViewWorkspace({
       !message.hostSignature ||
       !activePc.hostIdentityPublicKey
     ) {
+      if (!message.succeeded) {
+        diagnostics.failed(
+          message.code === "permission-denied"
+            ? "authorization"
+            : message.code === "turn-unavailable"
+              ? "provider"
+              : "setup",
+        );
+      }
       if (!message.succeeded && recovering && message.code === "renewal-unavailable") {
         const recovery = relayRecoveryRef.current;
         abandonRenewal();
@@ -1122,9 +1168,14 @@ export default function ScreenViewWorkspace({
     }
 
     const relayMode = activePc.transportMode === "relay";
+    const policy = offerPolicy(offerSdp);
     const supportsRelayTrickle =
       relayMode && capability.relayTrickle === true && hasScreenViewRelayIceBundle(offerSdp);
-    if (relayMode && (!message.iceServers || message.iceServers.length === 0)) {
+    if (
+      !policy ||
+      (pending.turnOnly && policy !== "relay") ||
+      (relayMode && policy !== "direct" && !message.iceServers?.length)
+    ) {
       failStart(
         "TURN credentials were unavailable. Canceling the PC capture; commands remain connected.",
       );
@@ -1135,8 +1186,7 @@ export default function ScreenViewWorkspace({
     try {
       stream = new MediaStream();
       peer = new RTCPeerConnection({
-        iceServers: message.iceServers ?? [],
-        iceTransportPolicy: relayMode ? "relay" : "all",
+        ...iceConfiguration(relayMode, policy, message.iceServers),
         bundlePolicy: "max-bundle",
         rtcpMuxPolicy: "require",
       });
@@ -1156,6 +1206,27 @@ export default function ScreenViewWorkspace({
     let relayCandidateCount = 0;
     let lastIceErrorCode: number | null = null;
     const setup = new AbortController();
+    const watchDelivery = (video: HTMLVideoElement) => {
+      decodedRef.current = observeScreenPictures(
+        video,
+        stream,
+        setup.signal,
+        (kind) => {
+          if (peerRef.current !== peer || !isCurrentNegotiation()) {
+            return;
+          }
+          const elapsed = performance.now() - pending.requestedAt;
+          diagnostics.picture(elapsed);
+          traceScreenView("first_frame_rendered", kind + " " + Math.round(elapsed) + " ms");
+          markVideoReady(video);
+        },
+        () => {
+          if (peerRef.current === peer && isCurrentNegotiation()) {
+            diagnostics.progressing(performance.now() - pending.requestedAt);
+          }
+        },
+      );
+    };
     let events: RTCDataChannel | null = null;
     let pendingMedia: PendingScreenMedia = { cursor: null, audio: null };
     if (renewing) {
@@ -1170,15 +1241,17 @@ export default function ScreenViewWorkspace({
     } else {
       peerRef.current = peer;
       peerSetupRef.current = setup;
-      startQualityMonitor(peer);
+      startQualityMonitor(peer, policy);
       startResponseTimeoutRef.current = window.setTimeout(() => {
         if (isCurrentNegotiation()) {
           failStart("The encrypted screen connection timed out. Canceling the PC capture...");
         }
       }, peerSetupTimeoutMs);
     }
+    let waitForPicture = renewing && (pending.turnOnly === true || policy !== "relay");
     const promoteRenewal = () => {
       if (
+        waitForPicture ||
         renewalRef.current?.peer !== peer ||
         peer.connectionState !== "connected" ||
         !stream.getVideoTracks().some((track) => track.readyState !== "ended" && !track.muted)
@@ -1202,11 +1275,12 @@ export default function ScreenViewWorkspace({
       }
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        watchDelivery(videoRef.current);
       }
       retiredEvents?.close();
       retiredSetup?.abort();
       retired?.close();
-      startQualityMonitor(peer);
+      startQualityMonitor(peer, policy);
       scheduleCredentialRenewal(message, pending.requestedAt);
       setAudioTrackReady(hasLiveTrack(stream, "audio"));
       if (pendingMedia.cursor) {
@@ -1314,6 +1388,7 @@ export default function ScreenViewWorkspace({
       // Reassigning even the same stream reloads the player and aborts pending play().
       if (videoRef.current.srcObject !== stream) {
         videoRef.current.srcObject = stream;
+        watchDelivery(videoRef.current);
       }
       if (track.kind === "video") {
         void playVideo();
@@ -1340,6 +1415,12 @@ export default function ScreenViewWorkspace({
         eventsRef.current = channel;
       }
       channel.binaryType = "arraybuffer";
+      if (waitForPicture) {
+        prepareReplacementPicture(peer, stream, channel, setup.signal, () => {
+          waitForPicture = false;
+          promoteRenewal();
+        });
+      }
       channel.addEventListener("message", (messageEvent) => {
         if (!isCurrentNegotiation()) {
           return;
@@ -1358,6 +1439,11 @@ export default function ScreenViewWorkspace({
       traceScreenView("connection_state", peer.connectionState);
       if (peerRef.current === peer) {
         if (peer.connectionState === "disconnected") {
+          if (pathRef.current) {
+            pathRef.current.path = "unknown";
+            setMediaPath("unknown");
+          }
+          diagnostics.stop(performance.now());
           qualitySampleRef.current = null;
           setQualityText("");
           trackDisconnectedPeer(peer);
@@ -1422,8 +1508,15 @@ export default function ScreenViewWorkspace({
         setup.signal,
         supportsRelayTrickle
           ? () => {
-              const sdp = peer.localDescription?.sdp ?? "";
-              if (!hasOnlyRelayCandidates(sdp) || !canTrickleScreenViewRelayAnswer(sdp)) {
+              const local = peer.localDescription?.sdp;
+              if (!local) {
+                return false;
+              }
+              const sdp = mediaAnswer(local, policy);
+              if (
+                (policy === "relay" && !hasOnlyRelayCandidates(sdp)) ||
+                !canTrickleScreenViewRelayAnswer(sdp, policy)
+              ) {
                 return false;
               }
               firstRelayAnswerSdp = sdp;
@@ -1440,7 +1533,7 @@ export default function ScreenViewWorkspace({
       );
       const earlyAnswerSdp =
         peer.iceGatheringState !== "complete" ? firstRelayAnswerSdp : undefined;
-      const answerSdp = earlyAnswerSdp ?? peer.localDescription?.sdp;
+      const answerSdp = earlyAnswerSdp ?? mediaAnswer(peer.localDescription?.sdp ?? "", policy);
       if (
         !answerSdp ||
         answerSdp.length > 32 * 1024 ||
@@ -1448,7 +1541,7 @@ export default function ScreenViewWorkspace({
       ) {
         throw new Error("Invalid WebRTC answer.");
       }
-      if (relayMode && !hasOnlyRelayCandidates(answerSdp)) {
+      if (relayMode && policy === "relay" && !hasOnlyRelayCandidates(answerSdp)) {
         throw new Error("The WebRTC answer did not contain relay-only candidates.");
       }
       const relayTrickle = earlyAnswerSdp !== undefined;
@@ -1459,6 +1552,15 @@ export default function ScreenViewWorkspace({
         throw new Error("The reconnect key is unavailable.");
       }
       pendingAnswerRef.current = message.operationId;
+      expectHostRelay(
+        policy,
+        offerSdp,
+        offerHash,
+        clientId,
+        activePc.hostIdentityPublicKey,
+        peer,
+        setup.signal,
+      );
       const sent = send({
         type: "screen.view.answer",
         operationId: message.operationId,
@@ -1471,24 +1573,30 @@ export default function ScreenViewWorkspace({
         return;
       }
       if (relayTrickle) {
-        sendScreenViewRelayCandidates(peer, answerSdp, setup.signal, (sdpMid, candidate) => {
-          if (!isCurrentNegotiation()) {
-            return false;
-          }
-          const candidateHash = hashScreenSdp(`${sdpMid}\n${candidate}`);
-          const transcript = `VolturaAir screen-view:ice-candidate:v1:${clientId}:${message.operationId}:${offerHash}:${answerHash}:${candidateHash}`;
-          const clientSignature = signClientPayload(clientId, activePc.id, transcript);
-          return (
-            clientSignature !== null &&
-            send({
-              type: "screen.view.ice.candidate",
-              operationId: message.operationId,
-              candidate,
-              sdpMid,
-              clientSignature,
-            }) !== false
-          );
-        });
+        sendScreenViewRelayCandidates(
+          peer,
+          answerSdp,
+          setup.signal,
+          (sdpMid, candidate) => {
+            if (!isCurrentNegotiation()) {
+              return false;
+            }
+            const candidateHash = hashScreenSdp(`${sdpMid}\n${candidate}`);
+            const transcript = `VolturaAir screen-view:ice-candidate:v1:${clientId}:${message.operationId}:${offerHash}:${answerHash}:${candidateHash}`;
+            const clientSignature = signClientPayload(clientId, activePc.id, transcript);
+            return (
+              clientSignature !== null &&
+              send({
+                type: "screen.view.ice.candidate",
+                operationId: message.operationId,
+                candidate,
+                sdpMid,
+                clientSignature,
+              }) !== false
+            );
+          },
+          policy,
+        );
       }
       if (!renewing) {
         scheduleCredentialRenewal(message, pending.requestedAt);
@@ -1534,7 +1642,7 @@ export default function ScreenViewWorkspace({
     }
   }
 
-  function markVideoReady(video: HTMLVideoElement, event: "loadeddata" | "playing") {
+  function markVideoReady(video: HTMLVideoElement) {
     const stream = remoteStreamRef.current;
     if (
       !canReportScreenPlayback(peerRef.current) ||
@@ -1544,7 +1652,6 @@ export default function ScreenViewWorkspace({
     ) {
       return;
     }
-    traceScreenView("first_frame_rendered", event);
     hasVisualFrameRef.current = true;
     setViewing(true);
     setPlaybackBlocked(false);
@@ -1644,6 +1751,10 @@ export default function ScreenViewWorkspace({
       soundOnRef.current = false;
     }
     traceScreenView("stream_closed");
+    diagnostics.stop(performance.now());
+    decodedRef.current = null;
+    pathRef.current = null;
+    setMediaPath(null);
     abandonRenewal();
     setCredentialDeadline(null);
     recording.stop(
@@ -1721,7 +1832,10 @@ export default function ScreenViewWorkspace({
     }
   }
 
-  function startQualityMonitor(peer: RTCPeerConnection) {
+  function startQualityMonitor(peer: RTCPeerConnection, policy: CloudPolicy) {
+    pathRef.current = policy === "relay" ? null : { policy, path: "unknown", at: -Infinity };
+    setMediaPath(policy === "relay" ? null : "unknown");
+    let poorSamples = 0;
     stopQualityMonitorRef.current?.();
     stopQualityMonitorRef.current = null;
     qualitySampleRef.current = null;
@@ -1735,6 +1849,13 @@ export default function ScreenViewWorkspace({
         if (peerRef.current !== peer) {
           return;
         }
+        const path = selectedMediaPath(report);
+        const now = performance.now();
+        diagnostics.sample(path, now);
+        if (policy !== "relay") {
+          pathRef.current = { policy, path, at: now };
+          setMediaPath(path);
+        }
         const result = screenViewQualityFromStats(
           report,
           videoRef.current,
@@ -1743,6 +1864,24 @@ export default function ScreenViewWorkspace({
         );
         if (!result || peerRef.current !== peer) {
           return;
+        }
+        const video = videoRef.current;
+        if (video && result.sample.framesDecoded) {
+          decodedRef.current?.(
+            result.sample.framesDecoded,
+            video.videoWidth || (result.feedback?.width ?? 0),
+            video.videoHeight || (result.feedback?.height ?? 0),
+          );
+        }
+        poorSamples =
+          path === "direct" &&
+          policy === "parallel" &&
+          networkPressure(qualitySampleRef.current, result.sample)
+            ? poorSamples + 1
+            : 0;
+        if (poorSamples >= 3 && now >= fallbackAfterRef.current) {
+          poorSamples = 0;
+          downgradeRef.current?.();
         }
         qualitySampleRef.current = result.sample;
         setQualityText(result.text);
@@ -1807,33 +1946,41 @@ export default function ScreenViewWorkspace({
     }
   }
 
-  const restartExpiredConnection = useEffectEvent(() => {
+  const restartExpiredConnection = useEffectEvent((turnOnly = false) => {
     send({ type: "screen.view.stop", operationId: createLocalId() });
     closeStream();
     setStatus("Renewing secure relay credentials...");
-    renewalRestartRef.current = window.setTimeout(() => start(), 250);
+    renewalRestartRef.current = window.setTimeout(
+      () => start(selectedDisplayRef.current, undefined, turnOnly),
+      250,
+    );
   });
+
+  function confirmedDirect() {
+    const sample = pathRef.current;
+    return (
+      peerRef.current?.connectionState === "connected" &&
+      sample?.path === "direct" &&
+      performance.now() - sample.at < 5_000
+    );
+  }
 
   const renewCredentials = useEffectEvent(() => {
     if (activeOperationRef.current && capability.relayRenewal) {
-      start(selectedDisplayRef.current, activeOperationRef.current);
+      const current = pathRef.current;
+      start(
+        selectedDisplayRef.current,
+        activeOperationRef.current,
+        current?.policy === "parallel" && current.path === "relay",
+      );
     } else {
       restartExpiredConnection();
     }
   });
 
   function scheduleCredentialRenewal(message: ScreenViewStartResultMessage, requestedAt: number) {
-    const expiry = Date.parse(message.turnExpiresAt ?? "");
-    if (!Number.isFinite(expiry)) {
-      setCredentialDeadline(null);
-      return;
-    }
-    const relayLifetime = expiry - Date.parse(message.relayUsageCheckedAt ?? "");
-    // TURN issuance follows the client request, so this estimate can only expire early.
     setCredentialDeadline(
-      relayLifetime > 0 && relayLifetime <= 24 * 60 * 60_000
-        ? requestedAt + relayLifetime
-        : performance.now() + (expiry - Date.now()),
+      mediaCredentialDeadline(requestedAt, message.turnExpiresAt, message.relayUsageCheckedAt),
     );
   }
 
@@ -1842,19 +1989,41 @@ export default function ScreenViewWorkspace({
       return;
     }
     const remaining = credentialDeadline - performance.now();
-    const renewalTimer = window.setTimeout(
-      () => renewCredentials(),
-      Math.max(0, remaining - 60_000),
-    );
+    const peer = peerRef.current;
+    const guard = new AbortController();
+    if (peer && pathRef.current?.policy === "parallel") {
+      guardTurnExpiry(peer, credentialDeadline, guard.signal, () => {
+        if (peerRef.current === peer && !explicitlyStoppedRef.current) {
+          restartExpiredConnection(true);
+        }
+      });
+    }
+    const renewWhenNeeded = () => {
+      if (performance.now() >= credentialDeadline) {
+        return;
+      }
+      if (confirmedDirect()) {
+        credentialRenewalRef.current = window.setTimeout(renewWhenNeeded, 2_000);
+      } else {
+        renewCredentials();
+      }
+    };
+    const renewalTimer = window.setTimeout(renewWhenNeeded, Math.max(0, remaining - 60_000));
     // Keep the existing bounded recovery if preparation fails; never use expired TURN credentials.
     const expiryTimer = window.setTimeout(
-      () => restartExpiredConnection(),
+      () => {
+        if (!confirmedDirect()) {
+          restartExpiredConnection();
+        }
+      },
       Math.max(0, remaining - 5_000),
     );
     credentialRenewalRef.current = renewalTimer;
     renewalRestartRef.current = expiryTimer;
     return () => {
+      guard.abort();
       window.clearTimeout(renewalTimer);
+      window.clearTimeout(credentialRenewalRef.current);
       window.clearTimeout(expiryTimer);
     };
   }, [activePc.transportMode, credentialDeadline]);
@@ -1985,6 +2154,7 @@ export default function ScreenViewWorkspace({
   );
   const resumeRelayRecoveryForConnection = useEffectEvent(resumeRelayRecovery);
   const recoverLostVideo = useEffectEvent(() => {
+    diagnostics.failed("transport");
     if (beginRelayRecovery("Screen video connection was lost. Reconnecting...")) {
       resumeRelayRecovery();
     } else {
@@ -1998,6 +2168,25 @@ export default function ScreenViewWorkspace({
       recoverLostVideoRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    downgradeRef.current = () => {
+      if (
+        !capability.relayRenewal ||
+        !activeOperationRef.current ||
+        renewalRef.current ||
+        recording.presentation.phase === "recording" ||
+        !confirmedDirect()
+      ) {
+        return;
+      }
+      fallbackAfterRef.current = performance.now() + 60_000;
+      start(selectedDisplayRef.current, activeOperationRef.current, true);
+    };
+    return () => {
+      downgradeRef.current = null;
+    };
+  });
 
   useEffect(() => {
     if (!audioNotice) {
@@ -2304,6 +2493,8 @@ export default function ScreenViewWorkspace({
                 if (
                   capability.relayRenewal &&
                   activePc.transportMode === "relay" &&
+                  !confirmedDirect() &&
+                  pathRef.current?.policy !== "direct" &&
                   (credentialDeadline === null ||
                     credentialDeadline - performance.now() <
                       screenViewRecordingMaximumDurationMs + 120_000)
@@ -2369,8 +2560,8 @@ export default function ScreenViewWorkspace({
             muted={!soundOn}
             playsInline
             onResize={scheduleCursorPosition}
-            onLoadedData={(event) => markVideoReady(event.currentTarget, "loadeddata")}
-            onPlaying={(event) => markVideoReady(event.currentTarget, "playing")}
+            onLoadedData={(event) => markVideoReady(event.currentTarget)}
+            onPlaying={(event) => markVideoReady(event.currentTarget)}
           >
             <track kind="captions" label="Live PC audio has no captions" />
           </video>
@@ -2605,6 +2796,16 @@ export default function ScreenViewWorkspace({
         )}
         <div className="screen-view-status-block">
           <p role="status">{status}</p>
+          {mediaPath !== null && (
+            <p className="screen-view-quality">
+              Cloud control ·{" "}
+              {mediaPath === "relay"
+                ? "TURN video"
+                : mediaPath === "direct"
+                  ? "Direct video"
+                  : "Checking video route"}
+            </p>
+          )}
           {audioNotice && <p className="screen-view-audio-notice">{audioNotice}</p>}
           {qualityText && (
             <p className="screen-view-quality" aria-hidden="true">

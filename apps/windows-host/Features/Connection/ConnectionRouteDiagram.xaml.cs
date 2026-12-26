@@ -7,6 +7,8 @@ using WpfUserControl = System.Windows.Controls.UserControl;
 
 namespace VolturaAir.Host.Features.Connection;
 
+internal enum RelayGuideRoute { Cloud, CloudWithDirectMedia, Custom }
+
 public partial class ConnectionRouteDiagram : WpfUserControl
 {
     private static readonly PathGeometry PacketRoute = CreatePacketRoute();
@@ -46,6 +48,10 @@ public partial class ConnectionRouteDiagram : WpfUserControl
 
     internal int ActiveMainRoutePassCount { get; private set; }
 
+    internal int ActiveTurnPassCount { get; private set; }
+
+    internal int ActiveDirectMediaPassCount { get; private set; }
+
     internal double PlayButtonGlowAngle => PlayFlowAction.GlowAngle;
 
     internal bool PlayButtonGlowRunning => PlayFlowAction.AnimationRunning;
@@ -70,13 +76,24 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     internal void ShowRoute(
         ConnectionTransportMode method,
         bool enhancedCapabilitiesEnabled,
-        bool animate)
+        bool animate,
+        RelayGuideRoute relayRoute = RelayGuideRoute.Cloud)
     {
         StopAnimations();
         _method = method;
         _enhancedCapabilitiesEnabled = enhancedCapabilitiesEnabled;
         var usesRelay = method == ConnectionTransportMode.Relay;
         var showsInitialLoad = !usesRelay && enhancedCapabilitiesEnabled;
+        var custom = relayRoute == RelayGuideRoute.Custom;
+        var directMedia = relayRoute == RelayGuideRoute.CloudWithDirectMedia;
+        RelayGuidePanel.Visibility = usesRelay ? Visibility.Visible : Visibility.Collapsed;
+        RelayGuideSubtitle.Text = custom
+            ? "Through your configured relay"
+            : "Always through Voltura Cloud Relay";
+        TurnRoutePanel.Visibility = usesRelay && !custom ? Visibility.Visible : Visibility.Collapsed;
+        TurnRouteTitle.Text = directMedia ? "TURN fallback" : "TURN relay";
+        TurnRouteTrack.StrokeDashArray = directMedia ? [5, 3] : null;
+        DirectMediaPanel.Visibility = usesRelay && directMedia ? Visibility.Visible : Visibility.Collapsed;
 
         EnhancedRouteTogglePanel.Visibility = usesRelay
             ? Visibility.Collapsed
@@ -98,23 +115,28 @@ public partial class ConnectionRouteDiagram : WpfUserControl
             : "1  NORMAL USE — LOCAL ROUTE";
         HomeNetworkIcon.Visibility = usesRelay ? Visibility.Collapsed : Visibility.Visible;
         VolturaCloudIcon.Visibility = usesRelay ? Visibility.Visible : Visibility.Collapsed;
-        MiddleRouteTitle.Text = usesRelay ? "Voltura cloud" : "Home network";
-        MiddleRouteSubtitle.Text = usesRelay ? "Internet" : "Router or network";
+        MiddleRouteTitle.Text = usesRelay ? (custom ? "Custom relay" : "Voltura Cloud") : "Home network";
+        MiddleRouteSubtitle.Text = usesRelay ? "Control" : "Router or network";
         AutomationProperties.SetName(
             MiddleRouteNode,
-            usesRelay ? "Voltura cloud over the Internet" : "Home network or router");
-        AutomationProperties.SetName(
-            this,
-            usesRelay
-                ? "Phone or tablet connects through the Voltura cloud to the PC."
-                : showsInitialLoad
-                    ? "First, the device loads the secure web app from voltura dot se. Then normal communication travels through the home network to the PC."
-                    : "Phone or tablet connects through the home network to the PC.");
+            usesRelay ? $"{MiddleRouteTitle.Text}, encrypted commands" : "Home network or router");
         RouteExplanationText.Text = usesRelay
-            ? "Your device and PC communicate securely through Voltura over the Internet. This works away from home and when a direct local connection is unavailable."
+            ? relayRoute switch
+            {
+                RelayGuideRoute.Custom => "Your paired device and PC exchange encrypted commands through the configured service. Direct media in Cloud Relay is available only with Voltura Cloud.",
+                RelayGuideRoute.CloudWithDirectMedia => "Encrypted commands stay on Cloud Relay. Compatible devices can send media and transfers directly. If a direct connection fails, TURN can carry them when permitted. A direct connection can reveal network addresses to the paired device.",
+                _ => "Encrypted commands travel through Cloud Relay. Media and transfers use TURN when permitted. Direct media is off by default. You can enable it in Developer tools."
+            }
             : showsInitialLoad
                 ? "The Internet is used for the initial secure web-app load. Normal controller communication then stays on your home network."
                 : "Your device and PC communicate directly through the same home network.";
+        AutomationProperties.SetName(
+            this,
+            usesRelay
+                ? RouteExplanationText.Text
+                : showsInitialLoad
+                    ? "First, the device loads the secure web app from voltura dot se. Then normal communication travels through the home network to the PC."
+                    : "Phone or tablet connects through the home network to the PC.");
 
         if (animate)
         {
@@ -122,12 +144,12 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         }
     }
 
-    internal void StartAnimations(bool ignoreReducedMotion = false)
+    internal Storyboard? StartAnimations(bool explicitPlayback = false)
     {
         StopAnimations();
-        if (!IsLoaded || (!ignoreReducedMotion && !PlayFlowAction.AllowsAutomaticMotion()))
+        if (!IsLoaded || (!explicitPlayback && !PlayFlowAction.AllowsAutomaticMotion()))
         {
-            return;
+            return null;
         }
 
         PlayFlowAction.StopAnimation();
@@ -139,21 +161,18 @@ public partial class ConnectionRouteDiagram : WpfUserControl
             AddPacketPass(
                 storyboard,
                 InitialLoadPacket,
-                InitialLoadPacketTransform,
                 InitialLoadTrackGlow,
                 TimeSpan.FromMilliseconds(150),
                 TimeSpan.FromMilliseconds(600));
             AddPacketPass(
                 storyboard,
                 MainRoutePacket,
-                MainRoutePacketTransform,
                 MainRouteTrackGlow,
                 TimeSpan.FromMilliseconds(1500),
                 TimeSpan.FromMilliseconds(850));
             AddPacketPass(
                 storyboard,
                 MainRoutePacket,
-                MainRoutePacketTransform,
                 MainRouteTrackGlow,
                 TimeSpan.FromMilliseconds(3400),
                 TimeSpan.FromMilliseconds(850));
@@ -162,20 +181,25 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         {
             ActiveInitialLoadPassCount = 0;
             ActiveMainRoutePassCount = 2;
-            AddPacketPass(
-                storyboard,
-                MainRoutePacket,
-                MainRoutePacketTransform,
-                MainRouteTrackGlow,
-                TimeSpan.FromMilliseconds(200),
-                TimeSpan.FromMilliseconds(1100));
-            AddPacketPass(
-                storyboard,
-                MainRoutePacket,
-                MainRoutePacketTransform,
-                MainRouteTrackGlow,
-                TimeSpan.FromMilliseconds(2600),
-                TimeSpan.FromMilliseconds(1100));
+            for (int pass = 0; pass < ActiveMainRoutePassCount; ++pass)
+            {
+                var begin = TimeSpan.FromMilliseconds(pass == 0 ? 200 : 2600);
+                var travel = TimeSpan.FromMilliseconds(1100);
+                AddPacketPass(storyboard, MainRoutePacket, MainRouteTrackGlow, begin, travel);
+
+                // Show two possible outcomes, never two simultaneous media streams.
+                // The command packet traverses the cloud on both passes.
+                if (pass == 0 && DirectMediaPanel.Visibility == Visibility.Visible)
+                {
+                    ++ActiveDirectMediaPassCount;
+                    AddPacketPass(storyboard, DirectMediaPacket, null, begin, travel, DirectMediaTrack.Data);
+                }
+                else if (TurnRoutePanel.Visibility == Visibility.Visible)
+                {
+                    ++ActiveTurnPassCount;
+                    AddPacketPass(storyboard, TurnRoutePacket, null, begin, travel, TurnRouteTrack.Data);
+                }
+            }
         }
 
         storyboard.Completed += (_, _) =>
@@ -186,9 +210,10 @@ public partial class ConnectionRouteDiagram : WpfUserControl
             }
         };
         _activeStoryboard = storyboard;
-        _explicitPlayback = ignoreReducedMotion;
+        _explicitPlayback = explicitPlayback;
         AnimationsRunning = true;
         storyboard.Begin(this, HandoffBehavior.SnapshotAndReplace, isControllable: true);
+        return storyboard;
     }
 
     internal void StopAnimations()
@@ -196,12 +221,18 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         _activeStoryboard?.Remove(this);
         _activeStoryboard = null;
         _explicitPlayback = false;
-        InitialLoadPacket.Opacity = 0;
-        MainRoutePacket.Opacity = 0;
-        InitialLoadTrackGlow.Opacity = 0;
-        MainRouteTrackGlow.Opacity = 0;
-        InitialLoadTrackGlow.SetCurrentValue(Canvas.LeftProperty, 95d);
-        MainRouteTrackGlow.SetCurrentValue(Canvas.LeftProperty, 95d);
+        // Remove takes effect on the next clock tick. Restore the XAML values
+        // synchronously so replay cannot inherit the last route's lit packet.
+        InitialLoadPacket.BeginAnimation(OpacityProperty, null);
+        MainRoutePacket.BeginAnimation(OpacityProperty, null);
+        DirectMediaPacket.BeginAnimation(OpacityProperty, null);
+        TurnRoutePacket.BeginAnimation(OpacityProperty, null);
+        InitialLoadTrackGlow.BeginAnimation(OpacityProperty, null);
+        MainRouteTrackGlow.BeginAnimation(OpacityProperty, null);
+        InitialLoadTrackGlow.BeginAnimation(Canvas.LeftProperty, null);
+        MainRouteTrackGlow.BeginAnimation(Canvas.LeftProperty, null);
+        ActiveTurnPassCount = 0;
+        ActiveDirectMediaPassCount = 0;
         ActiveInitialLoadPassCount = 0;
         ActiveMainRoutePassCount = 0;
         AnimationsRunning = false;
@@ -227,31 +258,43 @@ public partial class ConnectionRouteDiagram : WpfUserControl
     }
 
     private void OnPlayFlowClicked(object sender, RoutedEventArgs eventArgs) =>
-        StartAnimations(ignoreReducedMotion: true);
+        StartAnimations(explicitPlayback: true);
 
     private static void AddPacketPass(
         Storyboard storyboard,
         FrameworkElement packet,
-        MatrixTransform transform,
-        FrameworkElement trackGlow,
+        FrameworkElement? trackGlow,
         TimeSpan beginTime,
-        TimeSpan travelTime)
+        TimeSpan travelTime,
+        Geometry? mediaRoute = null)
     {
         var motion = new MatrixAnimationUsingPath
         {
-            PathGeometry = PacketRoute,
+            PathGeometry = mediaRoute is null ? PacketRoute : PathGeometry.CreateFromGeometry(mediaRoute),
             BeginTime = beginTime,
             Duration = new Duration(travelTime),
             AutoReverse = true,
             DoesRotateWithTangent = false,
             FillBehavior = FillBehavior.Stop
         };
-        Storyboard.SetTarget(motion, transform);
+        // Target the element so WPF animates its live transform, even if the XAML
+        // transform is frozen or the storyboard clones its Freezable children.
+        Storyboard.SetTarget(motion, packet);
         Storyboard.SetTargetProperty(
             motion,
-            new PropertyPath(MatrixTransform.MatrixProperty));
+            new PropertyPath("(0).(1)", RenderTransformProperty, MatrixTransform.MatrixProperty));
         storyboard.Children.Add(motion);
 
+        var opacity = new DoubleAnimation(1, 1, new Duration(travelTime + travelTime))
+        {
+            BeginTime = beginTime,
+            FillBehavior = FillBehavior.Stop
+        };
+        Storyboard.SetTarget(opacity, packet);
+        Storyboard.SetTargetProperty(opacity, new PropertyPath(OpacityProperty));
+        storyboard.Children.Add(opacity);
+
+        if (trackGlow is null) return;
         var trackGlowMotion = new DoubleAnimation(95, 455, new Duration(travelTime))
         {
             BeginTime = beginTime,
@@ -263,15 +306,6 @@ public partial class ConnectionRouteDiagram : WpfUserControl
             trackGlowMotion,
             new PropertyPath(Canvas.LeftProperty));
         storyboard.Children.Add(trackGlowMotion);
-
-        var opacity = new DoubleAnimation(1, 1, new Duration(travelTime + travelTime))
-        {
-            BeginTime = beginTime,
-            FillBehavior = FillBehavior.Stop
-        };
-        Storyboard.SetTarget(opacity, packet);
-        Storyboard.SetTargetProperty(opacity, new PropertyPath(OpacityProperty));
-        storyboard.Children.Add(opacity);
 
         var trackGlowOpacity = new DoubleAnimation(1, 1, new Duration(travelTime + travelTime))
         {

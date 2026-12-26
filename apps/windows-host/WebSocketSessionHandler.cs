@@ -565,6 +565,13 @@ internal sealed class WebSocketSessionHandler(
             case "status.get":
                 await transport.SendAsync(socket, statusFactory.CreateConnectedStatus(clientId), cancellationToken);
                 return true;
+            case "cloud.media.negotiate":
+                if (socket is RelayVirtualWebSocket mediaSocket)
+                    mediaSocket.NegotiateCloudMedia(statusFactory.AllowsDirectCloudMedia,
+                        () => new LateRelayCandidate(clientId, pairingManager.HostIdentity,
+                            (message, token) => transport.SendAsync(mediaSocket, message, token)),
+                        root.GetProperty("policy").ValueEquals(CloudMedia.Parallel));
+                return true;
             case "pointer.speed.set":
                 pairingManager.SetDevicePointerSpeedOverride(clientId, ProtocolMessageFields.GetInt(root, "pointerSpeed"));
                 return true;
@@ -664,7 +671,8 @@ internal sealed class WebSocketSessionHandler(
                     ProtocolMessageFields.GetString(root, "displayId"),
                     ProtocolMessageFields.GetString(root, "clientSignature"),
                     cancellationToken,
-                    root.TryGetProperty("renewalOf", out var screenRenewalOf) ? screenRenewalOf.GetString() : null);
+                    root.TryGetProperty("renewalOf", out var screenRenewalOf) ? screenRenewalOf.GetString() : null,
+                    root.TryGetProperty("turnOnly", out _));
                 return true;
             case "screen.view.answer":
                 await screenViewCommands.AnswerAsync(
@@ -728,7 +736,8 @@ internal sealed class WebSocketSessionHandler(
                     root.GetProperty("captureFps").GetInt32(),
                     root.GetProperty("useMicrophone").GetBoolean(),
                     ProtocolMessageFields.GetString(root, "clientSignature"),
-                    cancellationToken);
+                    cancellationToken,
+                    decodeReceipts: root.TryGetProperty("decodeReceipts", out _));
                 return true;
             case "phone.webcam.answer":
                 await phoneWebcamCommands.AnswerAsync(

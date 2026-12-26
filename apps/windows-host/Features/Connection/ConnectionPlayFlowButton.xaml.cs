@@ -27,8 +27,7 @@ public partial class ConnectionPlayFlowButton : WpfUserControl
 
     internal bool AnimationRunning => _glowStoryboard is not null;
 
-    internal Func<bool> AllowsAutomaticMotion { get; set; } =
-        static () => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    internal Func<bool> AllowsAutomaticMotion { get; set; } = static () => !SystemParameters.HighContrast;
 
     internal bool ColorGlowVisible =>
         PlayFlowOuterGlow.Opacity > 0 && PlayFlowEdgeGlow.Opacity > 0;

@@ -99,12 +99,28 @@ precedence over the WPF palette.
   local network or Cloud relay route. Its selector changes only the explanation,
   and its illustration-only enhanced-features toggle does not change Connection
   settings. Its moving route glow is hidden while idle and stops when it finishes
-  or the dialog closes. Automatic playback respects reduced motion; **Play flow**
-  explicitly replays it. The button's rotating coloured border is an idle cue;
+  or the dialog closes. **Play flow** replays the animation. Automatic playback
+  continues with reduced motion enabled. The button's rotating coloured border is an idle cue and
   it is replaced by the normal button border while the route is moving. Enhanced
   Direct presents initial secure web-app loading once, followed by two normal-
   local-use passes. Standard Local shows only the local route without a stage
   heading and plays it twice.
+- On the official Cloud Relay, **Developer tools → Direct media in Cloud Relay**
+  enables an experiment for new connections. The setting defaults to off.
+  The guide animates encrypted commands through Relay on both passes and
+  illustrates a direct media path and a permitted TURN fallback. The diagram
+  explains possible routes. Live Screen View and Phone Webcam report the
+  selected path separately. Direct connections may reveal network addresses
+  to the paired device. Existing permissions still apply. Older clients and
+  custom relays keep the original TURN policy.
+- Hosted app automatic refresh checks its own publication channel when the
+  paired app is visible and idle. Updates wait while a stream, recording,
+  transfer, Terminal session or unsaved work is active. Manual refresh can
+  queue behind the same work. Local app updates follow the connected PC build.
+- Media diagnostics stay in memory on the device. They count starts, retries,
+  renewals, route changes and time by path. A first picture uses a displayed
+  frame or decoder evidence. Apps preview timing begins with its offer and
+  ends when an image loads. An application list is no proof of image delivery.
 - Direct offers a default-off **Enhanced device features** preference. When
   enabled, the primary QR opens the first-party `/s` HTTPS controller and uses
   bounded hosted signaling to establish an authenticated WebRTC DataChannel
@@ -199,12 +215,19 @@ precedence over the WPF palette.
 - **View PC screen** is a lazy-loaded mobile tool. It remains visible on hosts
   that support it and explains whether the effective **View PC screen** permission
   or a fresh identity-pinning pairing is required.
-- Direct viewing uses LAN ICE. Relay viewing uses relay-only TURN candidates,
-  15-minute credentials renewed while the current mirror remains active, and **High** (8 Mbps),
+- Direct viewing uses LAN ICE. Cloud Relay normally uses TURN. With the
+  experiment enabled, both devices gather direct and TURN routes in parallel.
+  When TURN is selected, Air renews its 15-minute credentials while the
+  current mirror remains active. All cloud media paths use **High** (8 Mbps),
   **Standard** (4 Mbps), or **Data saver** (2 Mbps). At the service-defined monthly
-  TURN transfer warning threshold the service forces Data saver; at the cutoff it stops issuing
+  TURN transfer warning threshold the service forces Data saver. At the cutoff it stops issuing
   credentials while command relay remains available. The host shows the
   provider's current used-versus-remaining allowance and thresholds on Connection.
+- A confirmed direct picture can continue when unused TURN credentials
+  expire. Switching to TURN then requires fresh authorization. On sustained
+  network loss and visible degradation Air can prepare a TURN replacement.
+  For this switch it keeps the original until the phone decodes a picture
+  on the replacement. An unchanged desktop stays visible.
 - Relay renewal preserves the display, sound setting, fullscreen and picture
   quality. If renewal fails or the service changes its quality ceiling, viewing
   reconnects before the existing credentials expire. Before a recording that
@@ -434,8 +457,21 @@ precedence over the WPF palette.
   virtual camera to its waiting frame.
 - The paired PWA asks for camera permission explicitly, releases the temporary
   permission probe, lists the cameras returned by the browser, and lets the user
-  select one before **Start webcam**. It requests the best practical video up to
-  1920 x 1080 at 30 frames per second and shows actual capture and encoded quality.
+  select one before **Start**. **Preview** opens that camera privately. The framing
+  grid stays on the phone. Preview sends nothing to Windows, runs without
+  microphone capture, and stops when the PWA is hidden. **Start** can use the
+  previewed camera or open the selected camera directly.
+  Before opening the camera, choose **Auto** up to 1080p or a **720p cap**.
+  Both request up to 30 fps. Auto can reduce the capture limit on the same
+  connection after six seconds of poor Windows delivery compared with fresh
+  encoder measurements. A slow camera alone cannot trigger the change.
+  After a 30-second cooldown and eight seconds of healthy delivery, Auto can
+  try the higher limit once per camera selection. The lower limit can return
+  if delivery deteriorates again.
+  **Capture** shows camera settings. **Encoded** shows available outbound video
+  statistics. Compatible Windows hosts report **Received** from decoded frames
+  and flag stalled video. These measurements describe the phone-to-PC path.
+  They cannot tell whether a meeting app is using the virtual camera.
   Compatible browsers get an initial bitrate estimate for faster startup. If
   sustained packet loss damages video, Windows asks the browser to send less
   video data and raises the limit again as delivery stabilizes.
@@ -449,7 +485,13 @@ precedence over the WPF palette.
   monitor is never automatic and stops with the page or session. Because it plays
   the phone microphone locally, use headphones or keep the phone away from the
   speakers during the test to avoid acoustic echo or feedback.
-- Camera switching replaces the video track on the current healthy peer. After a
+- Camera switching checks the browser's reported camera identity when available
+  and waits for advancing video in a temporary muted preview before replacing the
+  video track. The current microphone and mute state stay intact. The old camera
+  remains active if the browser can open both. When exclusive access is required,
+  the phone clears its preview and detaches the old video sender before retrying.
+  A newer selection, Stop, permission revocation or page hiding cancels the switch.
+  After a
   device rotation, or when outbound encoded frames stop advancing while local
   capture remains live, the selected camera track is refreshed on that same peer
   so the Windows consumer does not remain frozen. A browser can re-encode
@@ -476,9 +518,10 @@ precedence over the WPF palette.
   without restarting the webcam connection. Page hiding releases capture immediately.
   Returning to the visible paired PWA resumes the requested session using a fresh peer.
 - Enhanced Direct sends DTLS-SRTP media on the selected private LAN and is free and
-  unlimited. Relay uses relay-only candidates, the existing 15-minute TURN
-  credentials and quota-derived 8/4/2 Mbps policy, and refreshes with a fresh
-  session before credentials expire. A scheduled refresh keeps healthy camera
+  unlimited. Cloud Relay uses TURN by default. A negotiated direct route keeps
+  the same quota-derived 8/4/2 Mbps policy and can continue when unused TURN
+  credentials expire. A relayed session renews before its 15-minute deadline.
+  A scheduled refresh keeps healthy camera
   and microphone tracks open with the current mute setting while replacing
   the encrypted connection. Voltura-operated Relay use is initially free,
   shares the existing aggregate, service-defined Data Saver threshold and cutoff, and
@@ -1007,6 +1050,13 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Directory responses contain at most 100 entries and an opaque continuation. Near-end scrolling loads and appends the next page; a failed page preserves loaded rows and shows Retry. Rows are virtualized. Select all represents the complete current directory revision with explicit exclusions, including entries not loaded when Select all was pressed.
 - Mobile session, folder, page, Properties, and file-opening acknowledgements have a 15-second wait. Expired replies cannot replace the current view or start a late mirror; unconfirmed opening shows guidance to check the connection and the PC before retrying.
 - A transfer start that receives no reply within 30 seconds is canceled so the file transfer can be retried.
+- In Cloud Relay, folder commands stay on the encrypted control connection.
+  File bytes and screenshots use a separate reliable WebRTC data channel.
+  With the official service's **Direct media in Cloud Relay** option enabled,
+  compatible paired devices may transfer directly or use TURN when permitted.
+  If a screenshot would reach the projected monthly cutoff, Air removes TURN
+  from the offer or declines the screenshot if only TURN is available. The
+  selected path does not change file permissions, integrity checks or cleanup.
 - Folder taps navigate; file taps select; checkboxes explicitly multi-select files or folders. A long press on a file, folder, or the current location opens Properties. Names use up to two lines before truncating, and the `..` navigation row carries no file metadata. Navigation is atomic: an unavailable or Windows-protected destination leaves the current panel and connection unchanged and reports the local folder error. File operations distinguish a missing or unavailable item from Windows denying the PC account permission to change it. In one-panel layouts Cut and Copy target the Windows clipboard. In two-panel layouts the primary Copy and Move actions target the other panel's current folder, while a secondary Clipboard menu retains Windows Cut and Copy. Paste, Properties, Delete, Rename, View, Open, Select all, and Unselect all remain directly available.
 - Cut, Copy, and Paste use the real Windows Shell file clipboard and interoperate with Explorer. **Open** delegates to the Windows default application and stays in Files; opening a folder launches Explorer. **View** is available for files when both effective Browse/open and PC Screen authorization permit it: the host first confirms the Shell open, then mobile enters the independently authorized encrypted PC Screen mirror. A failed Shell open or unavailable/denied Screen permission leaves Files active with guidance. With one display the mirror starts automatically; multiple displays retain the Screen chooser. Back returns to Files. Delete is confirmed on mobile and uses only the Recycle Bin; the host rejects the whole request before queueing when any item cannot be recycled.
 - Copy, Move, Paste, Rename, and Delete return a host job immediately. One mutation runs host-wide while the rest queue within a bounded, fully inspectable operation window. Direct Copy/Move binds both rendered panel revisions before queueing, so later navigation cannot redirect an operation. Jobs expose preparing, running, pause/resume/cancel, conflict attention with Replace/Skip/Cancel and apply-to-all, byte/item progress, rate, ETA, completion/failure, and restart interruption. Every completed, failed, or canceled tracked operation refreshes each panel that may already have changed; refreshed revisions reset their selections, while a failed Copy can preserve the unchanged source selection. Jobs continue across mobile mode changes and reconnects and are visible and controllable only to their originating paired device. The newest completed, failed, canceled, and interrupted history remains available and can be removed individually or cleared together; dismissing history never discards the host's private recovery responsibility. Partial-copy and replacement paths are created only after their recovery records are durably saved. Same-volume moves use a rename even for confirmed replacements. Copy-based moves check the committed bytes against the locked source before deleting a file and remove only empty source folders. Restart recovery removes journaled partial destinations and restores an interrupted replacement's original destination, keeping any new occupant under a separate name. Once a folder replacement is durably committed, only cleanup of the retired backup is retried. Interrupted work does not automatically resume.
@@ -1031,7 +1081,14 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - **Apps** is a lazy-loaded Menu tool for switching between ordinary top-level application windows on the signed-in Windows session and current virtual desktop. Its global quick mode selector remains available, and the Apps header provides a direct Trackpad shortcut beside Refresh. It presents a circular, orientation-responsive horizontal carousel with the same decelerating flick momentum as Terminal scrolling; touching a coasting deck stops it immediately. Tapping the centered card restores a minimized window, maximizes a suitable normal window, and asks Windows to focus it. Swipe up or the explicit Close button posts the application's normal close request, so unsaved-work prompts remain on the PC. A final **Open app** card expands into a vertically scrollable panel of existing host-approved application-launch shortcuts and closes back to the same deck position; the shortcuts retain their separate permission.
 - The host applies Windows' generic visible root-owner/last-active-popup and extended-style rules, then filters cloaked, other-session, other-desktop, and untitled windows before returning at most 48 bounded summaries. Voltura Air itself is included only when the separate host-application control setting permits that device. The browser receives a fresh connection-scoped revision and random opaque window IDs; the same verified native identity retains its opaque ID across title changes, while recycled or changed identities do not. Native handles, process IDs, executable paths, icons, commands, and arguments never cross the wire. Every action revalidates the current native window against that revision and current policy. Higher-integrity windows that Windows will not let Voltura Air lifetime-tag remain visible and may be focused, but fail closed for preview and close instead of being omitted or risking a recycled-window action.
 - Opening Apps performs one list request. Once the list arrives, the deck waits up to 180 ms for the initial preview, then displays the cards while images load. **Open app** is the initial card when no windows are open. Missing list replies expire after 15 seconds with Refresh guidance. Unconfirmed activate/close actions expire after 30 seconds with guidance to check the PC and refresh before retrying. Refresh, activate, close, a confirmed stale action, a successful launcher action, and returning to Apps after the browser was backgrounded each cause one explicit refresh. A confirmed stale card disappears locally without an error toast. There is no polling, timer-driven capture, background discovery, or work while the tool is closed. The selected title is preserved when possible and the active window is otherwise centered.
-- Static card previews require both **Control open applications** and the independently resolved **View PC screen** permission. Apps uses one short-lived WebRTC data channel to request the centered window first, followed by its immediate neighbors. On Cloud Relay, compatible phones and hosts can connect for previews as soon as the phone finds a usable TURN route. Additional routes can arrive while the preview connects. After each image, the host checks for a newer selection before capturing another window. **Refresh** renews eligible previews as their cards come into view. Each card keeps its image during refresh only for the same verified window and cross-fades to the replacement when ready. For minimized windows, Air requests the last thumbnail Windows has available without restoring the window. It may show older content. If no usable image is available, the card shows **Preview unavailable**. Previews are bounded in size and memory and are revoked on replacement, close, disconnect, permission loss, or failure. Direct, Secure Direct, and Relay reuse the existing ICE/TURN and bounded TLS bridge primitives without sharing Screen, Phone webcam, or Files lifecycle owners.
+- Static card previews require both **Control open applications** and the independently resolved **View PC screen** permission. Apps uses one short-lived WebRTC data channel to request the centered window first, followed by its immediate neighbors. After each image, the host checks for a newer selection before capturing another window. **Refresh** renews eligible previews as their cards come into view. Each card keeps its image during refresh only for the same verified window and cross-fades to the replacement when ready. For minimized windows, Air requests the last thumbnail Windows has available without restoring the window. It may show older content. If no usable image is available, the card shows **Preview unavailable**. Previews are bounded in size and memory and are revoked on replacement, close, disconnect, permission loss, or failure. Direct, Secure Direct, and Relay reuse the existing ICE/TURN and bounded TLS bridge primitives without sharing Screen, Phone webcam, or Files lifecycle owners.
+- In Cloud Relay, the window list and actions stay on the encrypted command
+  connection. Only the preview images use the separate data channel. TURN is
+  the default. With **Direct media in Cloud Relay** enabled on the official
+  service, compatible devices can also try a direct path. Additional routes
+  can arrive while the preview connects. If the estimated preview would
+  reach the quota, Air excludes TURN or declines the preview when a direct
+  path is unavailable. The app switcher still works without previews.
 - **My device** and **Remote controls** allow **Control open applications**. Custom exposes an explicit Allow/Block value; older complete Custom matrices migrate with it blocked. **View PC screen** separately gates previews, Application launch separately gates the final launcher card, and host-window control separately gates the Voltura Air window.
 
 ### Terminal
@@ -1042,6 +1099,14 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Input and output use a dedicated reliable ordered encrypted WebRTC DataChannel. Records are at most 16 KiB, queued input is capped at 256 KiB, retained unacknowledged output and WebRTC buffered output are each capped at 1 MiB, and one paste gesture is capped at 64 KiB. Backpressure reaches the ConPTY pipes without delaying ordinary commands. One-finger vertical swipes scroll xterm's in-memory scrollback without sending terminal input.
 - Navigating within the PWA keeps Terminal active. A transient WebRTC `disconnected` state is allowed to recover without replacing the control or Terminal peer; terminal `failed` or `closed` states enter the reconnect lifecycle. An unexpected connection loss retains the process for 15 minutes and only the same authenticated device may resume from its acknowledged output offset. Reload does not persist terminal contents; starting after reload replaces the detached session. Relay transport renews independently without restarting PowerShell.
 - Mobile start, resume, and media setup waits expire after 15 seconds. Late or duplicate replies and offers cannot replace the current connection; an already-confirmed shell remains available to Stop after a setup timeout.
+- In Cloud Relay, Terminal start, stop and resume requests stay on the
+  encrypted control connection. The separate input and output channel uses
+  TURN by default. With **Direct media in Cloud Relay** enabled on the official
+  service, compatible devices can try a direct path, with TURN as a fallback
+  when permitted. A confirmed direct channel can keep running while unused
+  TURN credentials expire. Renewal preserves the shell and acknowledged offset.
+  The hosted app defers refresh while Terminal is active, including when you
+  switch to another tool.
 - Stop, permission or pairing revocation, device removal, reconnect expiry, natural shell exit, host shutdown, and lifecycle failures close a kill-on-close Windows Job Object so PowerShell and its complete child-process tree terminate. **My device** allows Terminal, **Remote controls** blocks it, and Custom exposes Allow/Block; older complete Custom matrices migrate with Terminal blocked.
 
 ### AI Assistant

@@ -1,3 +1,5 @@
+import { expectHostRelay } from "../../foundation/webrtc/hostRelayCandidate";
+import { observeDataRoute } from "../../foundation/diagnostics/mediaDiagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -17,7 +19,20 @@ import {
   hashSessionDescription,
   verifyHostSessionSignature,
 } from "../../foundation/webrtc/sessionCrypto";
-import { hasOnlyRelayCandidates, waitForIceGathering } from "../../foundation/webrtc/iceGathering";
+import {
+  hasOnlyRelayCandidates,
+  mediaSnapshotReady,
+  waitForIceGathering,
+} from "../../foundation/webrtc/iceGathering";
+import {
+  credentialDeadline,
+  guardTurnExpiry,
+  iceConfiguration,
+  offerPolicy,
+  readConnectedPath,
+} from "../../foundation/webrtc/cloudMedia";
+import { mediaAnswer } from "../../foundation/webrtc/relayIceCandidates";
+import { useRefreshHold } from "../../foundation/pwa/refreshActivity";
 import { runWebRtcSetupStep } from "../../foundation/webrtc/peerSetup";
 import {
   createTerminalAcknowledgement,
@@ -78,6 +93,7 @@ export function TerminalWorkspace({
   const connectionEpochRef = useRef(connectionEpoch);
   const pendingAttachRef = useRef<{ epoch: number; operationId: string } | null>(null);
   const pendingStartRef = useRef<string | null>(null);
+  const requestedAtRef = useRef(0);
   const offerOperationRef = useRef<string | null>(null);
   const setupTimerRef = useRef<number | undefined>(undefined);
   const observedActiveTerminalRef = useRef<string | null>(null);
@@ -98,6 +114,7 @@ export function TerminalWorkspace({
   const [selectionCopyFailed, setSelectionCopyFailed] = useState(false);
   const [selectionCopyPending, setSelectionCopyPending] = useState(false);
   const [currentTerminalId, setCurrentTerminalId] = useState<string | null>(null);
+  useRefreshHold(running || connecting || currentTerminalId !== null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -532,6 +549,7 @@ export function TerminalWorkspace({
     terminalIdRef.current = terminalId;
     reconnectEpochRef.current = epoch;
     pendingAttachRef.current = { epoch, operationId };
+    requestedAtRef.current = performance.now();
     offerOperationRef.current = operationId;
     pendingStartRef.current = null;
     answerOperationRef.current = null;
@@ -592,6 +610,8 @@ export function TerminalWorkspace({
         return;
       }
       offerOperationRef.current = null;
+      const requestedAt = requestedAtRef.current;
+      const reattaching = pendingAttachRef.current?.operationId === message.operationId;
       if (pendingAttachRef.current?.operationId === message.operationId) {
         pendingAttachRef.current = null;
       }
@@ -629,17 +649,18 @@ export function TerminalWorkspace({
       let peer: RTCPeerConnection | null = null;
       try {
         const relay = activePc.transportMode === "relay";
-        if (relay && !message.iceServers?.length) {
+        const policy = offerPolicy(message.offerSdp);
+        if (!policy || (relay && policy !== "direct" && !message.iceServers?.length)) {
           throw new Error("Relay credentials were unavailable.");
         }
-        const connection = new RTCPeerConnection({
-          iceServers: message.iceServers ?? [],
-          iceTransportPolicy: relay ? "relay" : "all",
-        });
+        const connection = new RTCPeerConnection(
+          iceConfiguration(relay, policy, message.iceServers),
+        );
         peer = connection;
         const setup = new AbortController();
         peerRef.current = connection;
         peerSetupRef.current = setup;
+        observeDataRoute("Terminal", connection, setup.signal, reattaching ? "retry" : "start");
         connection.addEventListener("connectionstatechange", () => {
           const peerState = connection.connectionState;
           if (
@@ -736,15 +757,21 @@ export function TerminalWorkspace({
         );
         const answer = await runWebRtcSetupStep(setup.signal, () => connection.createAnswer());
         await runWebRtcSetupStep(setup.signal, () => connection.setLocalDescription(answer));
-        await waitForIceGathering(connection, relay, setup.signal);
+        await waitForIceGathering(
+          connection,
+          relay,
+          setup.signal,
+          mediaSnapshotReady(connection, policy),
+          policy,
+        );
         if (peerRef.current !== peer) {
           return;
         }
-        const answerSdp = peer.localDescription?.sdp;
+        const answerSdp = mediaAnswer(peer.localDescription?.sdp ?? "", policy);
         if (
           !answerSdp ||
           answerSdp.length > 32 * 1024 ||
-          (relay && !hasOnlyRelayCandidates(answerSdp))
+          (relay && policy === "relay" && !hasOnlyRelayCandidates(answerSdp))
         ) {
           throw new Error("Invalid Terminal answer.");
         }
@@ -766,6 +793,15 @@ export function TerminalWorkspace({
           throw new Error("Missing reconnect key.");
         }
         answerOperationRef.current = answerOperationId;
+        expectHostRelay(
+          policy,
+          message.offerSdp,
+          offerHash,
+          clientId,
+          activePc.hostIdentityPublicKey,
+          connection,
+          setup.signal,
+        );
         const sent = send({
           type: "terminal.answer",
           operationId: answerOperationId,
@@ -777,12 +813,44 @@ export function TerminalWorkspace({
         if (sent === false) {
           throw new Error("The Terminal answer could not be sent. Reconnect and try again.");
         }
-        if (message.turnExpiresAt) {
-          const renewIn = Math.max(
-            30_000,
-            Date.parse(message.turnExpiresAt) - Date.now() - 5 * 60_000,
+        const deadline = credentialDeadline(
+          requestedAt,
+          message.turnExpiresAt,
+          message.relayUsageCheckedAt,
+        );
+        if (deadline !== null) {
+          if (policy === "parallel") {
+            guardTurnExpiry(connection, deadline, setup.signal, () => {
+              if (peerRef.current !== connection) {
+                return;
+              }
+              closePeer(true);
+              attach();
+            });
+          }
+          const renew = async () => {
+            if (peerRef.current !== connection || setup.signal.aborted) {
+              return;
+            }
+            if (policy === "parallel" && connection.connectionState === "connected") {
+              const path = await readConnectedPath(connection, setup.signal);
+              if (peerRef.current !== connection || setup.signal.aborted) {
+                return;
+              }
+              if (path === "direct") {
+                if (performance.now() >= deadline) {
+                  return;
+                }
+                renewalTimerRef.current = window.setTimeout(renew, 10_000);
+                return;
+              }
+            }
+            attach();
+          };
+          renewalTimerRef.current = window.setTimeout(
+            renew,
+            Math.max(0, deadline - performance.now() - 5 * 60_000),
           );
-          renewalTimerRef.current = window.setTimeout(attach, renewIn);
         }
       } catch (error) {
         if (peer && peerRef.current !== peer) {
@@ -963,6 +1031,7 @@ export function TerminalWorkspace({
     attachOnVisibleRef.current = false;
     pendingAttachRef.current = null;
     pendingStartRef.current = operationId;
+    requestedAtRef.current = performance.now();
     offerOperationRef.current = operationId;
     beginSetupDeadline();
     terminalIdRef.current = null;

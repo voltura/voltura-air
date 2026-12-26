@@ -561,6 +561,26 @@ describe("parseServerMessage", () => {
     expect(parseServerMessage(JSON.stringify({ ...frame, reason: "legacy-stop" }))).toBeNull();
   });
 
+  it("rejects malformed or contradictory Windows decode receipts", () => {
+    const frame = serverFrameCatalog["phone.webcam.received"].frames[0];
+    for (const fields of [
+      { width: 0 },
+      { height: 4097 },
+      { height: 1.5 },
+      { fps: 0 },
+      { fps: 61 },
+      { fps: "30" },
+      { fps: null },
+      { stalled: true },
+      { stalled: 1 },
+      { received: true },
+    ]) {
+      expect(parseServerMessage(JSON.stringify({ ...frame, ...fields }))).toBeNull();
+    }
+    const first = { ...serverFrameCatalog["phone.webcam.received"].frames[1], stalled: false };
+    expect(parseServerMessage(JSON.stringify(first))).toEqual(first);
+  });
+
   it("accepts the audio failure terminal reason for Phone webcam", () => {
     const frame = {
       type: "phone.webcam.ended",

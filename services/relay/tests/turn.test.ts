@@ -18,6 +18,45 @@ describe("Cloudflare TURN quota policy", () => {
     vi.useRealTimers();
   });
 
+  it.each(["usage", "credential"])("bounds an unresponsive %s provider", async (phase) => {
+    vi.useFakeTimers();
+    const fetch = mockFetch(0);
+    if (phase === "credential") fetch.mockResolvedValueOnce(Response.json(analyticsResponse([])));
+    fetch.mockImplementationOnce(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("cancelled")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const pending = createTurnResponse(environment, routeId, ownsRoute);
+    await vi.advanceTimersByTimeAsync(5000);
+    const response = await pending;
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: phase + "-unavailable" });
+    expect(fetch).toHaveBeenCalledTimes(phase === "usage" ? 1 : 2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels the provider read when the requester leaves", async () => {
+    const abort = new AbortController();
+    const fetch = mockFetch(0).mockImplementationOnce(async (_url, init) => {
+      abort.abort();
+      expect(init?.signal?.aborted).toBe(true);
+      return Response.json(analyticsResponse([]));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const response = await createTurnResponse(
+      environment,
+      routeId,
+      ownsRoute,
+      undefined,
+      abort.signal,
+    );
+    expect(response.status).toBe(503);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("issues bounded 15-minute credentials below the warning", async () => {
     const fetch = mockFetch(100_000_000_000);
     vi.stubGlobal("fetch", fetch);
@@ -152,6 +191,16 @@ describe("Cloudflare TURN quota policy", () => {
     await expect(response.json()).resolves.toMatchObject({ usageBytes: 0, allowed: true });
   });
 
+  it.each([400, 401, 403])("does not grant a route for provider denial %i", async (status) => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(0, () => Promise.resolve(new Response(null, { status }))),
+    );
+    const response = await createTurnResponse(environment, routeId, ownsRoute);
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ code: "credential-invalid" });
+  });
+
   it("returns a service response when the credentials request fails", async () => {
     const fetch = mockFetch(0, async () => {
       throw new Error("Network unavailable");
@@ -161,7 +210,12 @@ describe("Cloudflare TURN quota policy", () => {
     const response = await createTurnResponse(environment, routeId, ownsRoute);
 
     expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({ code: "credential-unavailable" });
+    await expect(response.json()).resolves.toMatchObject({
+      code: "credential-unavailable",
+      allowed: false,
+      directOnly: true,
+      usageBytes: 0,
+    });
   });
 
   it.each([

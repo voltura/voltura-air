@@ -15,13 +15,28 @@ internal sealed class RelayQuotaReachedException : Exception
 internal sealed record RelayTurnConfiguration(
     IReadOnlyList<RelayIceServer> IceServers,
     IReadOnlyList<string> HostIceServerUris,
-    DateTimeOffset ExpiresAt,
+    DateTimeOffset? ExpiresAt,
     long UsageBytes,
     DateTimeOffset CheckedAt,
     RelayScreenQuality EffectiveQuality,
     long? WarningBytes = null,
-    long? CutoffBytes = null)
+    long? CutoffBytes = null,
+    CloudMediaMode Mode = CloudMediaMode.Relay)
 {
+    internal bool RelayOnly => Mode == CloudMediaMode.Relay;
+    internal LateRelayCandidate? LateCandidate { get; init; }
+    internal string? DiscoveryUri => RelayOnly ? null : CloudMedia.DiscoveryUri;
+    internal IReadOnlyList<RelayIceServer>? BrowserServers => Mode == CloudMediaMode.Direct ? null : IceServers;
+
+    internal RelayTurnConfiguration WithoutTurn() => this with
+    {
+        Mode = CloudMediaMode.Direct,
+        IceServers = [],
+        HostIceServerUris = [],
+        LateCandidate = null,
+        ExpiresAt = null
+    };
+
     internal const int DataSaverBitrate = 2_000_000;
     internal const int StandardBitrate = 4_000_000;
     internal const int HighBitrate = 8_000_000;

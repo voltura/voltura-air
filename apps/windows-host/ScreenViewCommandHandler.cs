@@ -69,7 +69,8 @@ internal sealed class ScreenViewCommandHandler(
         string displayId,
         string clientSignature,
         CancellationToken cancellationToken,
-        string? renewalOf = null)
+        string? renewalOf = null,
+        bool turnOnly = false)
     {
         var duplicate = false;
         lock (_gate)
@@ -95,7 +96,8 @@ internal sealed class ScreenViewCommandHandler(
                     operationId,
                     displayId,
                     clientSignature,
-                    renewalOf);
+                    renewalOf,
+                    turnOnly);
             }
         }
 
@@ -119,7 +121,8 @@ internal sealed class ScreenViewCommandHandler(
         string operationId,
         string displayId,
         string clientSignature,
-        string? renewalOf)
+        string? renewalOf,
+        bool turnOnly)
     {
         await Task.Yield();
         try
@@ -131,6 +134,7 @@ internal sealed class ScreenViewCommandHandler(
                 displayId,
                 clientSignature,
                 renewalOf,
+                turnOnly,
                 pending.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is OperationCanceledException or WebSocketException or ObjectDisposedException)
@@ -178,6 +182,7 @@ internal sealed class ScreenViewCommandHandler(
         string displayId,
         string clientSignature,
         string? renewalOf,
+        bool turnOnly,
         CancellationToken cancellationToken)
     {
         RelayTurnConfiguration? relay = null;
@@ -185,7 +190,7 @@ internal sealed class ScreenViewCommandHandler(
         {
             relay = getRelayTurnConfiguration is null
                 ? null
-                : await getRelayTurnConfiguration(cancellationToken).ConfigureAwait(false);
+                : CloudMedia.Select(socket, await getRelayTurnConfiguration(cancellationToken).ConfigureAwait(false), turnOnly);
             if (relay is null)
             {
                 await SendStartFailureAsync(
@@ -206,7 +211,8 @@ internal sealed class ScreenViewCommandHandler(
             cancellationToken,
             relay,
             renewalOf: renewalOf,
-            owner: socket).ConfigureAwait(false);
+            owner: socket,
+            turnOnly: turnOnly).ConfigureAwait(false);
         await transport.SendAsync(socket, new
         {
             type = "screen.view.start.result",

@@ -39,7 +39,7 @@
                        Foreground="{DynamicResource TextBrush}"
                        Text="How connections work" />
             <TextBlock Foreground="{DynamicResource MutedTextBrush}"
-                       Text="Choose a view to see the route. This guide does not change your connection setting."
+                       Text="Explore possible routes. This guide shows examples and leaves your settings unchanged."
                        TextWrapping="Wrap" />
         </ui:SpacingStackPanel>
 
@@ -58,7 +58,7 @@
                               Checked="OnMethodChecked"
                               Click="OnMethodClicked" />
                 <ToggleButton x:Name="RelayMethodButton"
-                              Content="Cloud relay"
+                              Content="Cloud Relay"
                               Style="{DynamicResource SegmentButtonStyle}"
                               automation:AutomationProperties.Name="Show Cloud relay explanation"
                               Checked="OnMethodChecked"

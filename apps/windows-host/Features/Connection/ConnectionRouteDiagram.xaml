@@ -19,6 +19,15 @@
         </RadialGradientBrush>
         <SolidColorBrush x:Key="ConnectionRouteStageBrush"
                          Color="{DynamicResource UpdateGlowCyanColor}" />
+        <Style x:Key="MediaPacketStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Canvas.Left" Value="-13" />
+            <Setter Property="Canvas.Top" Value="-13" />
+            <Setter Property="Fill" Value="{DynamicResource ConnectionRoutePacketBrush}" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
         <DataTemplate x:Key="PhoneNodeTemplate">
             <Border Width="120"
                     Height="84"
@@ -105,6 +114,14 @@
                                Foreground="{DynamicResource MutedTextBrush}"
                                Text="Illustration only — does not change the Connection setting." />
                 </StackPanel>
+                <StackPanel x:Name="RelayGuidePanel" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextBrush}"
+                               Text="Encrypted commands" />
+                    <TextBlock x:Name="RelayGuideSubtitle"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               FontSize="11" />
+                </StackPanel>
                 <local:ConnectionPlayFlowButton x:Name="PlayFlowAction"
                                                 Grid.Column="2"
                                                 VerticalAlignment="Top" />
@@ -143,7 +160,7 @@
                           Opacity="0"
                           IsHitTestVisible="False">
                         <Grid.RenderTransform>
-                            <MatrixTransform x:Name="InitialLoadPacketTransform" />
+                            <MatrixTransform />
                         </Grid.RenderTransform>
                         <Ellipse x:Name="InitialLoadPacketGlow"
                                  Fill="{DynamicResource ConnectionRoutePacketBrush}">
@@ -221,7 +238,7 @@
                       Opacity="0"
                       IsHitTestVisible="False">
                     <Grid.RenderTransform>
-                        <MatrixTransform x:Name="MainRoutePacketTransform" />
+                        <MatrixTransform />
                     </Grid.RenderTransform>
                     <Ellipse x:Name="MainRoutePacketGlow"
                              Fill="{DynamicResource ConnectionRoutePacketBrush}">
@@ -279,6 +296,44 @@
                 <ContentControl Canvas.Left="480"
                                 ContentTemplate="{StaticResource PcNodeTemplate}"
                                 automation:AutomationProperties.Name="PC" />
+            </Canvas>
+
+            <Canvas x:Name="TurnRoutePanel" Width="600" Height="72" HorizontalAlignment="Center"
+                    Visibility="Collapsed" IsHitTestVisible="False">
+                <Path x:Name="TurnRouteTrack"
+                      Data="M84,0 V26 Q84,42 100,42 H500 Q516,42 516,26 V0"
+                      Stroke="{DynamicResource AccentStrongBrush}" StrokeThickness="2" />
+                <Ellipse x:Name="TurnRoutePacket" Style="{StaticResource MediaPacketStyle}">
+                    <Ellipse.RenderTransform>
+                        <MatrixTransform />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+                <Border Canvas.Left="211" Canvas.Top="16" Width="178" Height="52"
+                        Background="{DynamicResource SurfaceRaisedBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="{DynamicResource RadiusSmall}">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="TurnRouteTitle" TextAlignment="Center"
+                                   FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextBrush}" />
+                        <TextBlock Text="Media and transfers if allowed" TextAlignment="Center"
+                                   FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    </StackPanel>
+                </Border>
+            </Canvas>
+            <Canvas x:Name="DirectMediaPanel" Width="600" Height="56" HorizontalAlignment="Center"
+                    Visibility="Collapsed" IsHitTestVisible="False">
+                <Path x:Name="DirectMediaTrack" Data="M42,-72 V26 Q42,42 58,42 H542 Q558,42 558,26 V-72"
+                      Stroke="{DynamicResource AccentStrongBrush}" StrokeThickness="2" />
+                <TextBlock Canvas.Top="16" Width="600" TextAlignment="Center"
+                           FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextBrush}"
+                           Text="Direct media and transfers when possible" />
+                <Ellipse x:Name="DirectMediaPacket" Style="{StaticResource MediaPacketStyle}">
+                    <Ellipse.RenderTransform>
+                        <MatrixTransform />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
             </Canvas>
 
             <TextBlock x:Name="RouteExplanationText"

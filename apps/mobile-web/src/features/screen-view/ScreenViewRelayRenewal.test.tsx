@@ -88,6 +88,8 @@ class Stream {
 }
 class Peer extends EventTarget {
   static instances: Peer[] = [];
+  static route: "direct" | "relay" | null = null;
+  getStats?: () => Promise<RTCStatsReport>;
   static useBundledIce = false;
   static preinstalledRelayRoute: string | undefined;
   connectionState = "new";
@@ -99,8 +101,30 @@ class Peer extends EventTarget {
     this.connectionState = "closed";
     this.dispatchEvent(new Event("connectionstatechange"));
   });
-  constructor() {
+  constructor(readonly configuration?: RTCConfiguration) {
     super();
+    if (Peer.route) {
+      this.getStats = () =>
+        Promise.resolve(
+          new Map<string, unknown>([
+            ["active", { type: "transport", selectedCandidatePairId: "chosen" }],
+            [
+              "chosen",
+              {
+                type: "candidate-pair",
+                state: "succeeded",
+                localCandidateId: "a",
+                remoteCandidateId: "b",
+              },
+            ],
+            [
+              "a",
+              { type: "local-candidate", candidateType: Peer.route === "relay" ? "relay" : "host" },
+            ],
+            ["b", { type: "remote-candidate", candidateType: "srflx" }],
+          ]) as RTCStatsReport,
+        );
+    }
     Peer.instances.push(this);
   }
   setRemoteDescription() {
@@ -138,6 +162,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-05T00:00:00Z"));
   Peer.instances = [];
+  Peer.route = null;
   Peer.useBundledIce = false;
   Peer.preinstalledRelayRoute = undefined;
   vi.stubGlobal("RTCPeerConnection", Peer);
@@ -238,7 +263,12 @@ async function openView(
       .filter((message): message is ScreenViewStartMessage => message.type === "screen.view.start");
   const stops = () => send.mock.calls.filter(([message]) => message.type === "screen.view.stop");
   async function accept(request = starts().at(-1)!, validSignature = true, answerSucceeded = true) {
-    const offerSdp = Peer.useBundledIce ? bundledOffer : offer;
+    const offerSdp =
+      Peer.route && !request.turnOnly
+        ? bundledOffer.replace("v=0\r\n", "v=0\r\na=x-air-media:parallel-v1\r\n")
+        : Peer.useBundledIce
+          ? bundledOffer
+          : offer;
     const transcript = `VolturaAir screen-view:offer:v2:viewer:${request.operationId}:${request.displayId}:${hashScreenSdp(offerSdp)}${request.renewalOf && validSignature ? `:renew:${request.renewalOf}` : ""}`;
     const issuedAt = Date.now() + (relayClockOffsetMs ?? 0);
     await act(async () => {
@@ -330,6 +360,108 @@ function openScreenEvents(peer: Peer) {
 }
 
 describe("Relay screen renewal", () => {
+  it("keeps a confirmed direct picture past TURN expiry and requests a fresh relay after a route change", async () => {
+    Peer.useBundledIce = true;
+    Peer.route = "direct";
+    const view = await openView(true, true, false, 0, true);
+    expect(view.original.configuration?.iceTransportPolicy).toBe("all");
+    const answer = view.send.mock.calls.find(([message]) => message.type === "screen.view.answer");
+    expect(answer?.[0]).toMatchObject({ relayTrickle: true });
+    await advance(16 * 60_000);
+    expect(view.starts()).toHaveLength(1);
+    expect(view.stops()).toHaveLength(0);
+    expect(view.original.close).not.toHaveBeenCalled();
+    expect(screen.getByText("Cloud control · Direct video")).toBeTruthy();
+    Peer.route = "relay";
+    await advance(5_000);
+    expect(view.original.close).toHaveBeenCalledOnce();
+    expect(view.starts().at(-1)).toMatchObject({
+      turnOnly: true,
+    });
+    expect(view.starts().at(-1)?.renewalOf).toBeUndefined();
+    act(() =>
+      publishScreenViewResult({
+        type: "screen.view.start.result",
+        operationId: view.starts().at(-1)!.operationId,
+        displayId: "display-1",
+        succeeded: false,
+        code: "turn-unavailable",
+        message: "Relay unavailable",
+      }),
+    );
+    expect(view.video.srcObject).toBeNull();
+    view.unmount();
+    await advance(10_000);
+    expect(view.starts()).toHaveLength(2);
+  });
+
+  it("keeps the original while a replacement is connected but has no picture", async () => {
+    Peer.useBundledIce = true;
+    Peer.preinstalledRelayRoute = firstRelayRoute;
+    Peer.route = "relay";
+    const view = await openView(true, true, false, 0, true);
+    const originalStream = view.video.srcObject;
+    await advance(14 * 60_000 + 5);
+    await view.accept();
+    const replacement = Peer.instances[1]!;
+    const events = Object.assign(new EventTarget(), {
+      label: "screen-events",
+      readyState: "open",
+      send: vi.fn(),
+      close: vi.fn(),
+    });
+    act(() => {
+      replacement.dispatchEvent(Object.assign(new Event("datachannel"), { channel: events }));
+      replacement.connect();
+      replacement.video.unmute();
+    });
+    await advance(1000);
+    expect(view.original.close).not.toHaveBeenCalled();
+    expect(view.video.srcObject).toBe(originalStream);
+    expect(events.send).not.toHaveBeenCalled();
+    act(() => {
+      events.dispatchEvent(new MessageEvent("message", { data: new Uint8Array([9]).buffer }));
+    });
+    expect(view.original.close).not.toHaveBeenCalled();
+    replacement.getStats = () =>
+      Promise.resolve(
+        new Map([
+          [
+            "video",
+            {
+              type: "inbound-rtp",
+              kind: "video",
+              framesDecoded: 1,
+              frameWidth: 1280,
+              frameHeight: 720,
+            },
+          ],
+        ]) as RTCStatsReport,
+      );
+    await advance(500);
+    expect(events.send).toHaveBeenCalledExactlyOnceWith(new Uint8Array([8]));
+    expect(view.original.close).not.toHaveBeenCalled();
+    act(() => {
+      events.dispatchEvent(new MessageEvent("message", { data: new Uint8Array([9]).buffer }));
+    });
+    expect(view.original.close).toHaveBeenCalledOnce();
+    expect(replacement.close).not.toHaveBeenCalled();
+    expect(view.video.srcObject).not.toBeNull();
+    expect(view.video.srcObject).not.toBe(originalStream);
+    view.unmount();
+  });
+
+  it("does not keep a TURN-selected stream on expired credentials", async () => {
+    Peer.useBundledIce = true;
+    Peer.route = "relay";
+    const view = await openView(true, true, false, 0, true);
+    await advance(14 * 60_000 + 5);
+    expect(view.starts()).toHaveLength(2);
+    expect(view.starts()[1]?.turnOnly).toBe(true);
+    await advance(56_000);
+    expect(view.original.close).toHaveBeenCalled();
+    view.unmount();
+  });
   it("signs the first usable route in the answer and sends only later routes on the same negotiation", async () => {
     Peer.useBundledIce = true;
     const view = await openView(true, false, false, undefined, true);

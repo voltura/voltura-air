@@ -44,7 +44,8 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
         int captureFps,
         bool useMicrophone,
         string clientSignature,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool decodeReceipts = false)
     {
         var duplicate = false;
         lock (_gate)
@@ -74,7 +75,8 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
                     captureHeight,
                     captureFps,
                     useMicrophone,
-                    clientSignature);
+                    clientSignature,
+                    decodeReceipts);
             }
         }
 
@@ -97,7 +99,8 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
         int captureHeight,
         int captureFps,
         bool useMicrophone,
-        string clientSignature)
+        string clientSignature,
+        bool decodeReceipts)
     {
         await Task.Yield();
         try
@@ -116,6 +119,7 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
                 captureFps,
                 useMicrophone,
                 clientSignature,
+                decodeReceipts,
                 pending.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is OperationCanceledException or WebSocketException or ObjectDisposedException)
@@ -158,6 +162,7 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
         int captureFps,
         bool useMicrophone,
         string clientSignature,
+        bool decodeReceipts,
         CancellationToken cancellationToken)
     {
         PhoneWebcamStartResult result = await _coordinator.StartAsync(
@@ -170,7 +175,8 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
             useMicrophone,
             clientSignature,
             socket is RelayVirtualWebSocket ? _getRelayTurnConfiguration : null,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            decodeReceipts ? (sample, lifetime) => SendReceiptAsync(socket, operationId, sample, lifetime) : null).ConfigureAwait(false);
         if (!result.Succeeded)
         {
             _appLog.Write(new AppLogEntry("phone_webcam", "windows_host", Action: "start_failed", Outcome: "failed", Code: result.Code));
@@ -433,6 +439,35 @@ internal sealed class PhoneWebcamCommandHandler : IAsyncDisposable
             relayQuality = result.RelayQuality?.ToString(),
             maximumBitrate = result.MaximumBitrate
         }, cancellationToken);
+
+    private async Task SendReceiptAsync(WebSocket owner, string operationId, PhoneWebcamReceipt sample, CancellationToken retired)
+    {
+        long queuedAt = TimeProvider.System.GetTimestamp();
+        try
+        {
+            // Check retirement and age inside the authenticated socket's send gate.
+            // Cancelling a write already in progress could tear down the shared socket.
+            await _transport.TrySendAsync(owner, () =>
+            {
+                retired.ThrowIfCancellationRequested();
+                if (TimeProvider.System.GetElapsedTime(queuedAt) >= TimeSpan.FromSeconds(2))
+                    throw new OperationCanceledException("Webcam receipt superseded.");
+                return new
+                {
+                    type = "phone.webcam.received",
+                    operationId,
+                    width = sample.Width,
+                    height = sample.Height,
+                    fps = sample.Fps,
+                    stalled = sample.Stalled
+                };
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is WebSocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        {
+            // Receipts are advisory. A blocked or retired connection gets no backlog.
+        }
+    }
 
     private void OnEnded(object? sender, PhoneWebcamActivityChangedEventArgs args)
     {

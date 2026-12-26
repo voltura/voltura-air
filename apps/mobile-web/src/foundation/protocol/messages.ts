@@ -78,6 +78,7 @@ export interface AudioGetMessage {
 }
 
 export interface ServerCapabilities {
+  cloudMedia?: "parallel-v1" | "relay-v1" | null;
   enhancedCapabilities?: { enabled: boolean };
   remoteInput?: boolean;
   awake?: AwakeCapability;
@@ -347,6 +348,7 @@ export interface TerminalOfferMessage {
   hostSignature: string;
   iceServers?: RTCIceServer[] | null;
   turnExpiresAt?: string | null;
+  relayUsageCheckedAt?: string | null;
 }
 export interface TerminalEndedMessage {
   type: "terminal.ended";
@@ -834,6 +836,7 @@ export interface PhoneWebcamCapability {
   canUse: boolean;
   requiresRepair: boolean;
   microphoneAvailable: boolean;
+  decodeReceipts?: true;
   maxWidth: number;
   maxHeight: number;
   maxFramesPerSecond: number;
@@ -846,6 +849,7 @@ export interface PhoneWebcamStartMessage {
   captureHeight: number;
   captureFps: number;
   useMicrophone: boolean;
+  decodeReceipts?: true;
   clientSignature: string;
 }
 
@@ -893,6 +897,15 @@ export interface PhoneWebcamStopResultMessage {
   message: string;
 }
 
+export interface PhoneWebcamReceivedMessage {
+  type: "phone.webcam.received";
+  operationId: string;
+  width: number;
+  height: number;
+  fps?: number;
+  stalled: boolean;
+}
+
 export interface PhoneWebcamEndedMessage {
   type: "phone.webcam.ended";
   operationId: string;
@@ -913,6 +926,7 @@ export type PhoneWebcamServerMessage =
   | PhoneWebcamStartResultMessage
   | PhoneWebcamAnswerResultMessage
   | PhoneWebcamStopResultMessage
+  | PhoneWebcamReceivedMessage
   | PhoneWebcamEndedMessage;
 
 export interface ScreenViewSource {
@@ -928,6 +942,7 @@ export interface ScreenViewSourcesGetMessage {
   operationId: string;
 }
 export interface ScreenViewStartMessage {
+  turnOnly?: true;
   type: "screen.view.start";
   operationId: string;
   displayId: string;
@@ -1668,6 +1683,7 @@ export interface AudioStateMessage {
 }
 
 export type ClientMessage =
+  | { type: "cloud.media.negotiate"; policy: "parallel-v1" | "relay-v1" }
   | PairHelloMessage
   | PairProofMessage
   | PairBootstrapProofMessage

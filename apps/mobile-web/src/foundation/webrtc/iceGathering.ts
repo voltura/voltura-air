@@ -1,12 +1,28 @@
 import { webRtcSetupAbortError } from "./peerSetup";
+import type { CloudPolicy } from "./cloudMedia";
 
 export class IceGatheringTimeoutError extends Error {}
+
+// Snapshot-only peers need a fallback in the initial answer. Allow a ready
+// TURN path through immediately even if STUN is still gathering.
+export function mediaSnapshotReady(peer: RTCPeerConnection, policy: CloudPolicy) {
+  if (policy === "relay") {
+    return undefined;
+  }
+  return () => {
+    const sdp = peer.localDescription?.sdp ?? "";
+    return policy === "direct"
+      ? /^a=candidate:.* typ srflx\b/mu.test(sdp)
+      : /^a=candidate:.* typ relay\b/mu.test(sdp);
+  };
+}
 
 export function waitForIceGathering(
   peer: RTCPeerConnection,
   allowRelayCandidatesAtDeadline = false,
   signal?: AbortSignal,
   earlyAnswerReady?: () => boolean,
+  policy: CloudPolicy = "relay",
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(webRtcSetupAbortError(signal));
@@ -49,19 +65,22 @@ export function waitForIceGathering(
     }
     peer.addEventListener("connectionstatechange", onConnectionState);
     signal?.addEventListener("abort", onAbort, { once: true });
-    const gatheringTimeout = window.setTimeout(() => {
-      cleanup();
-      // Non-trickle peers need a complete snapshot. Preserve the bounded Relay
-      // fallback for browsers that never report completion.
-      if (
-        allowRelayCandidatesAtDeadline &&
-        hasOnlyRelayCandidates(peer.localDescription?.sdp ?? "")
-      ) {
-        resolve();
-        return;
-      }
-      reject(new IceGatheringTimeoutError("WebRTC candidate gathering timed out."));
-    }, 10_000);
+    const gatheringTimeout = window.setTimeout(
+      () => {
+        cleanup();
+        // Non-trickle peers need a complete snapshot. Preserve the bounded Relay
+        // fallback for browsers that never report completion.
+        if (
+          allowRelayCandidatesAtDeadline &&
+          (policy !== "relay" || hasOnlyRelayCandidates(peer.localDescription?.sdp ?? ""))
+        ) {
+          resolve();
+          return;
+        }
+        reject(new IceGatheringTimeoutError("WebRTC candidate gathering timed out."));
+      },
+      policy === "direct" ? 750 : 10_000,
+    );
   });
 }
 

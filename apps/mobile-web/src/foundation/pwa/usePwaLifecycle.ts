@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { appRefreshBlocked, useRefreshBlocked } from "./refreshActivity";
+import { hostedBuildUrl, watchHostedBuild } from "./hostedBuild";
 import {
   getAutoRefreshSessionKey,
   loadKeepDeviceScreenOn,
@@ -53,8 +55,15 @@ export function usePwaLifecycle({
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(() => isRunningStandalone());
   const [refreshMessage, setRefreshMessage] = useState(
-    "Reload from the PC if the home screen app looks stale.",
+    "Refresh if the home screen app looks stale.",
   );
+  const blocked = useRefreshBlocked();
+  const manualPendingRef = useRef(false);
+  const [hostedBuild, setHostedBuild] = useState<string | null>(null);
+  const canRefreshRef = useRef(false);
+  useLayoutEffect(() => {
+    canRefreshRef.current = autoRefresh && state === "paired" && !blocked;
+  }, [autoRefresh, state, blocked]);
   const refreshAttemptRef = useRef<Promise<FreshAppRefreshResult> | null>(null);
   const refreshKeysRef = useRef(new Set<string>());
   const refreshGuardsCommittedRef = useRef(false);
@@ -129,10 +138,17 @@ export function usePwaLifecycle({
         result = await refreshWithFreshAppUrl(
           undefined,
           () => {
+            if (
+              !isMountedRef.current ||
+              (refreshKey && (!canRefreshRef.current || document.visibilityState === "hidden"))
+            ) {
+              return false;
+            }
             refreshGuardsCommittedRef.current = true;
             for (const key of refreshKeysRef.current) {
               setRefreshGuard(key);
             }
+            return undefined;
           },
           refreshValue,
         );
@@ -165,9 +181,20 @@ export function usePwaLifecycle({
   }, []);
 
   const refreshInstalledApp = useCallback(async () => {
+    if (appRefreshBlocked()) {
+      manualPendingRef.current = true;
+      setRefreshMessage("Refresh queued. Finish the current session or clear unsaved work first.");
+      return;
+    }
+    manualPendingRef.current = false;
     setRefreshMessage("Refreshing app...");
     const result = await runRefreshAttempt();
     if (!result.navigationStarted && isMountedRef.current) {
+      if (appRefreshBlocked()) {
+        manualPendingRef.current = true;
+        setRefreshMessage("Refresh queued until your work is finished.");
+        return;
+      }
       setRefreshMessage(
         "Could not refresh the app. Check this browser's site permissions and try again.",
       );
@@ -175,27 +202,44 @@ export function usePwaLifecycle({
   }, [runRefreshAttempt]);
 
   useEffect(() => {
-    if (!autoRefresh || state !== "paired" || !activePc) {
+    if (manualPendingRef.current && !blocked) {
+      void refreshInstalledApp();
+    }
+  }, [blocked, refreshInstalledApp]);
+
+  useEffect(() => {
+    if (!autoRefresh || blocked || state !== "paired" || !activePc?.transportMode) {
+      return;
+    }
+    const url = hostedBuildUrl(import.meta.env.BASE_URL, window.location);
+    if (url) {
+      return watchHostedBuild(url, setHostedBuild);
+    }
+    return undefined;
+  }, [autoRefresh, blocked, state, activePc?.id, activePc?.transportMode]);
+
+  useEffect(() => {
+    if (!autoRefresh || blocked || appRefreshBlocked() || state !== "paired" || !activePc) {
       return;
     }
 
-    const webClientBuildId = hostStatus?.webClientBuildId;
-    if (!shouldRefreshWebClient(activePc, webClientBuildId)) {
+    const hosted = activePc.transportMode !== undefined;
+    const id = hosted ? hostedBuild : hostStatus?.webClientBuildId;
+    if (!id || (hosted ? id === __WEB_BUILD_ID__ : !shouldRefreshWebClient(activePc, id))) {
       return;
     }
-
-    const refreshKey = getAutoRefreshSessionKey(clientId, activePc.id, webClientBuildId);
-    const refreshValue = `host:${webClientBuildId}`;
+    const refreshValue = (hosted ? "hosted:" : "host:") + id;
+    const refreshKey = getAutoRefreshSessionKey(clientId, activePc.id, hosted ? refreshValue : id);
     if (hasRefreshGuard(refreshKey) || hasRefreshUrlGuard(refreshValue)) {
       return;
     }
 
     void runRefreshAttempt(refreshKey, refreshValue).then((result) => {
-      if (!result.navigationStarted && isMountedRef.current) {
+      if (!result.navigationStarted && isMountedRef.current && !appRefreshBlocked()) {
         setRefreshMessage("Could not refresh the app automatically. Use Refresh app to try again.");
       }
     });
-  }, [activePc, autoRefresh, clientId, hostStatus, runRefreshAttempt, state]);
+  }, [activePc, autoRefresh, blocked, clientId, hostStatus, hostedBuild, runRefreshAttempt, state]);
 
   return {
     installApp,

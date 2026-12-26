@@ -292,7 +292,8 @@ public sealed class WebHostService : IAsyncDisposable
                 "Phone webcam is unavailable."),
             () => phoneWebcamFeature?.AudioTargetStatus.IsReady == true,
             clientId => terminalCoordinator?.GetCapability(clientId) ?? new(false, false, null, null),
-            clientId => aiAssistantCoordinator?.GetCapability(clientId) ?? new(false, false, false, false, false, null));
+            clientId => aiAssistantCoordinator?.GetCapability(clientId) ?? new(false, false, false, false, false, null),
+            () => RelayEndpoint?.IsOfficial == true && AppDeveloperSettings.DirectCloudMedia());
         ComputerDiagnostics = computerDiagnosticsProbe is null
             ? new ComputerDiagnosticsProvider()
             : new ComputerDiagnosticsProvider(computerDiagnosticsProbe);

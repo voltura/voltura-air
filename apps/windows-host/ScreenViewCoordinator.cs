@@ -64,7 +64,8 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         RelayTurnConfiguration? relay = null,
         DateTimeOffset? now = null,
         string? renewalOf = null,
-        WebSocket? owner = null)
+        WebSocket? owner = null,
+        bool turnOnly = false)
     {
         if (!CanStart(clientId))
             return Failure("permission-denied", "Screen viewing is disabled for this device.");
@@ -79,6 +80,12 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
 
         string clientTranscript = $"VolturaAir screen-view:start:v2:{clientId}:{operationId}:{displayId}";
         if (renewalOf is not null) clientTranscript += $":renew:{renewalOf}";
+        if (turnOnly)
+        {
+            if (relay?.RelayOnly != true || owner is not RelayVirtualWebSocket)
+                return Failure("invalid-route", "A relay-only request requires a Cloud Relay grant.");
+            clientTranscript += ":turn-only";
+        }
         if (!_pairingManager.VerifyClientSignature(clientId, Encoding.UTF8.GetBytes(clientTranscript), clientSignature))
             return Failure("invalid-proof", "The WebRTC screen-view request could not be authenticated.");
 
@@ -106,10 +113,17 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 return Failure("renewal-unavailable", "The current screen connection cannot be renewed.");
         }
 
+        bool confirmPicture = renewalTarget is not null && (turnOnly || relay?.RelayOnly == false);
         IScreenViewWebRtcPeer peer;
         try
         {
-            peer = _peerFactory.Create(relay is null ? null : new ScreenViewPeerConfiguration(relay.HostIceServerUris, RelayOnly: true));
+            peer = _peerFactory.Create(relay is null ? null : new ScreenViewPeerConfiguration(
+                relay.HostIceServerUris, relay.RelayOnly, relay.DiscoveryUri)
+            {
+                LateCandidate = relay.LateCandidate,
+                TurnExpiresAt = relay.ExpiresAt,
+                ConfirmReplacementPicture = confirmPicture
+            });
         }
         catch (Exception ex) when (ex is ScreenViewWebRtcException or DllNotFoundException or BadImageFormatException)
         {
@@ -134,7 +148,9 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
             directQuality,
             relay?.MaximumBitrate,
             renewalTarget,
-            owner);
+            owner,
+            relay?.Mode ?? CloudMediaMode.Relay,
+            confirmPicture);
         PendingView? expired;
         bool busy;
         bool sameClientBusy;
@@ -180,7 +196,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (renewalTarget is null) _capture.PrepareVideo(source);
-            string offerSdp = await pending.CreateOfferAsync(cancellationToken).ConfigureAwait(false);
+            string offerSdp = CloudMedia.BindOffer(await pending.CreateOfferAsync(cancellationToken).ConfigureAwait(false), relay);
             cancellationToken.ThrowIfCancellationRequested();
             ScreenViewDevelopmentTrace.NegotiationEvent(_appLog, "trace_offer_ready");
             string offerHash = HashSdp(offerSdp);
@@ -206,7 +222,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 "The encrypted WebRTC screen connection is ready.",
                 offerSdp,
                 signature,
-                relay?.IceServers,
+                relay?.BrowserServers,
                 relay?.ExpiresAt,
                 relay?.UsageBytes,
                 relay?.CheckedAt,
@@ -278,7 +294,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     if (pending.MaximumBitrate is null || owner is not RelayVirtualWebSocket)
                         return new(false, "invalid-answer", "This Screen View connection cannot use Relay candidate updates.");
                     trickle = RelayIceCandidateUpdates.FromAnswer(peer, operationId, pending.OfferHash!, answerHash,
-                        answerSdp, owner, now ?? DateTimeOffset.UtcNow);
+                        answerSdp, owner, now ?? DateTimeOffset.UtcNow, pending.Mode);
                     if (trickle is null)
                         return new(false, "invalid-answer", "The WebRTC answer did not contain a valid Relay route.");
                 }
@@ -398,7 +414,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 active.Renewal = pending;
                 active.RequestKeyFrame();
             }
-            // The capture loop transfers the existing encoder output once the candidate accepts a keyframe.
+            // A negotiated replacement first proves decoding on its own events channel.
             // Native teardown stays off that loop and never delays input processing.
             await pending.Handover.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
@@ -914,7 +930,8 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     {
                         renewalResult = TrySendRenewalKeyFrame(active, renewal, selection.Revision, frame, cancellationToken);
                     }
-                    if (renewalResult != RenewalFrameResult.Promoted) active.RequestKeyFrame();
+                    if (renewalResult != RenewalFrameResult.Promoted && renewal.NeedsKeyFrame)
+                        active.RequestKeyFrame();
                 }
                 if (active.IsStopping || cancellationToken.IsCancellationRequested) return;
                 if (renewalResult == RenewalFrameResult.Abandoned)
@@ -923,6 +940,7 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                     continue;
                 }
                 if (active.Display.Revision != selection.Revision) continue;
+                active.RetryReplacementConfirmation();
                 active.RetryAudioAvailability();
                 cursorDelivery.Publish(active.Peer, displayId, frame?.Cursor);
                 if (frame is { Bytes.Length: > 0 })
@@ -1023,7 +1041,15 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
                 RetireCandidate();
                 return RenewalFrameResult.Abandoned;
             }
+            if (pending.ConfirmPicture && !pending.PictureReady)
+            {
+                // Send the same encoded keyframe on both routes. A slow or broken
+                // decoder must not retire the original video, cursor or sound.
+                pending.MarkProbeSent();
+                return RenewalFrameResult.UseOriginal;
+            }
             IScreenViewWebRtcPeer retired = active.ReplacePeer(candidate);
+            active.ConfirmReplacement = pending.ConfirmPicture;
             active.Trickle?.Retire();
             active.Trickle = pending.Trickle;
             pending.Trickle = null;
@@ -1221,7 +1247,9 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         DirectScreenQualityMode directQuality,
         int? maximumBitrate,
         ActiveView? renewalTarget,
-        WebSocket? owner)
+        WebSocket? owner,
+        CloudMediaMode mode,
+        bool confirmPicture)
     {
         private readonly Lock _peerGate = new();
         private IScreenViewWebRtcPeer? _peer = peer;
@@ -1238,6 +1266,13 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public int? MaximumBitrate { get; } = maximumBitrate;
         public ActiveView? RenewalTarget { get; } = renewalTarget;
         public WebSocket? Owner { get; } = owner;
+        public CloudMediaMode Mode { get; } = mode;
+        public bool ConfirmPicture { get; } = confirmPicture;
+        private long? _lastProbe;
+        public bool PictureReady => _lastProbe is not null && Volatile.Read(ref _peer)?.ReplacementPictureReceived == true;
+        public bool NeedsKeyFrame => !ConfirmPicture || PictureReady || _lastProbe is not { } last ||
+            Environment.TickCount64 - last >= 750;
+        public void MarkProbeSent() => _lastProbe = Environment.TickCount64;
         public TaskCompletionSource<IScreenViewWebRtcPeer?> Handover { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? OfferHash { get; private set; }
         private bool _stopRequested;
@@ -1371,6 +1406,12 @@ internal sealed class ScreenViewCoordinator : IAsyncDisposable
         public int? MaximumBitrate { get; } = maximumBitrate;
         public DirectScreenQualityMode DirectQuality { get; } = directQuality;
         public volatile PendingView? Renewal;
+        private static readonly byte[] ReplacementConfirmed = [9];
+        public bool ConfirmReplacement { get; set; }
+        public void RetryReplacementConfirmation()
+        {
+            if (ConfirmReplacement && Peer.TrySendEvent(ReplacementConfirmed)) ConfirmReplacement = false;
+        }
         public RelayIceCandidateUpdates? Trickle { get; set; }
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsOwnedBy(WebSocket ownerSocket) => ReferenceEquals(Volatile.Read(ref _owner), ownerSocket);

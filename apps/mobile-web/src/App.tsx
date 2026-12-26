@@ -12,6 +12,7 @@ import type { RemoteSettings } from "./foundation/settings/remoteSettings";
 import { useVolturaAirConnection } from "./foundation/connection/useVolturaAirConnection";
 import { usePcSettings } from "./foundation/settings/usePcSettings";
 import { usePwaLifecycle } from "./foundation/pwa/usePwaLifecycle";
+import { useRefreshHold } from "./foundation/pwa/refreshActivity";
 import { loadPairingQrScannerDialog, PairingGate, usePairingController } from "./features/pairing";
 import { useManualReconnectFeedback } from "./foundation/connection/useManualReconnectFeedback";
 import { AppHeader } from "./app/AppHeader";
@@ -493,6 +494,21 @@ export function App() {
 
     persistRemoteSetting(key, value);
   };
+  useRefreshHold(
+    Boolean(
+      isScreenViewOpen ||
+      phoneWebcamWorkspace !== null ||
+      isAppsOpen ||
+      isAiAssistantOpen ||
+      activeFileJobCount > 0 ||
+      tab === "files" ||
+      presentationSessionActive ||
+      pendingTextTransfer ||
+      pendingClipboardRead ||
+      connection.clipboardText ||
+      (terminalCapability?.active && terminalCapability.ownedByClient),
+    ),
+  );
   const {
     installApp,
     installPrompt,
@@ -506,7 +522,14 @@ export function App() {
     storageProtection,
   } = usePwaLifecycle({
     activePc,
-    autoRefresh: appSettings.autoRefresh,
+    autoRefresh:
+      appSettings.autoRefresh &&
+      tab === "trackpad" &&
+      !isSettingsOpen &&
+      !isModeSelectorOpen &&
+      !isDiagnosticsOpen &&
+      !activeCustomScreenId &&
+      !gyroSelected,
     clientId,
     hostStatus,
     state,

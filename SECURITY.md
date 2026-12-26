@@ -151,11 +151,24 @@ therefore forwards ciphertext and cannot grant permission or synthesize valid
 commands. It can still deny service and observe routing/network metadata and
 encrypted frame sizes.
 
-Relay screen media retains WebRTC DTLS-SRTP and uses short-lived relay-only TURN
-credentials. Signed credential requests require the active host routing key and
-reject timestamp/nonce replay. Usage thresholds restrict TURN issuance without
-affecting command authentication. A self-hosted relay changes endpoint and
-deployment ownership, not these application-layer security contracts.
+Cloud Relay defaults to TURN-only media and data channels. On the official
+service, **Preferences → Developer tools → Direct media in Cloud Relay** lets
+compatible paired endpoints negotiate a direct path for Screen viewing, Phone
+Webcam, Apps previews, files and screenshots, and Terminal. This experimental
+setting starts off. Direct discovery uses Cloudflare STUN and may expose
+network addresses to the other paired endpoint during setup. Encrypted control
+commands stay on the relay. Existing permission, pairing and revocation checks
+apply on every path. Older peers and custom relay endpoints retain the original
+policy.
+
+The authenticated session must negotiate the option before a signed offer can
+authorize direct discovery. The offer binds whether TURN is also allowed.
+Signed TURN credential requests require the active host routing key and reject
+timestamp/nonce replay. Usage thresholds restrict TURN issuance independently
+of command authentication. The official service can explicitly permit a
+direct-only attempt at the cutoff or when credentials are unavailable.
+Missing or invalid authorization never enables a new path. A direct-only
+connection has no TURN fallback. Screen media retains DTLS-SRTP protection.
 
 Screen negotiation accepts exactly send-only H.264 and stereo Opus offers with
 matching receive-only answers. The same **View PC screen** decision authorizes
@@ -164,16 +177,21 @@ are session-owned; their failure reports audio unavailable without weakening or
 terminating the video authorization. No microphone, recording, or remote audio
 control message is part of this boundary.
 
-Relay file transfer uses the exact signed TURN purpose `file-transfer` and a
-60-minute credential; existing media credentials remain 15 minutes. Transfer
-content remains DTLS-protected from Relay, counts toward the same usage warning
-and cutoff, and is canceled at credential expiry.
+File transfer and Terminal use distinct signed TURN purposes (`file-transfer`
+and `terminal`) and credentials lasting up to 60 minutes. Screen and webcam TURN
+credentials last up to 15 minutes. Encrypted file content stays DTLS-protected
+on both paths. Transfers with TURN credentials retain their expiry guard.
+If estimated screenshot or Apps preview traffic would reach the cutoff,
+Air excludes TURN or rejects the transfer when direct media is unavailable.
 
 Phone webcam reverses the authenticated Screen media direction: the paired browser's
 reconnect key signs the exact bounded start request and answer, and the pinned PC
 identity signs the offer hash. The host accepts one H.264 track and, only when
 explicitly requested and locally available, one Opus track; it rejects mismatched
-media and stale signaling and enforces relay-only candidates in Relay mode. Opus
+media, stale signaling and candidates outside the negotiated policy. The
+phone validates a replacement camera before publishing it. Private preview
+and its framing grid stay on the phone. Compatible sessions can request
+operation-scoped Windows decode status through the signed negotiation. Opus
 processing is duration-bounded and writes only to the verified local VB-CABLE endpoint.
 The host page's explicit audio test opens the corresponding base `CABLE Output`
 capture endpoint with a duration-bounded buffer, rejects VB-CABLE itself as the

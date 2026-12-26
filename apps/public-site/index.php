@@ -89,7 +89,7 @@ function waves(): void
         if (localStorage.getItem('voltura-site-theme') === 'light') document.documentElement.dataset.theme = 'light';
       } catch { /* The page works with storage disabled. */ }
     </script>
-    <link rel="stylesheet" href="./home/home.css?v=20261221">
+    <link rel="stylesheet" href="./home/home.css?v=20261226">
     <script defer src="./home/home.js?v=20261220"></script>
   </head>
   <body id="top">

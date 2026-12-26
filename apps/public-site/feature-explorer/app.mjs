@@ -186,7 +186,7 @@ function permissionRows(f) {
 }
 function relayLimit(f) {
   return f.media && state.mode === "relay"
-    ? "Relay media and data peers use a shared service allowance. At the service warning threshold, media is restricted to Data saver; at the cutoff, new credentials stop while ordinary command relay remains available. These service-wide thresholds can change and are not your personal monthly allowance. See the PC’s Connection page for current usage and limits."
+    ? "Encrypted commands stay on Cloud Relay. By default, media and transfers use TURN when permitted. Its monthly allowance is shared across the service. At the warning threshold, video uses Data saver. At the cutoff, new TURN sessions stop. Check Connection on the PC for limits. Optional direct media can expose network addresses to the paired device."
     : null;
 }
 function renderDetail() {
@@ -196,7 +196,7 @@ function renderDetail() {
     steps = setupSteps(f, state);
   const notices = [...r.blockers.map((b) => b.text), ...r.checks];
   $("#feature-detail").innerHTML =
-    `<div class="detail-title-row"><span class="feature-icon">${icon(f.icon)}</span><h2 id="feature-title" tabindex="-1">${f.title}</h2></div><div class="detail-context"><span>${devices[state.device].label}</span><span>${modes[state.mode].label}</span><span>${profileLabel()}</span></div><p class="lead">${f.summary}</p><div class="status-notice ${r.status}-notice"><strong>${icon(r.status === "available" ? "check" : "info")}${r.label}${r.status === "available" ? " with this setup" : ""}</strong>${notices.length ? notices.map((n) => `<p>${esc(n)}</p>`).join("") : "<p>Supported by the documented product rules with the selected access profile.</p>"}${r.blockers.length ? `<div class="notice-actions">${r.blockers.some((b) => b.code === "https") ? '<button class="primary-button" data-fix="https">Use Enhanced Direct</button>' : ""}${r.blockers.some((b) => b.code === "device") ? '<button class="primary-button" data-fix="device">Explore with iPhone</button>' : ""}${r.blockers.some((b) => ["profile", "permission"].includes(b.code)) ? '<button class="primary-button" data-fix="profile">Explore with My device</button>' : ""}</div>` : ""}</div><section class="detail-section"><h3>${icon("check-check")} What you can do</h3>${listHtml(f.capabilities)}</section><section class="detail-section"><h3>${icon("shield-check")} Permissions on the PC</h3>${permissionRows(f)}<p class="permission-help">Change access in Windows host → Devices → this device. The explorer does not change these settings.</p></section><section class="detail-section"><h3>${icon("info")} Before you use it</h3>${listHtml([...f.limits, ...(relayLimit(f) ? [relayLimit(f)] : [])], "minus")}</section><section class="setup-section"><div class="setup-heading"><h3>Your setup path</h3><button class="subtle-button" id="copy-guide">${icon("copy")} Copy guide</button></div>${r.blockers.length ? '<p class="permission-help">Resolve the requirements above to use this feature. The steps below describe the currently selected connection.</p>' : ""}<ol class="setup-steps">${steps.map((s, i) => `<li class="setup-step"><span class="setup-step-num">${i + 1}</span><div><strong>${s.title}</strong><p>${esc(s.text)}</p></div></li>`).join("")}</ol><div class="guide-actions"><a class="primary-button" href="${SOURCE.base}/releases/latest" target="_blank" rel="noopener noreferrer">Get Voltura Air for Windows ${icon("arrow-up-right")}</a><a class="secondary-button" href="${SOURCE.base}/blob/${SOURCE.sha}/README.md#connect" target="_blank" rel="noopener noreferrer">Connection guide ${icon("arrow-up-right")}</a>${f.demoStart == null ? "" : `<a class="secondary-button" href="https://youtu.be/J4OQqpruCrg?t=${f.demoStart}" target="_blank" rel="noopener noreferrer">Watch demo ${icon("arrow-up-right")}</a>`}${f.id === "custom" ? `<a class="secondary-button" href="https://voltura.se/air/screens/" target="_blank" rel="noopener noreferrer">Browse library ${icon("arrow-up-right")}</a>` : ""}</div></section><details class="technical-details"><summary>Device & connection notes</summary><p>${devices[state.device].note}</p><p>${modes[state.mode].note}</p><p>Pairings are remembered until removed or browser data is cleared. Changing between the local HTTP controller and the hosted HTTPS controller uses separate browser storage; pair again if prompted. If an identity check asks for fresh pairing, scan a new QR from your PC.</p><p>This guide follows Voltura Air 1.7.5 at ${SOURCE.sha.slice(0, 7)}, checked ${SOURCE.date}. Installed release builds may differ. Browser-specific features are checked by the actual controller, not by your selection here.</p></details><div class="detail-source"><a href="${SOURCE.base}/blob/${SOURCE.sha}/docs/features.md#${f.source}" target="_blank" rel="noopener noreferrer">Read feature documentation ${icon("arrow-up-right")}</a><span>Source: ${SOURCE.sha.slice(0, 7)}</span></div>`;
+    `<div class="detail-title-row"><span class="feature-icon">${icon(f.icon)}</span><h2 id="feature-title" tabindex="-1">${f.title}</h2></div><div class="detail-context"><span>${devices[state.device].label}</span><span>${modes[state.mode].label}</span><span>${profileLabel()}</span></div><p class="lead">${f.summary}</p><div class="status-notice ${r.status}-notice"><strong>${icon(r.status === "available" ? "check" : "info")}${r.label}${r.status === "available" ? " with this setup" : ""}</strong>${notices.length ? notices.map((n) => `<p>${esc(n)}</p>`).join("") : "<p>Supported by the documented product rules with the selected access profile.</p>"}${r.blockers.length ? `<div class="notice-actions">${r.blockers.some((b) => b.code === "https") ? '<button class="primary-button" data-fix="https">Use Enhanced Direct</button>' : ""}${r.blockers.some((b) => b.code === "device") ? '<button class="primary-button" data-fix="device">Explore with iPhone</button>' : ""}${r.blockers.some((b) => ["profile", "permission"].includes(b.code)) ? '<button class="primary-button" data-fix="profile">Explore with My device</button>' : ""}</div>` : ""}</div><section class="detail-section"><h3>${icon("check-check")} What you can do</h3>${listHtml(f.capabilities)}</section><section class="detail-section"><h3>${icon("shield-check")} Permissions on the PC</h3>${permissionRows(f)}<p class="permission-help">Change access in Windows host → Devices → this device. The explorer does not change these settings.</p></section><section class="detail-section"><h3>${icon("info")} Before you use it</h3>${listHtml([...f.limits, ...(relayLimit(f) ? [relayLimit(f)] : [])], "minus")}</section><section class="setup-section"><div class="setup-heading"><h3>Your setup path</h3><button class="subtle-button" id="copy-guide">${icon("copy")} Copy guide</button></div>${r.blockers.length ? '<p class="permission-help">Resolve the requirements above to use this feature. The steps below describe the currently selected connection.</p>' : ""}<ol class="setup-steps">${steps.map((s, i) => `<li class="setup-step"><span class="setup-step-num">${i + 1}</span><div><strong>${s.title}</strong><p>${esc(s.text)}</p></div></li>`).join("")}</ol><div class="guide-actions"><a class="primary-button" href="${SOURCE.base}/releases/latest" target="_blank" rel="noopener noreferrer">Get Voltura Air for Windows ${icon("arrow-up-right")}</a><a class="secondary-button" href="${SOURCE.base}/blob/${SOURCE.sha}/README.md#connect" target="_blank" rel="noopener noreferrer">Connection guide ${icon("arrow-up-right")}</a>${f.demoStart == null ? "" : `<a class="secondary-button" href="https://youtu.be/J4OQqpruCrg?t=${f.demoStart}" target="_blank" rel="noopener noreferrer">Watch demo ${icon("arrow-up-right")}</a>`}${f.id === "custom" ? `<a class="secondary-button" href="https://voltura.se/air/screens/" target="_blank" rel="noopener noreferrer">Browse library ${icon("arrow-up-right")}</a>` : ""}</div></section><details class="technical-details"><summary>Device & connection notes</summary><p>${devices[state.device].note}</p><p>${modes[state.mode].note}</p><p>Pairings are remembered until removed or browser data is cleared. Changing between the local HTTP controller and the hosted HTTPS controller uses separate browser storage; pair again if prompted. If an identity check asks for fresh pairing, scan a new QR from your PC.</p><p>This guide follows Voltura Air at ${SOURCE.sha.slice(0, 7)}, checked ${SOURCE.date}. Installed release builds may differ. Browser-specific features are checked by the actual controller, not by your selection here.</p></details><div class="detail-source"><a href="${SOURCE.base}/blob/${SOURCE.sha}/docs/features.md#${f.source}" target="_blank" rel="noopener noreferrer">Read feature documentation ${icon("arrow-up-right")}</a><span>Source: ${SOURCE.sha.slice(0, 7)}</span></div>`;
 }
 function showSelectedFeature() {
   const dialog = $("#feature-dialog");
@@ -229,7 +229,8 @@ function renderComparison() {
   const rows = [
     ["Where it works", "Same trusted LAN", "Same private LAN", "Across networks"],
     ["Internet needed", "No", "App loading + setup", "Throughout"],
-    ["Established traffic", "Local network", "Local network", "Encrypted relay"],
+    ["Control commands", "Local network", "Local network", "Encrypted relay"],
+    ["Media and transfers", "Local network", "Local network", "TURN or optional direct path"],
     ["Gyro & phone webcam", "Not on local HTTP", "With device support", "With device support"],
     [
       "Device-local saving",
@@ -238,7 +239,7 @@ function renderComparison() {
       "With browser support",
     ],
     ["Incoming PC connection", "Yes", "Yes, local network", "No"],
-    ["Shared relay allowance", "No", "No", "Yes, media / TURN"],
+    ["Shared relay allowance", "No", "No", "TURN traffic"],
   ];
   $("#comparison-content").innerHTML = `<div class="comparison-cards">${Object.entries(modes)
     .map(
@@ -257,7 +258,7 @@ function renderComparison() {
     )
     .join(
       "",
-    )}</tbody></table></div><p class="comparison-note">All three routes require a running Windows 11 host and pairing. Enhanced Direct still needs LAN reachability. For Relay, check the PC’s Connection page for current service-wide media usage. Nothing switches automatically if a route fails.</p>`;
+    )}</tbody></table></div><p class="comparison-note">All three options require pairing and a running Windows 11 PC. Enhanced Direct requires a local network. With Cloud Relay, encrypted commands stay on the relay even if media connects directly. ${modes.relay.note}</p>`;
 }
 async function copy(text, container, trigger) {
   container.querySelector(".copy-fallback")?.remove();
@@ -447,6 +448,9 @@ try {
   if (["dark", "light"].includes(t)) setTheme(t);
 } catch {}
 hydrate();
+$("#source-link").href = `${SOURCE.base}/tree/${SOURCE.sha}`;
+$("#source-date").textContent = SOURCE.date;
+$("#source-sha").textContent = SOURCE.sha.slice(0, 7);
 restoreSelection(params);
 render();
 if (selected) {

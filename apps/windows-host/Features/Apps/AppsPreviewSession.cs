@@ -47,7 +47,8 @@ internal sealed class AppsPreviewSession(
         string[] lines = answerSdp.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (GetDataChannelMid(lines) != mid) return null;
         return RelayIceCandidateUpdates.FromDescription(addRemoteCandidate, () => Cancellation.IsCancellationRequested,
-            mid, lines, operationId, OfferHash, answerHash, Socket, DateTimeOffset.UtcNow);
+            mid, lines, operationId, OfferHash, answerHash, Socket, DateTimeOffset.UtcNow,
+            Relay?.Mode ?? CloudMediaMode.Relay);
     }
 
     private static string? GetDataChannelMid(string[] lines)

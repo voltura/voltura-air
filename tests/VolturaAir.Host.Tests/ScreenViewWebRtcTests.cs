@@ -317,6 +317,7 @@ public sealed class ScreenViewWebRtcTests
 
     private sealed class FakeTurnTlsBridge : ITurnTlsBridge
     {
+        public Task Completion => Task.CompletedTask;
         public string LocalIceServerUri => "turn:user:credential@127.0.0.1:41234?transport=udp";
         public string? FailureCode => null;
         public void Dispose()

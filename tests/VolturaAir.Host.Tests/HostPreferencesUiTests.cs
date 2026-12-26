@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using VolturaAir.Host.Features.Preferences;
+using VolturaAir.Host.Ui;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using WpfFocusManager = System.Windows.Input.FocusManager;
 
@@ -11,6 +12,46 @@ namespace VolturaAir.Host.Tests;
 
 public sealed partial class HostUiLayoutTests
 {
+    [Fact]
+    public void CloudMediaGuideDeveloperCheckboxDefaultsToAutomaticAndChangesNewConnections()
+    {
+        RunOnStaThread(() =>
+        {
+            var window = new Window();
+            window.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/VolturaAir.Host;component/MainWindow.Styles.xaml", UriKind.Relative)
+            });
+            WpfTheme.Apply(window);
+            var visuals = new HostVisualFactory(window.Resources);
+            var search = new PreferencesSearchRegistry();
+            using var toasts = new HostToastPresenter(new Grid(), visuals, static () => "Voltura Air");
+            try
+            {
+                var section = new DeveloperSettingsSection(
+                    window, new SearchPowerController(), new FakeWorkstationLockPolicy(WorkstationLockPolicyState.Unavailable),
+                    NullAppLog.Instance, visuals, new PreferencesVisualFactory(visuals, search), toasts, static () => { });
+                section.AddTo(new StackPanel());
+                const string label = "Force TURN relay for media";
+                var found = Assert.Single(search.Match(label));
+                var control = Assert.IsType<SettingsCheckBox>(found.Entry.FocusTarget);
+                Assert.Equal(label, control.Label);
+                Assert.False(control.IsChecked);
+                Assert.False(AppDeveloperSettings.ForceTurnRelayForMedia());
+                var toggle = Assert.IsType<CheckBox>(control.FindName("Toggle"));
+                toggle.IsChecked = true;
+                Assert.True(AppDeveloperSettings.ForceTurnRelayForMedia());
+                toggle.IsChecked = false;
+                Assert.False(AppDeveloperSettings.ForceTurnRelayForMedia());
+            }
+            finally
+            {
+                AppDeveloperSettings.SetForceTurnRelayForMedia(false);
+                window.Close();
+            }
+        });
+    }
+
     [Fact]
     public void CustomPointerUnavailableMessageIsShort()
     {

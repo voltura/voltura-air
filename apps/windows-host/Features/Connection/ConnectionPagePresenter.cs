@@ -95,20 +95,20 @@ internal static class ConnectionPagePresenter
 
     internal static (RelayGuideRoute Route, string Title, string Description) GetRelayGuide(
         string? customEndpoint,
-        bool directCloudMediaEnabled)
+        bool forceTurnRelayForMedia)
     {
         if (!string.IsNullOrWhiteSpace(customEndpoint))
         {
             return (RelayGuideRoute.Custom, "Custom relay",
-                "Encrypted commands use your custom service. Direct media is available only with Voltura Cloud.");
+                "Encrypted commands use your custom service. Automatic direct media is available only with Voltura Cloud.");
         }
 
         const string title = "Cloud Relay through Voltura";
-        return directCloudMediaEnabled
-            ? (RelayGuideRoute.CloudWithDirectMedia, title,
-                "Encrypted commands use Voltura Cloud. Media and transfers can connect directly, with TURN as a fallback when allowed.")
-            : (RelayGuideRoute.Cloud, title,
-                "Control your PC over the Internet. Encrypted commands use Voltura Cloud. Media and transfers use TURN when allowed.");
+        return forceTurnRelayForMedia
+            ? (RelayGuideRoute.TurnOnly, title,
+                "Encrypted commands use Voltura Cloud. New streams and transfers require TURN and stop if it is unavailable.")
+            : (RelayGuideRoute.Automatic, title,
+                "Encrypted commands use Voltura Cloud. Media and transfers automatically try a direct path and TURN when permitted. The paired device may see network addresses.");
     }
 
     internal static string FormatRelayStatus(RelayConnectionState state, string? failureCode, bool customRelay) => state switch

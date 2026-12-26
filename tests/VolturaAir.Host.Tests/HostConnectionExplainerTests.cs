@@ -15,29 +15,31 @@ public sealed partial class HostUiLayoutTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PendingCloudMediaGuideRespectsTheOfficialEndpointAndOptIn(bool enabled)
+    public void PendingCloudMediaGuideRespectsTheOfficialEndpointAndForceTurn(bool forceTurn)
     {
         RunOnStaThread(() =>
         {
             var page = new ConnectionPageView(
                 static () => { }, static () => { }, static () => { }, static () => { },
                 static _ => { }, static _ => { }, static _ => { }, static _ => { },
-                static _ => { }, static () => { }, static () => { }, directCloudMediaEnabled: enabled)
+                static _ => { }, static () => { }, static () => { }, forceTurnRelayForMedia: forceTurn)
             {
                 TransportMode = ConnectionTransportMode.Relay
             };
             var description = Assert.IsType<TextBlock>(page.FindName("RelayDescriptionText"));
-            var expected = enabled ? RelayGuideRoute.CloudWithDirectMedia : RelayGuideRoute.Cloud;
+            var expected = forceTurn ? RelayGuideRoute.TurnOnly : RelayGuideRoute.Automatic;
             Assert.Equal(expected, page.CurrentRelayRoute);
-            Assert.Equal(enabled, description.Text.Contains("can connect directly", StringComparison.Ordinal));
+            Assert.Contains(forceTurn ? "require TURN" : "automatically try", description.Text, StringComparison.Ordinal);
+            Assert.Equal(!forceTurn, description.Text.Contains("network addresses", StringComparison.Ordinal));
             Assert.Contains("Encrypted commands", description.Text, StringComparison.Ordinal);
             page.CustomRelayEndpoint = "https://relay.example";
             Assert.Equal(RelayGuideRoute.Custom, page.CurrentRelayRoute);
             Assert.Contains("your custom service", description.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("require TURN", description.Text, StringComparison.Ordinal);
             page.CustomRelayEndpoint = string.Empty;
             Assert.Equal(expected, page.CurrentRelayRoute);
             Assert.Equal(ConnectionTransportMode.Relay, page.CurrentTransportMode);
-            Assert.False(AppDeveloperSettings.DirectCloudMedia());
+            Assert.False(AppDeveloperSettings.ForceTurnRelayForMedia());
         });
     }
 
@@ -75,9 +77,9 @@ public sealed partial class HostUiLayoutTests
                 var media = Assert.IsType<Canvas>(diagram.FindName("DirectMediaPanel"));
                 var turn = Assert.IsType<Canvas>(diagram.FindName("TurnRoutePanel"));
                 var subtitle = Assert.IsType<TextBlock>(diagram.FindName("RelayGuideSubtitle"));
-                foreach (var route in new[] { RelayGuideRoute.Cloud, RelayGuideRoute.CloudWithDirectMedia, RelayGuideRoute.Custom })
+                foreach (var route in new[] { RelayGuideRoute.Automatic, RelayGuideRoute.TurnOnly, RelayGuideRoute.Custom })
                 {
-                    var direct = route == RelayGuideRoute.CloudWithDirectMedia;
+                    var direct = route == RelayGuideRoute.Automatic;
                     var custom = route == RelayGuideRoute.Custom;
                     diagram.ShowRoute(ConnectionTransportMode.Relay, true, animate: true, route);
                     diagram.UpdateLayout();
@@ -90,8 +92,13 @@ public sealed partial class HostUiLayoutTests
                     Assert.Contains(custom ? "configured relay" : "Voltura Cloud Relay", subtitle.Text, StringComparison.Ordinal);
                     string accessible = AutomationProperties.GetName(diagram);
                     Assert.Contains("encrypted commands", accessible, StringComparison.OrdinalIgnoreCase);
-                    if (!custom) Assert.Contains("TURN", accessible, StringComparison.Ordinal);
-                    if (direct) Assert.Contains("network addresses", accessible, StringComparison.Ordinal);
+                    if (!custom)
+                    {
+                        var title = Assert.IsType<TextBlock>(diagram.FindName("TurnRouteTitle"));
+                        Assert.Equal(direct ? "TURN fallback" : "TURN only", title.Text);
+                        Assert.Contains(direct ? "in parallel" : "require TURN", accessible, StringComparison.Ordinal);
+                    }
+                    Assert.Equal(direct, accessible.Contains("network addresses", StringComparison.Ordinal));
                     Assert.InRange(diagram.ActualHeight, 100, 400);
                     Assert.Equal(632, diagram.ActualWidth, precision: 1);
                     var explanation = Assert.IsType<TextBlock>(diagram.FindName("RouteExplanationText"));
@@ -116,7 +123,7 @@ public sealed partial class HostUiLayoutTests
                     Assert.Equal(0, diagram.ActiveDirectMediaPassCount);
                     Assert.Equal(0, diagram.ActiveTurnPassCount);
                 }
-                diagram.ShowRoute(ConnectionTransportMode.DirectLan, true, animate: false, RelayGuideRoute.CloudWithDirectMedia);
+                diagram.ShowRoute(ConnectionTransportMode.DirectLan, true, animate: false);
                 Assert.True(diagram.ShowsInitialLoadStage);
                 Assert.Equal(Visibility.Collapsed, media.Visibility);
                 Assert.Equal(Visibility.Collapsed, turn.Visibility);

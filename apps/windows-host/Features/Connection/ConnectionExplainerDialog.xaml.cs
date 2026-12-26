@@ -59,7 +59,7 @@ public partial class ConnectionExplainerDialog : Window
         ConnectionTransportMode initialMethod,
         bool enhancedCapabilitiesEnabled,
         Func<bool> allowsAutomaticMotion,
-        RelayGuideRoute relayRoute = RelayGuideRoute.Cloud) =>
+        RelayGuideRoute relayRoute = RelayGuideRoute.Automatic) =>
         new(owner, initialMethod, enhancedCapabilitiesEnabled, relayRoute, allowsAutomaticMotion);
 
     private void OnLoaded(object sender, RoutedEventArgs eventArgs)

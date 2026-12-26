@@ -30,13 +30,13 @@ internal sealed class DeveloperSettingsSection(
         gestureDebug.Unchecked += (_, _) => AppDeveloperSettings.SetEnableGestureDebug(false);
         toggles.Children.Add(gestureDebug);
 
-        var directMedia = preferenceVisuals.Register(
-            visuals.CreateCheckBox("Direct media in Cloud Relay", AppDeveloperSettings.DirectCloudMedia()));
-        directMedia.Checked += (_, _) => AppDeveloperSettings.SetDirectCloudMedia(true);
-        directMedia.Unchecked += (_, _) => AppDeveloperSettings.SetDirectCloudMedia(false);
-        toggles.Children.Add(directMedia);
+        var forceTurn = preferenceVisuals.Register(
+            visuals.CreateCheckBox("Force TURN relay for media", AppDeveloperSettings.ForceTurnRelayForMedia()));
+        forceTurn.Checked += (_, _) => AppDeveloperSettings.SetForceTurnRelayForMedia(true);
+        forceTurn.Unchecked += (_, _) => AppDeveloperSettings.SetForceTurnRelayForMedia(false);
+        toggles.Children.Add(forceTurn);
         parent.Children.Add(visuals.CreateMutedText(
-            "Experimental. New streams and transfers can connect directly, exposing network addresses to the paired device. Commands stay on Voltura Cloud Relay. TURN remains available when permitted."));
+            "Voltura Cloud Relay automatically tries direct media alongside TURN when permitted. Direct attempts can reveal network addresses to the paired device. Check this box to require TURN for new streams and transfers."));
 
         AddWindowsLockPolicySetting(preferenceVisuals.AddNestedSection(parent, "Windows locking"));
     }

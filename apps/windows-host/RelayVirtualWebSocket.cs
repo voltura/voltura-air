@@ -20,6 +20,32 @@ internal sealed class RelayVirtualWebSocket(
     private byte[]? _remainder;
     private int _remainderOffset;
     private RelaySessionCrypto? _crypto;
+    private Func<bool>? _allowsDirectMedia;
+    private Func<LateRelayCandidate>? _createLateCandidate;
+
+    internal bool SupportsCloudClock { get; private set; }
+
+    internal void NegotiateCloudMedia(Func<bool> allowsDirectMedia, Func<LateRelayCandidate> createLateCandidate,
+        bool parallel = true)
+    {
+        if (_crypto is null) return;
+        SupportsCloudClock = true;
+        if (parallel && allowsDirectMedia())
+        {
+            _createLateCandidate = createLateCandidate;
+            Volatile.Write(ref _allowsDirectMedia, allowsDirectMedia);
+        }
+        else
+        {
+            Volatile.Write(ref _allowsDirectMedia, null);
+            _createLateCandidate = null;
+        }
+    }
+
+    internal bool DirectMediaNegotiated => State == WebSocketState.Open && _crypto is not null &&
+        Volatile.Read(ref _allowsDirectMedia)?.Invoke() == true;
+
+    internal LateRelayCandidate? CreateLateCandidate() => _createLateCandidate?.Invoke();
     private int _closeStarted;
 
     public override WebSocketCloseStatus? CloseStatus => _closeStatus;

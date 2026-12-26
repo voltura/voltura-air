@@ -41,6 +41,7 @@ internal static class ProtocolFrameAssert
         ["phone.webcam.start.result"] = ["operationId", "succeeded", "message"],
         ["phone.webcam.answer.result"] = ["operationId", "succeeded", "message"],
         ["phone.webcam.stop.result"] = ["operationId", "succeeded", "message"],
+        ["phone.webcam.received"] = ["operationId", "width", "height", "stalled"],
         ["phone.webcam.ended"] = ["operationId", "reason", "message"],
         ["file.transfer.start.result"] = ["operationId", "succeeded", "message"],
         ["file.transfer.offer"] = ["transferId", "direction", "fileName", "declaredSize", "offerSdp", "hostSignature"],

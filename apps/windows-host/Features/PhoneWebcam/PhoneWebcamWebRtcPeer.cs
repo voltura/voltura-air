@@ -60,6 +60,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     private readonly bool _relayOnly;
     private readonly bool _useMicrophone;
     private readonly List<ITurnTlsBridge> _turnTlsBridges = [];
+    private readonly CloudIceTransport _cloudIce;
     private readonly GCHandle _selfHandle;
     private int _peer;
     private int _track;
@@ -75,7 +76,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
             : null;
         _mediaOpen = _audioTrackOpen is null ? _trackOpen.Task : Task.WhenAll(_trackOpen.Task, _audioTrackOpen.Task);
         _useMicrophone = useMicrophone;
-        _relayOnly = relay is not null;
+        _relayOnly = relay?.RelayOnly == true;
         _maximumBitrate = relay?.MaximumBitrate ?? PhoneWebcamReceiveRate.DirectMaximumBitrate;
         _descriptionCallback = OnDescription;
         _stateCallback = OnState;
@@ -90,30 +91,25 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         {
             uint videoSsrc = CreateSsrc();
             uint audioSsrc = useMicrophone ? CreateSsrc(videoSsrc) : 0;
-            IReadOnlyList<string> configuredIceServers = relay is null
-                ? []
-                : TurnTlsIceServerMapper.Map(relay.HostIceServerUris, endpoint =>
-                {
-                    var bridge = new TurnTlsBridge(endpoint);
-                    _turnTlsBridges.Add(bridge);
-                    return bridge.LocalIceServerUri;
-                });
-            using var iceServers = new NativeIceServerList(configuredIceServers);
+            _cloudIce = new CloudIceTransport(relay?.HostIceServerUris ?? [], relay?.RelayOnly == true,
+                relay?.DiscoveryUri, static endpoint => new TurnTlsBridge(endpoint), _turnTlsBridges, _offer, CompleteOffer, relay?.LateCandidate);
+            using var iceServers = new NativeIceServerList(_cloudIce.Servers);
             var configuration = new LibDataChannelNative.Configuration
             {
                 IceServers = iceServers.Pointer,
                 IceServersCount = iceServers.Count,
                 CertificateType = LibDataChannelNative.CertificateType.Ecdsa,
-                IceTransportPolicy = relay is null
+                IceTransportPolicy = relay?.RelayOnly != true
                     ? LibDataChannelNative.TransportPolicy.All
                     : LibDataChannelNative.TransportPolicy.Relay,
-                EnableIceTcp = relay is null ? (byte)0 : (byte)1,
+                EnableIceTcp = _cloudIce.HasTurn ? (byte)1 : (byte)0,
                 DisableAutoNegotiation = 1,
                 ForceMediaTransport = 1,
                 Mtu = 1280
             };
             _peer = EnsureCreated(LibDataChannelNative.rtcCreatePeerConnection(in configuration), "create peer connection");
             LibDataChannelNative.rtcSetUserPointer(_peer, pointer);
+            EnsureSuccess(_cloudIce.Listen(_peer, relay?.ExpiresAt, StopTransport), "watch for usable media routes");
             EnsureSuccess(LibDataChannelNative.rtcSetLocalDescriptionCallback(_peer, _descriptionCallback), "set description callback");
             EnsureSuccess(LibDataChannelNative.rtcSetStateChangeCallback(_peer, _stateCallback), "set state callback");
             EnsureSuccess(LibDataChannelNative.rtcSetGatheringStateChangeCallback(_peer, _gatheringCallback), "set gathering callback");
@@ -205,7 +201,9 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         EnsureSuccess(LibDataChannelNative.rtcSetLocalDescription(_peer, "offer"), "create complete offer");
-        return await _offer.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        return await _cloudIce.WaitAsync(_offer, timeout.Token).ConfigureAwait(false);
     }
 
     public void ValidateAnswer(string answerSdp)
@@ -221,9 +219,11 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
     public void ApplyAnswer(string answerSdp)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (!_cloudIce.Accepts(answerSdp)) throw new InvalidOperationException("Invalid camera media route.");
         if (SupportsBitrateFeedback(answerSdp))
             Volatile.Write(ref _receiveRate, new PhoneWebcamReceiveRate(_maximumBitrate));
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply browser answer");
+        _cloudIce.LateCandidate?.Answered();
     }
 
     internal static bool SupportsBitrateFeedback(string answerSdp)
@@ -313,6 +313,7 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
             LibDataChannelNative.rtcSetUserPointer(audioTrack, 0);
             _ = LibDataChannelNative.rtcDeleteTrack(audioTrack);
         }
+        _cloudIce?.Dispose();
         if (peer > 0)
         {
             LibDataChannelNative.rtcSetUserPointer(peer, 0);
@@ -324,37 +325,22 @@ internal sealed class PhoneWebcamWebRtcPeer : IPhoneWebcamWebRtcPeer
         _turnTlsBridges.Clear();
     }
 
-    private void CompleteOffer()
+    private void CompleteOffer(bool final = true)
     {
-        if (_turnTlsBridges.FirstOrDefault(bridge => bridge.FailureCode is not null) is { FailureCode: not null })
+        if (_offer.Task.IsCompleted) return;
+        if (!_cloudIce.AllowsDirect && _turnTlsBridges.Any(bridge => bridge.FailureCode is not null))
         {
             _offer.TrySetException(new InvalidOperationException("The TURN TLS connection failed."));
             return;
         }
-        int size = LibDataChannelNative.rtcGetLocalDescription(_peer, 0, 0);
-        if (size <= 1 || size > MaximumSdpLength + 1)
+        string? sdp = CloudIceTransport.ReadDescription(_peer);
+        if (sdp is null || !HasDistinctMediaSsrcs(sdp, _useMicrophone) ||
+            _relayOnly && !HasOnlyRelayCandidates(sdp))
         {
-            _offer.TrySetException(new InvalidOperationException("The generated offer was unavailable or too large."));
+            if (final) _offer.TrySetException(new InvalidOperationException("The generated offer was invalid."));
             return;
         }
-        nint buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            int result = LibDataChannelNative.rtcGetLocalDescription(_peer, buffer, size);
-            string? sdp = null;
-            if (result > 1 && result <= size)
-            {
-                int length = Marshal.ReadByte(buffer, result - 1) == 0 ? result - 1 : result;
-                sdp = Marshal.PtrToStringUTF8(buffer, length);
-            }
-            if (string.IsNullOrWhiteSpace(sdp) || sdp.Length > MaximumSdpLength ||
-                !HasDistinctMediaSsrcs(sdp, _useMicrophone) ||
-                _relayOnly && !HasOnlyRelayCandidates(sdp))
-                _offer.TrySetException(new InvalidOperationException("The generated offer was invalid."));
-            else
-                _offer.TrySetResult(sdp);
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
+        _cloudIce.Publish(_offer, sdp, final);
     }
 
     internal static bool HasOnlyRelayCandidates(string sdp)

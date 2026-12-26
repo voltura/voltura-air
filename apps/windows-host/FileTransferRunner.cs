@@ -254,9 +254,11 @@ internal sealed class FileTransferRunner : IAsyncDisposable
 
     private static CancellationTokenSource? CreateRelayExpiry(RelayTurnConfiguration? relay)
     {
-        if (relay is null) return null;
+        // A parallel peer owns its allocation deadline and rejects any later
+        // non-direct pair, while a continuing direct transfer may finish.
+        if (relay is not { RelayOnly: true, ExpiresAt: { } expiresAt }) return null;
         var result = new CancellationTokenSource();
-        TimeSpan remaining = relay.ExpiresAt - DateTimeOffset.UtcNow;
+        TimeSpan remaining = expiresAt - DateTimeOffset.UtcNow;
         result.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
         return result;
     }

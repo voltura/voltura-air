@@ -525,6 +525,20 @@ export function isServerMessage(value: unknown): value is ServerMessage {
     case "phone.webcam.answer.result":
     case "phone.webcam.stop.result":
       return isExactOperationResult(value);
+    case "phone.webcam.received":
+      return (
+        hasOnlyFields(value, ["type", "operationId", "width", "height", "fps", "stalled"]) &&
+        isOperationId(value.operationId) &&
+        [value.width, value.height].every(
+          (size) => typeof size === "number" && Number.isInteger(size) && size >= 1 && size <= 4096,
+        ) &&
+        typeof value.stalled === "boolean" &&
+        isOptional(
+          value,
+          "fps",
+          (fps) => !value.stalled && typeof fps === "number" && fps > 0 && fps <= 60,
+        )
+      );
     case "phone.webcam.ended":
       return (
         hasOnlyFields(value, ["type", "operationId", "reason", "message"]) &&
@@ -612,6 +626,11 @@ function isServerCapabilities(value: unknown): boolean {
       isBooleanCapability(candidate, "enabled"),
     ) &&
     isOptional(value, "gestureDebug", isBoolean) &&
+    isOptional(
+      value,
+      "cloudMedia",
+      (policy) => policy === null || policy === "parallel-v1" || policy === "relay-v1",
+    ) &&
     isOptional(value, "inputAck", isBoolean) &&
     isOptional(value, "inputContextV1", isBoolean) &&
     isOptional(value, "remoteInput", isBoolean) &&
@@ -1037,6 +1056,7 @@ function isPhoneWebcamCapability(value: unknown): boolean {
     typeof value.canUse === "boolean" &&
     typeof value.requiresRepair === "boolean" &&
     typeof value.microphoneAvailable === "boolean" &&
+    isOptional(value, "decodeReceipts", (candidate) => candidate === true) &&
     value.maxWidth === 1920 &&
     value.maxHeight === 1080 &&
     value.maxFramesPerSecond === 30

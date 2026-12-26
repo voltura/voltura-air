@@ -23,12 +23,15 @@ internal sealed class HostStatusPayloadFactory(
     Func<PhoneWebcamFeatureStatus>? getPhoneWebcamStatus = null,
     Func<bool>? isPhoneMicrophoneAvailable = null,
     Func<string, TerminalCapabilityState>? getTerminalStatus = null,
-    Func<string, AiAssistantCapabilityState>? getAiAssistantStatus = null)
+    Func<string, AiAssistantCapabilityState>? getAiAssistantStatus = null,
+    Func<bool>? allowsDirectCloudMedia = null)
 {
     private static readonly string DeveloperSessionId = Guid.NewGuid().ToString("N");
     private const int LegacyScreenViewWidthMarker = 1920;
     private const int LegacyScreenViewHeightMarker = 1080;
     private const int LegacyScreenViewFrameRateMarker = 30;
+
+    internal bool AllowsDirectCloudMedia() => allowsDirectCloudMedia?.Invoke() == true;
 
     public object CreateConnectedStatus(string clientId)
     {
@@ -143,6 +146,7 @@ internal sealed class HostStatusPayloadFactory(
         terminal = CreateTerminalCapability(clientId, permissions, hasIdentity),
         aiAssistant = CreateAiAssistantCapability(clientId, hasIdentity, myDevice),
         gestureDebug = AppDeveloperSettings.EnableGestureDebug(),
+        cloudMedia = hasIdentity ? (AllowsDirectCloudMedia() ? CloudMedia.Parallel : CloudMedia.Relay) : null,
         inputAck = true,
         inputContextV1 = true,
         enhancedCapabilities = new { enabled = enhancedCapabilitiesEnabled?.Invoke() == true },
@@ -198,6 +202,7 @@ internal sealed class HostStatusPayloadFactory(
             canUse = enabled && permissionGranted && hostIdentityPinned,
             requiresRepair = !hostIdentityPinned,
             microphoneAvailable = isPhoneMicrophoneAvailable?.Invoke() == true,
+            decodeReceipts = true,
             maxWidth = 1920,
             maxHeight = 1080,
             maxFramesPerSecond = 30

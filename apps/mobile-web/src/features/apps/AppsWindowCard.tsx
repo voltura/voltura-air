@@ -1,3 +1,4 @@
+import { mediaDiagnostics } from "../../foundation/diagnostics/mediaDiagnostics";
 import { AppWindow, LoaderCircle, Maximize2, Minus, X } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { AppsWindowSummary } from "../../foundation/protocol/messages";
@@ -55,7 +56,10 @@ function AppsPreviewImage({ url }: { url: string }) {
           className={`apps-preview-image-current${readyUrl === displayedUrl || currentReadyUrl === displayedUrl ? " is-ready" : ""}`}
           draggable={false}
           onError={() => setFailedUrl(displayedUrl)}
-          onLoad={() => setCurrentReadyUrl(displayedUrl)}
+          onLoad={() => {
+            setCurrentReadyUrl(displayedUrl);
+            mediaDiagnostics("Apps previews").firstPicture();
+          }}
         />
       )}
       {incomingUrl && (
@@ -66,7 +70,10 @@ function AppsPreviewImage({ url }: { url: string }) {
           className={`apps-preview-image-incoming${incomingReady ? " is-ready" : ""}`}
           draggable={false}
           onError={() => setFailedIncomingUrl(incomingUrl)}
-          onLoad={() => setReadyUrl(incomingUrl)}
+          onLoad={() => {
+            setReadyUrl(incomingUrl);
+            mediaDiagnostics("Apps previews").firstPicture();
+          }}
         />
       )}
     </span>

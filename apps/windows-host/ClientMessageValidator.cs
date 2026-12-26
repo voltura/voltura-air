@@ -34,6 +34,7 @@ internal static class ClientMessageValidator
             ["device.rename"] = Fields("type", "deviceName"),
             ["health.ping"] = Fields("type"),
             ["status.get"] = Fields("type"),
+            ["cloud.media.negotiate"] = Fields("type", "policy"),
             ["pointer.speed.set"] = Fields("type", "pointerSpeed"),
             ["appearance.mode-buttons.set"] = Fields("type", "showModeButtons"),
             ["appearance.control-depth.set"] = Fields("type", "controlDepth"),
@@ -50,13 +51,13 @@ internal static class ClientMessageValidator
                 "buttonId",
                 "enabled"),
             ["screen.view.sources.get"] = Fields("type", "operationId"),
-            ["screen.view.start"] = Fields("type", "operationId", "displayId", "clientSignature", "renewalOf"),
+            ["screen.view.start"] = Fields("type", "operationId", "displayId", "clientSignature", "renewalOf", "turnOnly"),
             ["screen.view.answer"] = Fields("type", "operationId", "answerSdp", "clientSignature", "relayTrickle"),
             ["screen.view.ice.candidate"] = Fields("type", "operationId", "candidate", "sdpMid", "clientSignature"),
             ["screen.view.quality"] = Fields("type", "operationId", "width", "height", "framesPerSecond", "framesDecoded", "framesDropped", "freezeCount", "packetsLost"),
             ["screen.view.source.set"] = Fields("type", "operationId", "displayId"),
             ["screen.view.stop"] = Fields("type", "operationId"),
-            ["phone.webcam.start"] = Fields("type", "operationId", "captureWidth", "captureHeight", "captureFps", "useMicrophone", "clientSignature"),
+            ["phone.webcam.start"] = Fields("type", "operationId", "captureWidth", "captureHeight", "captureFps", "useMicrophone", "decodeReceipts", "clientSignature"),
             ["phone.webcam.answer"] = Fields("type", "operationId", "answerSdp", "clientSignature"),
             ["phone.webcam.stop"] = Fields("type", "operationId"),
             ["audio.get"] = Fields("type"),
@@ -248,6 +249,9 @@ internal static class ClientMessageValidator
                 !string.IsNullOrWhiteSpace(deviceName),
             "health.ping" => true,
             "status.get" => true,
+            "cloud.media.negotiate" => root.TryGetProperty("policy", out var mediaPolicy) &&
+                mediaPolicy.ValueKind == JsonValueKind.String &&
+                (mediaPolicy.ValueEquals(CloudMedia.Parallel) || mediaPolicy.ValueEquals(CloudMedia.Relay)),
             "pointer.speed.set" => TryGetNumber(root, "pointerSpeed", DevicePointerProfile.MinPointerSpeed, DevicePointerProfile.MaxPointerSpeed, out _),
             "appearance.mode-buttons.set" => root.TryGetProperty("showModeButtons", out var showModeButtons) && showModeButtons.ValueKind is JsonValueKind.True or JsonValueKind.False,
             "appearance.control-depth.set" => root.TryGetProperty("controlDepth", out var controlDepth) && controlDepth.ValueKind is JsonValueKind.True or JsonValueKind.False,
@@ -288,6 +292,7 @@ internal static class ClientMessageValidator
             "screen.view.start" =>
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var screenStartOperationId) &&
                 IsValidOperationId(screenStartOperationId) &&
+                (!root.TryGetProperty("turnOnly", out var turnOnly) || turnOnly.ValueKind == JsonValueKind.True) &&
                 (!root.TryGetProperty("renewalOf", out _) ||
                     TryGetRequiredString(root, "renewalOf", MaxOperationIdLength, allowEmpty: false, out var renewalOf) &&
                     IsValidOperationId(renewalOf) && renewalOf != screenStartOperationId) &&
@@ -328,6 +333,7 @@ internal static class ClientMessageValidator
                 TryGetBoundedInt(root, "captureFps", 1, 60, out _) &&
                 root.TryGetProperty("useMicrophone", out var useMicrophone) &&
                 useMicrophone.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                (!root.TryGetProperty("decodeReceipts", out var decodeReceipts) || decodeReceipts.ValueKind == JsonValueKind.True) &&
                 TryGetRequiredString(root, "clientSignature", MaxCredentialLength, allowEmpty: false, out _),
             "phone.webcam.answer" =>
                 TryGetRequiredString(root, "operationId", MaxOperationIdLength, allowEmpty: false, out var webcamAnswerOperationId) &&

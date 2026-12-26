@@ -2,8 +2,8 @@
   position: relative;
   display: grid;
   grid-row: 2 / -1;
-  grid-template-rows: auto minmax(7rem, 1fr) auto auto;
-  gap: 1rem;
+  grid-template-rows: auto minmax(4rem, 1fr) auto auto;
+  gap: 0.75rem;
   width: min(100%, 48rem);
   height: 100%;
   min-height: 0;
@@ -45,7 +45,8 @@
   background: var(--bg);
 }
 
-.phone-webcam-expand {
+.phone-webcam-expand,
+.phone-webcam-grid-toggle {
   position: absolute;
   z-index: 2;
   top: 10px;
@@ -61,12 +62,47 @@
   touch-action: manipulation;
 }
 
-.phone-webcam-expand svg {
+.phone-webcam-grid-toggle {
+  right: 62px;
+}
+
+.phone-webcam-grid-toggle[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px currentcolor;
+}
+
+.phone-webcam-grid {
+  --grid-line: color-mix(in srgb, white 62%, transparent);
+
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+
+.phone-webcam-grid::before,
+.phone-webcam-grid::after {
+  position: absolute;
+  content: "";
+}
+
+.phone-webcam-grid::before {
+  inset: calc(100% / 3) 0;
+  border-block: 1px solid var(--grid-line);
+}
+
+.phone-webcam-grid::after {
+  inset: 0 calc(100% / 3);
+  border-inline: 1px solid var(--grid-line);
+}
+
+.phone-webcam-expand svg,
+.phone-webcam-grid-toggle svg {
   width: 20px;
   height: 20px;
 }
 
-.phone-webcam-expand:focus-visible {
+.phone-webcam-expand:focus-visible,
+.phone-webcam-grid-toggle:focus-visible {
   outline-offset: -3px;
 }
 
@@ -83,6 +119,11 @@
 .phone-webcam-workspace.camera-view-expanded .phone-webcam-expand {
   top: max(10px, env(safe-area-inset-top));
   right: max(10px, env(safe-area-inset-right));
+}
+
+.phone-webcam-workspace.camera-view-expanded .phone-webcam-grid-toggle {
+  top: max(10px, env(safe-area-inset-top));
+  right: calc(max(10px, env(safe-area-inset-right)) + 52px);
 }
 
 .phone-webcam-preview video {
@@ -144,21 +185,29 @@
 .phone-webcam-controls,
 .phone-webcam-status {
   display: grid;
-  gap: 0.85rem;
-  padding: 1rem;
+  gap: 0.6rem;
+  padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: 1rem;
   background: var(--surface);
 }
 
+.phone-webcam-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 0.65fr);
+  gap: 0.5rem;
+}
+
 .phone-webcam-controls label {
   display: grid;
+  min-width: 0;
   gap: 0.4rem;
   color: var(--text-muted);
   font-size: 0.85rem;
 }
 
 .phone-webcam-controls select {
+  min-width: 0;
   width: 100%;
   min-height: 3rem;
   padding: 0.65rem 0.75rem;
@@ -213,6 +262,27 @@
   color: var(--text-muted);
 }
 
+.phone-webcam-status {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.phone-webcam-status > span:last-child,
+.phone-webcam-quality {
+  grid-column: 1 / -1;
+}
+
+.phone-webcam-quality {
+  display: grid;
+  gap: 0.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-webcam-quality:empty {
+  display: none;
+}
+
 @media (orientation: landscape) and (height <= 500px) {
   .phone-webcam-workspace:not(.camera-view-expanded) {
     grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem);
@@ -250,17 +320,18 @@
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-status {
     grid-row: 2;
     grid-column: 2;
-    font-size: 0.85rem;
+    font-size: 0.77rem;
   }
 
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-controls,
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-status {
-    gap: 0.5rem;
-    padding: 0.75rem;
+    gap: 0.35rem;
+    padding: 0.5rem;
   }
 
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-controls select,
   .phone-webcam-workspace:not(.camera-view-expanded) .phone-webcam-actions button {
     min-height: 2.5rem;
+    padding: 0.35rem 0.5rem;
   }
 }

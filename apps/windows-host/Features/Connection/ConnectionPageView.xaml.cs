@@ -32,9 +32,11 @@ public partial class ConnectionPageView : WpfUserControl
         Action saveAndRestart,
         Action? retryRelay = null,
         Action? refreshRelayUsage = null,
-        Action<bool>? setEnhancedCapabilitiesEnabled = null)
+        Action<bool>? setEnhancedCapabilitiesEnabled = null,
+        bool directCloudMediaEnabled = false)
     {
         InitializeComponent();
+        UpdateRelayDescription();
         ChooseAdapterButton.Click += (_, _) => openAdapterChooser();
         ReturnAutomaticAdapterButton.Click += (_, _) => useAutomaticAdapter();
         RefreshAdaptersButton.Click += (_, _) => refreshAdapters();
@@ -46,7 +48,11 @@ public partial class ConnectionPageView : WpfUserControl
         RelayStandardRadioButton.Checked += (_, _) => RunUserAction(() => setRelayScreenQuality(RelayScreenQuality.Standard));
         RelayDataSaverRadioButton.Checked += (_, _) => RunUserAction(() => setRelayScreenQuality(RelayScreenQuality.DataSaver));
         RelayHighRadioButton.Checked += (_, _) => RunUserAction(() => setRelayScreenQuality(RelayScreenQuality.High));
-        CustomRelayEndpointTextBox.TextChanged += (_, _) => RunUserAction(() => setCustomRelayEndpoint(CustomRelayEndpointTextBox.Text));
+        CustomRelayEndpointTextBox.TextChanged += (_, _) =>
+        {
+            UpdateRelayDescription();
+            RunUserAction(() => setCustomRelayEndpoint(CustomRelayEndpointTextBox.Text));
+        };
         UseSpecificPortCheckBox.Checked += (_, _) => RunUserAction(() => setUseCustomPort(true));
         UseSpecificPortCheckBox.Unchecked += (_, _) => RunUserAction(() => setUseCustomPort(false));
         AdvancedConnectionExpander.Expanded += (_, _) => RunUserAction(() => setAdvancedExpanded(true));
@@ -55,17 +61,14 @@ public partial class ConnectionPageView : WpfUserControl
         SaveRestartButton.Click += (_, _) => saveAndRestart();
         RetryRelayButton.Click += (_, _) => retryRelay?.Invoke();
         RefreshRelayUsageButton.Click += (_, _) => refreshRelayUsage?.Invoke();
-        OpenConnectionExplainerButton.Click += (_, _) =>
-        {
-            if (Window.GetWindow(this) is { } owner)
-            {
-                ConnectionExplainerDialog.Show(
-                    owner,
-                    CurrentTransportMode,
-                    CurrentEnhancedCapabilitiesEnabled);
-            }
-        };
+        OpenConnectionExplainerButton.Click += (_, _) => ConnectionExplainerDialog.Show(this);
+
+        void UpdateRelayDescription() =>
+            (CurrentRelayRoute, RelayRadioButton.Content, RelayDescriptionText.Text) =
+                ConnectionPagePresenter.GetRelayGuide(CustomRelayEndpointTextBox.Text, directCloudMediaEnabled);
     }
+
+    internal RelayGuideRoute CurrentRelayRoute { get; private set; }
 
     internal string RelayConnectionStatus
     {

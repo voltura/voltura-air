@@ -45,6 +45,8 @@ internal sealed class PhoneWebcamFrame(
 
     internal bool IsRepeatedRecoveryFrame { get; init; }
 
+    internal (int Width, int Height) DecodedSize { get; init; }
+
     internal Memory<byte> Payload => (Volatile.Read(ref _owner) ??
         throw new ObjectDisposedException(nameof(PhoneWebcamFrame))).Memory;
 

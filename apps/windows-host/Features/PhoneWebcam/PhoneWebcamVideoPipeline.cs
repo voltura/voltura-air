@@ -168,8 +168,8 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
                         return;
                     }
 
-                    PublishDecodedFrame(frame, accessUnit.RtpTimestamp, accessUnit.Layout.HasKeyFrame);
                     var visible = decoder.VisibleSize;
+                    PublishDecodedFrame(frame, accessUnit.RtpTimestamp, accessUnit.Layout.HasKeyFrame, visible);
                     if (visible.Width != _lastWidth || visible.Height != _lastHeight)
                     {
                         _lastWidth = visible.Width;
@@ -192,13 +192,14 @@ internal sealed class PhoneWebcamVideoPipeline : IAsyncDisposable
         }
     }
 
-    private void PublishDecodedFrame(byte[] frame, uint rtpTimestamp, bool keyFrame)
+    private void PublishDecodedFrame(byte[] frame, uint rtpTimestamp, bool keyFrame, (int Width, int Height) visible)
     {
         var owner = new PooledFrameOwner(frame, MediaFoundationH264Decoder.FrameBytes);
         try
         {
             _publish(new PhoneWebcamFrame(AllocateFrameSequence(), rtpTimestamp, owner)
             {
+                DecodedSize = visible,
                 IsRepeatedRecoveryFrame = IsRepeatedRecoveryFrame(frame, keyFrame)
             });
         }

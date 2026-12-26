@@ -6,6 +6,7 @@ import type {
 } from "../../foundation/protocol/messages";
 import type { ConnectionState } from "../../foundation/connection/connectionTypes";
 import { copyTextToClipboard } from "../../foundation/diagnostics/mobileDiagnostics";
+import { localMediaRows } from "../../foundation/diagnostics/mediaDiagnostics";
 import { getBrowserName, getDisplayMode } from "../../foundation/platform/clientEnvironment";
 import type { DiagnosticsFailure } from "../../foundation/connection/useDiagnostics";
 import "./diagnostics.css";
@@ -72,10 +73,11 @@ export function DiagnosticsWorkspace(props: DiagnosticsWorkspaceProps) {
     }
   }, [pending, permission, requestDiagnostics, state]);
 
-  const groups = useMemo(
-    () => buildDiagnosticsGroups(state, snapshot, props.screenSoundQuality),
-    [props.screenSoundQuality, snapshot, state],
-  );
+  const groups = useMemo(() => {
+    const data = buildDiagnosticsGroups(state, snapshot, props.screenSoundQuality);
+    const local = localMediaRows();
+    return local.length ? [...data, { title: "Media on this device", rows: local }] : data;
+  }, [props.screenSoundQuality, snapshot, state]);
   const rows = groups.flatMap((group) => group.rows);
   const copy = async (text: string, success: string) => {
     if (copyingRef.current) {

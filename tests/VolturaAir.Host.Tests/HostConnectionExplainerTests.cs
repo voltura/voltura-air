@@ -1,7 +1,10 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using VolturaAir.Host.Features.Connection;
 
@@ -9,6 +12,147 @@ namespace VolturaAir.Host.Tests;
 
 public sealed partial class HostUiLayoutTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PendingCloudMediaGuideRespectsTheOfficialEndpointAndOptIn(bool enabled)
+    {
+        RunOnStaThread(() =>
+        {
+            var page = new ConnectionPageView(
+                static () => { }, static () => { }, static () => { }, static () => { },
+                static _ => { }, static _ => { }, static _ => { }, static _ => { },
+                static _ => { }, static () => { }, static () => { }, directCloudMediaEnabled: enabled)
+            {
+                TransportMode = ConnectionTransportMode.Relay
+            };
+            var description = Assert.IsType<TextBlock>(page.FindName("RelayDescriptionText"));
+            var expected = enabled ? RelayGuideRoute.CloudWithDirectMedia : RelayGuideRoute.Cloud;
+            Assert.Equal(expected, page.CurrentRelayRoute);
+            Assert.Equal(enabled, description.Text.Contains("can connect directly", StringComparison.Ordinal));
+            Assert.Contains("Encrypted commands", description.Text, StringComparison.Ordinal);
+            page.CustomRelayEndpoint = "https://relay.example";
+            Assert.Equal(RelayGuideRoute.Custom, page.CurrentRelayRoute);
+            Assert.Contains("your custom service", description.Text, StringComparison.Ordinal);
+            page.CustomRelayEndpoint = string.Empty;
+            Assert.Equal(expected, page.CurrentRelayRoute);
+            Assert.Equal(ConnectionTransportMode.Relay, page.CurrentTransportMode);
+            Assert.False(AppDeveloperSettings.DirectCloudMedia());
+        });
+    }
+
+    [Theory]
+    [InlineData(AppThemeMode.Light, false)]
+    [InlineData(AppThemeMode.Dark, false)]
+    [InlineData(AppThemeMode.Dark, true)]
+    public void CloudMediaGuideRendersOffscreenAndKeepsControlOnRelay(AppThemeMode theme, bool highContrast)
+    {
+        RunOnStaThread(() =>
+        {
+            AppThemeSettings.SetMode(theme);
+            var palette = new Window();
+            palette.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/VolturaAir.Host;component/MainWindow.Styles.xaml", UriKind.Relative)
+            });
+            WpfTheme.Apply(palette, highContrast);
+            var diagram = new ConnectionRouteDiagram { Width = 632 };
+            diagram.Resources.MergedDictionaries.Add(palette.Resources);
+            var play = Assert.IsType<ConnectionPlayFlowButton>(diagram.FindName("PlayFlowAction"));
+            Assert.Equal(!SystemParameters.HighContrast, play.AllowsAutomaticMotion());
+            diagram.SetAutomaticMotionPreference(() => !highContrast);
+            // A message-only child lets WPF raise Loaded without a visible or focusable window.
+            using var source = new HwndSource(new HwndSourceParameters("Connection guide")
+            {
+                ParentWindow = new IntPtr(-3),
+                WindowStyle = 0x40000000
+            });
+            try
+            {
+                source.SizeToContent = SizeToContent.WidthAndHeight;
+                source.RootVisual = diagram;
+                WaitForWpf(() => diagram.IsLoaded);
+                var media = Assert.IsType<Canvas>(diagram.FindName("DirectMediaPanel"));
+                var turn = Assert.IsType<Canvas>(diagram.FindName("TurnRoutePanel"));
+                var subtitle = Assert.IsType<TextBlock>(diagram.FindName("RelayGuideSubtitle"));
+                foreach (var route in new[] { RelayGuideRoute.Cloud, RelayGuideRoute.CloudWithDirectMedia, RelayGuideRoute.Custom })
+                {
+                    var direct = route == RelayGuideRoute.CloudWithDirectMedia;
+                    var custom = route == RelayGuideRoute.Custom;
+                    diagram.ShowRoute(ConnectionTransportMode.Relay, true, animate: true, route);
+                    diagram.UpdateLayout();
+                    Assert.Equal(!highContrast, diagram.AnimationsRunning);
+                    diagram.StopAnimations();
+                    Assert.Equal(!highContrast, diagram.PlayButtonGlowRunning);
+                    Assert.False(diagram.ShowsInitialLoadStage);
+                    Assert.Equal(direct ? Visibility.Visible : Visibility.Collapsed, media.Visibility);
+                    Assert.Equal(custom ? Visibility.Collapsed : Visibility.Visible, turn.Visibility);
+                    Assert.Contains(custom ? "configured relay" : "Voltura Cloud Relay", subtitle.Text, StringComparison.Ordinal);
+                    string accessible = AutomationProperties.GetName(diagram);
+                    Assert.Contains("encrypted commands", accessible, StringComparison.OrdinalIgnoreCase);
+                    if (!custom) Assert.Contains("TURN", accessible, StringComparison.Ordinal);
+                    if (direct) Assert.Contains("network addresses", accessible, StringComparison.Ordinal);
+                    Assert.InRange(diagram.ActualHeight, 100, 400);
+                    Assert.Equal(632, diagram.ActualWidth, precision: 1);
+                    var explanation = Assert.IsType<TextBlock>(diagram.FindName("RouteExplanationText"));
+                    double bottom = explanation.TranslatePoint(new System.Windows.Point(0, explanation.ActualHeight), diagram).Y;
+                    Assert.InRange(bottom, 100, diagram.ActualHeight);
+                    var image = new RenderTargetBitmap(948, (int)Math.Ceiling(diagram.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+                    image.Render(diagram);
+                    var pixel = new byte[4];
+                    image.CopyPixels(new Int32Rect(image.PixelWidth - 24, image.PixelHeight - 24, 1, 1), pixel, 4, 0);
+                    Assert.Equal(255, pixel[3]);
+                    var storyboard = Assert.IsType<Storyboard>(diagram.StartAnimations(explicitPlayback: true));
+                    Assert.True(diagram.AnimationsRunning);
+                    Assert.Equal(2, diagram.ActiveMainRoutePassCount);
+                    Assert.Equal(direct ? 1 : 0, diagram.ActiveDirectMediaPassCount);
+                    Assert.Equal(custom ? 0 : direct ? 1 : 2, diagram.ActiveTurnPassCount);
+                    // Seek both examples. A scheduled animation alone does not prove that the visible packet moves.
+                    AssertRelayGuidePass(diagram, storyboard, 450, showDirect: direct, showTurn: !custom && !direct);
+                    AssertRelayGuidePass(diagram, storyboard, 2850, showDirect: false, showTurn: !custom);
+                    diagram.StopAnimations();
+                    Assert.Equal(0, Assert.IsType<Ellipse>(diagram.FindName("TurnRoutePacket")).Opacity);
+                    Assert.Equal(0, Assert.IsType<Ellipse>(diagram.FindName("DirectMediaPacket")).Opacity);
+                    Assert.Equal(0, diagram.ActiveDirectMediaPassCount);
+                    Assert.Equal(0, diagram.ActiveTurnPassCount);
+                }
+                diagram.ShowRoute(ConnectionTransportMode.DirectLan, true, animate: false, RelayGuideRoute.CloudWithDirectMedia);
+                Assert.True(diagram.ShowsInitialLoadStage);
+                Assert.Equal(Visibility.Collapsed, media.Visibility);
+                Assert.Equal(Visibility.Collapsed, turn.Visibility);
+                diagram.ShowRoute(ConnectionTransportMode.DirectLan, false, animate: false);
+                Assert.False(diagram.ShowsInitialLoadStage);
+                Assert.False(diagram.ShowsMainStageLabel);
+            }
+            finally
+            {
+                diagram.StopAllAnimations();
+                source.RootVisual = null;
+                palette.Close();
+            }
+        });
+    }
+
+    private static void AssertRelayGuidePass(
+        ConnectionRouteDiagram diagram,
+        Storyboard storyboard,
+        int elapsedMilliseconds,
+        bool showDirect,
+        bool showTurn)
+    {
+        storyboard.SeekAlignedToLastTick(diagram, TimeSpan.FromMilliseconds(elapsedMilliseconds), TimeSeekOrigin.BeginTime);
+        diagram.UpdateLayout();
+        var commands = Assert.IsType<Grid>(diagram.FindName("MainRoutePacket"));
+        var direct = Assert.IsType<Ellipse>(diagram.FindName("DirectMediaPacket"));
+        var turn = Assert.IsType<Ellipse>(diagram.FindName("TurnRoutePacket"));
+        Assert.Equal(1, commands.Opacity);
+        Assert.InRange(commands.RenderTransform.Value.OffsetX, 120, 240);
+        Assert.Equal(showDirect ? 1 : 0, direct.Opacity);
+        Assert.Equal(showTurn ? 1 : 0, turn.Opacity);
+        if (showDirect) Assert.InRange(direct.RenderTransform.Value.OffsetX, 58, 542);
+        if (showTurn) Assert.InRange(turn.RenderTransform.Value.OffsetX, 100, 211);
+    }
+
     [Fact]
     public void ConnectionExplainerStartsFromPendingMethodAndSwitchesReadOnly()
     {

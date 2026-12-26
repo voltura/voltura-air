@@ -59,6 +59,8 @@ import {
   isServerMessage,
 } from "./connectionProtocol";
 import { decodeServerFrame, lazyServerFrameHandler, type ServerFrame } from "./serverFrame";
+import { acceptsMediaOffer } from "../webrtc/cloudMedia";
+import { receiveHostRelay } from "../webrtc/hostRelayCandidate";
 import { requestHostState, trySendClientMessage } from "./connectionSocketMessages";
 import { recordConnectionFailure, type ConnectionFailureTrigger } from "./connectionDiagnostics";
 import type { ConnectionError, ConnectionState, PairingAttempt } from "./connectionTypes";
@@ -864,9 +866,42 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
           "The Apps protocol could not be loaded. Retrying...",
           "VAIR-APPS-PROTOCOL",
         );
+        let mediaNegotiated: ServerCapabilities["cloudMedia"];
+        function negotiateMedia(capabilities: ServerCapabilities | undefined) {
+          const policy = capabilities?.cloudMedia;
+          if (
+            !policy ||
+            mediaNegotiated === policy ||
+            !relayChannel ||
+            authenticatedSocketRef.current !== ws ||
+            pc.transportMode !== "relay"
+          ) {
+            return;
+          }
+          mediaNegotiated = trySendClientMessage(ws, {
+            type: "cloud.media.negotiate",
+            policy,
+          })
+            ? policy
+            : undefined;
+        }
+
         function handleSocketMessage(messageData: unknown) {
           const frame = decodeServerFrame(messageData);
-          if (!frame) {
+          if (
+            !frame ||
+            !acceptsMediaOffer(frame.value.offerSdp, mediaNegotiated === "parallel-v1")
+          ) {
+            return;
+          }
+          if (frame.type === "cloud.media.ice") {
+            if (
+              mediaNegotiated === "parallel-v1" &&
+              authenticatedSocketRef.current === ws &&
+              isCurrentSocket()
+            ) {
+              receiveHostRelay(frame.value);
+            }
             return;
           }
           if (isServerMessage(frame.value)) {
@@ -1015,6 +1050,7 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
             pendingPairingKey = null;
             pendingPairingBootstrap = null;
             verifiedHostIdentity = null;
+            negotiateMedia(response.capabilities);
             updateCapabilitiesFromSocket(response.capabilities);
             updateHostStatusFromSocket(response.host);
             if (!screenshotMode) {
@@ -1107,6 +1143,7 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
               return;
             }
 
+            negotiateMedia(response.capabilities);
             updateCapabilitiesFromSocket(response.capabilities, true);
             hasShownUnavailable = false;
             setLastConnectionError(null);
@@ -1321,6 +1358,7 @@ export function useConnectionSocketLifecycle(options: ConnectionSocketLifecycleO
             response.type === "phone.webcam.start.result" ||
             response.type === "phone.webcam.answer.result" ||
             response.type === "phone.webcam.stop.result" ||
+            response.type === "phone.webcam.received" ||
             response.type === "phone.webcam.ended"
           ) {
             touchHealthy();

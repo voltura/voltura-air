@@ -366,6 +366,79 @@ public sealed class WebHostPhoneWebcamTests : WebHostServiceTestBase
     }
 
     [Fact]
+    public void DecodeReceiptsCoalesceAndResetCadenceOnRotationAndStalls()
+    {
+        var clock = new WebcamTimeProvider();
+        var samples = new PhoneWebcamDecodeReceipts();
+        Assert.Null(samples.Sample(clock, long.MinValue));
+        samples.NoteFrame(1920, 1080);
+        Assert.Equal(new PhoneWebcamReceipt(1920, 1080, null, false), samples.Sample(clock, clock.GetTimestamp()));
+        for (int i = 0; i < 17; i++) samples.NoteFrame(1920, 1080);
+        clock.AdvanceTimestamp(TimeSpan.FromSeconds(1));
+        Assert.Null(samples.Sample(clock, clock.GetTimestamp()));
+        clock.AdvanceTimestamp(TimeSpan.FromSeconds(1));
+        Assert.Equal(new PhoneWebcamReceipt(1920, 1080, 8.5, false), samples.Sample(clock, clock.GetTimestamp()));
+
+        samples.NoteFrame(720, 1280);
+        long lastFrame = clock.GetTimestamp();
+        Assert.Equal(new PhoneWebcamReceipt(720, 1280, null, false), samples.Sample(clock, lastFrame));
+        clock.AdvanceTimestamp(TimeSpan.FromSeconds(3));
+        Assert.Equal(new PhoneWebcamReceipt(720, 1280, null, true), samples.Sample(clock, lastFrame));
+        samples.NoteFrame(720, 1280);
+        Assert.Equal(new PhoneWebcamReceipt(720, 1280, null, false), samples.Sample(clock, clock.GetTimestamp()));
+    }
+
+    [Fact]
+    public async Task WindowsReportsActualDecodedSizeAndStallOnlyAfterSignedOptIn()
+    {
+        AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });
+        var time = new WebcamTimeProvider();
+        var peer = new FakePhoneWebcamPeer();
+        var feature = new InstalledPhoneWebcamFeature();
+        await using var fixture = await WebHostFixture.StartAsync(
+            phoneWebcamFeature: feature, phoneWebcamPeerFactory: new FakePhoneWebcamPeerFactory(peer),
+            phoneWebcamTimeProvider: time);
+        using var key = new PairingTestKey();
+        using WebSocket control = await ConnectAsync(fixture.WebHost);
+        await PairAsync(control, fixture.Manager, key);
+        JsonElement status = await SendUntilTypeAsync(control, new { type = "status.get" }, "status");
+        Assert.True(status.GetProperty("capabilities").GetProperty("phoneWebcam").GetProperty("decodeReceipts").GetBoolean());
+        const string operationId = "webcam-receipts";
+        const string transcript = "VolturaAir phone-webcam:start:v2:client-webcam:webcam-receipts:1920:1080:30:false";
+        var request = new
+        {
+            type = "phone.webcam.start",
+            operationId,
+            captureWidth = 1920,
+            captureHeight = 1080,
+            captureFps = 30,
+            useMicrophone = false,
+            decodeReceipts = true,
+            clientSignature = key.SignPayload(transcript)
+        };
+        JsonElement invalid = await SendUntilTypeAsync(control, request, "phone.webcam.start.result");
+        Assert.Equal("invalid-proof", invalid.GetProperty("code").GetString());
+        JsonElement start = await SendUntilTypeAsync(control,
+            request with { clientSignature = key.SignPayload(transcript + ":decode-receipts") }, "phone.webcam.start.result");
+        await AnswerSessionAsync(control, key, operationId, start);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        byte[] frame = PhoneWebcamFeatureTests.ReadAccessUnit("chromium-bear-320x192-baseline-keyframe.h264.b64");
+        peer.CaptureReceiver()(frame, 200, false);
+        Assert.Equal(200UL, await feature.PublishedVideo.Reader.ReadAsync(deadline.Token));
+        time.Advance(TimeSpan.FromSeconds(1));
+        JsonElement first = await ReceiveUntilTypeAsync(control, "phone.webcam.received").WaitAsync(deadline.Token);
+        Assert.Equal(operationId, first.GetProperty("operationId").GetString());
+        Assert.Equal(320, first.GetProperty("width").GetInt32());
+        Assert.Equal(192, first.GetProperty("height").GetInt32());
+        Assert.False(first.TryGetProperty("fps", out _));
+        Assert.False(first.GetProperty("stalled").GetBoolean());
+        time.Advance(TimeSpan.FromSeconds(3));
+        JsonElement stalled = await ReceiveUntilTypeAsync(control, "phone.webcam.received").WaitAsync(deadline.Token);
+        Assert.True(stalled.GetProperty("stalled").GetBoolean());
+        Assert.False(stalled.TryGetProperty("fps", out _));
+    }
+
+    [Fact]
     public async Task SilentVideoRequestsAKeyFrameAndEndsOnlyIfDecodedFramesDoNotReturn()
     {
         AppPermissionSettings.Save(AppPermissionSettings.Load() with { AllowPhoneWebcam = true });

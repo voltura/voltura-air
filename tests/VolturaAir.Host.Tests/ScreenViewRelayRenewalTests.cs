@@ -126,6 +126,29 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
     }
 
     [Fact]
+    public async Task RequestedFallbackMustReceiveAPictureBeforeClosingTheOriginal()
+    {
+        await using var fixture = new Fixture(false);
+        using var owner = CreateSocket();
+        await fixture.StartAsync("view", owner: owner);
+        Peer original = Assert.Single(fixture.Peers.Peers);
+        await WaitUntilAsync(() => !original.Frames.IsEmpty);
+        Assert.True((await fixture.OfferAsync("renew", "view", owner: owner, turnOnly: true)).Succeeded);
+        Assert.True(fixture.Answer("renew", owner: owner).Succeeded);
+        Peer replacement = fixture.Peers.Peers[1];
+        replacement.Connection.TrySetResult();
+        await WaitUntilAsync(() => !replacement.Frames.IsEmpty);
+        int previous = original.Frames.Count;
+        await WaitUntilAsync(() => original.Disposed || original.Frames.Count > previous + 1);
+        Assert.False(original.Disposed);
+        Assert.False(replacement.Confirmed);
+        replacement.PictureReceived = true;
+        await WaitUntilAsync(() => original.Disposed && replacement.Confirmed);
+        Assert.True(replacement.Confirmed);
+        Assert.False(replacement.Disposed);
+    }
+
+    [Fact]
     public async Task TrickleFollowsItsRenewalPeerAcrossHandover()
     {
         await using var fixture = new Fixture(false);
@@ -722,13 +745,15 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
             string? renewalOf = null,
             RelayScreenQuality? quality = null,
             WebSocket? owner = null,
-            bool useRelay = true)
+            bool useRelay = true,
+            bool turnOnly = false)
         {
             string transcript = $"VolturaAir screen-view:start:v2:viewer:{operation}:display-1";
             if (renewalOf is not null) transcript += $":renew:{renewalOf}";
+            if (turnOnly) transcript += ":turn-only";
             return Coordinator.StartAsync("viewer", operation, "display-1", Key.SignPayload(transcript),
                 CancellationToken.None, useRelay ? Relay with { EffectiveQuality = quality ?? Relay.EffectiveQuality } : null,
-                renewalOf: renewalOf, owner: owner);
+                renewalOf: renewalOf, owner: owner, turnOnly: turnOnly);
         }
         public async Task StartAsync(string operation, string? renewalOf = null, WebSocket? owner = null)
         {
@@ -824,6 +849,9 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         public bool TransportStopped { get; private set; }
         public bool AudioTrackStopped { get; private set; }
         public bool FailDisposal { get; set; }
+        public volatile bool PictureReceived;
+        public bool ReplacementPictureReceived => PictureReceived;
+        public volatile bool Confirmed;
         public volatile bool Disposed;
         public TaskCompletionSource Disposal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public event EventHandler? Stopped;
@@ -865,6 +893,7 @@ public sealed class ScreenViewRelayRenewalTests : IsolatedHostSettingsTest
         {
             if (Disposed) return false;
             if (eventBytes is [7, ..]) AudioAvailability.Enqueue(eventBytes);
+            if (eventBytes is [9]) Confirmed = true;
             return true;
         }
         public void Dispose()

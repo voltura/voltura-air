@@ -134,6 +134,9 @@ internal static partial class LibDataChannelNative
     internal delegate void DescriptionCallback(int peer, nint sdp, nint type, nint userPointer);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void CandidateCallback(int peer, nint candidate, nint mid, nint userPointer);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void StateCallback(int peer, PeerState state, nint userPointer);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -171,6 +174,12 @@ internal static partial class LibDataChannelNative
 
     [LibraryImport(LibraryName)]
     internal static partial int rtcSetLocalDescriptionCallback(int peer, DescriptionCallback callback);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int rtcSetLocalCandidateCallback(int peer, CandidateCallback callback);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int rtcGetSelectedCandidatePair(int peer, Span<byte> local, int localSize, Span<byte> remote, int remoteSize);
 
     [LibraryImport(LibraryName)]
     internal static partial int rtcSetStateChangeCallback(int peer, StateCallback callback);

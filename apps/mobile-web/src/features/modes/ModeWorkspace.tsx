@@ -8,6 +8,7 @@ import { usePointerInput } from "../../foundation/input/usePointerInput";
 import { useGyroMouse } from "../../foundation/input/useGyroMouse";
 import type { GyroActivationRequest } from "../../foundation/input/gyroMouse";
 import { useSpeechDictation } from "../../foundation/input/useSpeechDictation";
+import { useRefreshHold } from "../../foundation/pwa/refreshActivity";
 import type { KeyboardSettings } from "../../foundation/settings/keyboardSettings";
 import { toLiveKeyboardValue } from "../../foundation/input/keyboardDelta";
 import type { RemoteSettings } from "../../foundation/settings/remoteSettings";
@@ -198,6 +199,15 @@ export function ModeWorkspace({
     connectionEpoch,
   );
   const { requestAudioState, state: connectionState, supportsVolumeControl } = connection;
+  useRefreshHold(
+    Boolean(
+      textTransferDraft ||
+      dictationText ||
+      isListening ||
+      isStarting ||
+      (!liveKeyboard && keyboardText),
+    ),
+  );
 
   useEffect(() => {
     const trackpadVolumeVisible = tab === "trackpad" && showVolumeControl && !isTrackpadExpanded;

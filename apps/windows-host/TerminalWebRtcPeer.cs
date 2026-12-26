@@ -72,6 +72,7 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
     private readonly LibDataChannelNative.ErrorCallback _errorCallback;
     private readonly LibDataChannelNative.MessageCallback _messageCallback;
     private readonly List<ITurnTlsBridge> _turnTlsBridges = [];
+    private readonly CloudIceTransport _cloudIce;
     private readonly GCHandle _selfHandle;
     private int _peer;
     private int _channel;
@@ -95,28 +96,23 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
         nint pointer = GCHandle.ToIntPtr(_selfHandle);
         try
         {
-            IReadOnlyList<string> iceServers = configuration?.RelayOnly == true
-                ? TurnTlsIceServerMapper.Map(configuration.IceServerUris, endpoint =>
-                {
-                    ITurnTlsBridge bridge = createTurnTlsBridge(endpoint);
-                    _turnTlsBridges.Add(bridge);
-                    return bridge.LocalIceServerUri;
-                })
-                : configuration?.IceServerUris ?? [];
-            using var nativeIceServers = new NativeIceServerList(iceServers);
+            _cloudIce = new CloudIceTransport(configuration?.IceServerUris ?? [], configuration?.RelayOnly == true,
+                configuration?.DiscoveryUri, createTurnTlsBridge, _turnTlsBridges, _offer, CompleteOffer, configuration?.LateCandidate);
+            using var nativeIceServers = new NativeIceServerList(_cloudIce.Servers);
             var nativeConfiguration = new LibDataChannelNative.Configuration
             {
                 IceServers = nativeIceServers.Pointer,
                 IceServersCount = nativeIceServers.Count,
                 CertificateType = LibDataChannelNative.CertificateType.Ecdsa,
                 IceTransportPolicy = configuration?.RelayOnly == true ? LibDataChannelNative.TransportPolicy.Relay : LibDataChannelNative.TransportPolicy.All,
-                EnableIceTcp = configuration?.RelayOnly == true ? (byte)1 : (byte)0,
+                EnableIceTcp = _cloudIce.HasTurn ? (byte)1 : (byte)0,
                 DisableAutoNegotiation = 1,
                 Mtu = 1280,
                 MaxMessageSize = TerminalProtocol.MaximumRecordBytes
             };
             _peer = EnsureCreated(LibDataChannelNative.rtcCreatePeerConnection(in nativeConfiguration), "create the terminal peer");
             LibDataChannelNative.rtcSetUserPointer(_peer, pointer);
+            EnsureSuccess(_cloudIce.Listen(_peer, configuration?.TurnExpiresAt, () => Stop()), "watch for usable media routes");
             EnsureSuccess(LibDataChannelNative.rtcSetLocalDescriptionCallback(_peer, _descriptionCallback), "listen for the terminal offer");
             EnsureSuccess(LibDataChannelNative.rtcSetStateChangeCallback(_peer, _stateCallback), "listen for terminal state");
             EnsureSuccess(LibDataChannelNative.rtcSetGatheringStateChangeCallback(_peer, _gatheringCallback), "listen for terminal candidates");
@@ -138,15 +134,16 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         EnsureSuccess(LibDataChannelNative.rtcSetLocalDescription(_peer, "offer"), "create the terminal offer");
-        return await _offer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await _cloudIce.WaitAsync(_offer, cancellationToken).ConfigureAwait(false);
     }
 
     public void ApplyAnswer(string answerSdp)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrWhiteSpace(answerSdp) || answerSdp.Length > ScreenViewProtocol.MaxSdpLength)
+        if (string.IsNullOrWhiteSpace(answerSdp) || answerSdp.Length > ScreenViewProtocol.MaxSdpLength || !_cloudIce.Accepts(answerSdp))
             throw new TerminalWebRtcException("The terminal answer was invalid.");
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply the terminal answer");
+        _cloudIce.LateCandidate?.Answered();
     }
 
     public bool TrySend(byte[] record)
@@ -155,7 +152,7 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_stopped) throw new TerminalWebRtcException("The terminal connection stopped.");
+            if (_stopped || !_cloudIce.AllowsSend) throw new TerminalWebRtcException("The terminal connection stopped.");
             int bufferedAmount = LibDataChannelNative.rtcGetBufferedAmount(_channel);
             if (!_channelOpen || !CanBufferRecord(bufferedAmount, record.Length)) return false;
             if (LibDataChannelNative.rtcSendMessage(_channel, record, record.Length) >= 0) return true;
@@ -165,20 +162,17 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
 
     public ValueTask DisposeAsync() { DisposeCore(); return ValueTask.CompletedTask; }
 
-    private void CompleteOffer()
+    private void CompleteOffer(bool final = true)
     {
-        if (_turnTlsBridges.Any(bridge => bridge.FailureCode is not null)) { _offer.TrySetException(new TerminalWebRtcException("The TURN TLS connection failed.")); return; }
-        int size = LibDataChannelNative.rtcGetLocalDescription(_peer, 0, 0);
-        if (size <= 1 || size > ScreenViewProtocol.MaxSdpLength + 1) { _offer.TrySetException(new TerminalWebRtcException("The terminal offer was invalid.")); return; }
-        nint buffer = Marshal.AllocHGlobal(size);
-        try
+        if (_offer.Task.IsCompleted) return;
+        if (!_cloudIce.AllowsDirect && _turnTlsBridges.Any(bridge => bridge.FailureCode is not null)) { _offer.TrySetException(new TerminalWebRtcException("The TURN TLS connection failed.")); return; }
+        string? sdp = CloudIceTransport.ReadDescription(_peer);
+        if (sdp is null)
         {
-            int copied = LibDataChannelNative.rtcGetLocalDescription(_peer, buffer, size);
-            string? sdp = copied > 1 ? Marshal.PtrToStringUTF8(buffer) : null;
-            if (string.IsNullOrWhiteSpace(sdp) || sdp.Length > ScreenViewProtocol.MaxSdpLength) _offer.TrySetException(new TerminalWebRtcException("The terminal offer was unavailable."));
-            else _offer.TrySetResult(sdp);
+            if (final) _offer.TrySetException(new TerminalWebRtcException("The terminal offer was invalid."));
+            return;
         }
-        finally { Marshal.FreeHGlobal(buffer); }
+        _cloudIce.Publish(_offer, sdp, final);
     }
 
     private void Stop(Exception? error = null)
@@ -201,6 +195,7 @@ internal sealed class TerminalWebRtcPeer : ITerminalWebRtcPeer
         }
         _opened.TrySetCanceled(); _offer.TrySetCanceled(); _messages.Writer.TryComplete(); _closed.TrySetResult();
         if (channel > 0) { LibDataChannelNative.rtcSetUserPointer(channel, 0); _ = LibDataChannelNative.rtcDeleteDataChannel(channel); }
+        _cloudIce?.Dispose();
         if (peer > 0) { LibDataChannelNative.rtcSetUserPointer(peer, 0); _ = LibDataChannelNative.rtcClosePeerConnection(peer); _ = LibDataChannelNative.rtcDeletePeerConnection(peer); }
         if (_selfHandle.IsAllocated) _selfHandle.Free();
         foreach (ITurnTlsBridge bridge in _turnTlsBridges) bridge.Dispose();

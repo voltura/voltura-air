@@ -400,10 +400,13 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
     {
         using var signaling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.LifetimeToken);
         signaling.CancelAfter(TerminalProtocol.SignalingLifetime);
-        RelayTurnConfiguration? relay = _relayMode ? await _getRelayTurnConfiguration(signaling.Token).ConfigureAwait(false) : null;
+        RelayTurnConfiguration? relay = _relayMode ? CloudMedia.Select(socket,
+            await _getRelayTurnConfiguration(signaling.Token).ConfigureAwait(false)) : null;
         if (_relayMode && relay is null) throw new TerminalWebRtcException("Relay credentials were unavailable.");
         signaling.Token.ThrowIfCancellationRequested();
-        var peer = _peerFactory.Create(relay is null ? null : new FileTransferPeerConfiguration(relay.HostIceServerUris, RelayOnly: true));
+        var peer = _peerFactory.Create(relay is null ? null : new FileTransferPeerConfiguration(
+            relay.HostIceServerUris, relay.RelayOnly, DiscoveryUri: relay.DiscoveryUri, LateCandidate: relay.LateCandidate,
+                TurnExpiresAt: relay.ExpiresAt));
         CancellationTokenSource offer;
         CancellationToken offerToken;
         CancellationTokenSource? unownedPeerLifetime = null;
@@ -438,7 +441,7 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
             unownedPeerLifetime?.Dispose();
             if (!admitted) await peer.DisposeAsync().ConfigureAwait(false);
         }
-        string offerSdp = await peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false);
+        string offerSdp = CloudMedia.BindOffer(await peer.CreateOfferAsync(signaling.Token).ConfigureAwait(false), relay);
         string offerHash = TerminalNegotiation.HashSdp(offerSdp);
         lock (session.Gate)
         {
@@ -456,8 +459,9 @@ internal sealed class TerminalCoordinator : IAsyncDisposable
             acknowledgedOffset,
             offerSdp,
             hostSignature = _pairingManager.HostIdentity.Sign(Encoding.UTF8.GetBytes(transcript)),
-            iceServers = relay?.IceServers,
-            turnExpiresAt = relay?.ExpiresAt
+            iceServers = relay?.BrowserServers,
+            turnExpiresAt = relay?.ExpiresAt,
+            relayUsageCheckedAt = socket is RelayVirtualWebSocket { SupportsCloudClock: true } ? relay?.CheckedAt : null
         }, signaling.Token).ConfigureAwait(false);
         _ = ObserveOfferDeadlineAsync(session, peer, offer, offerToken);
     }

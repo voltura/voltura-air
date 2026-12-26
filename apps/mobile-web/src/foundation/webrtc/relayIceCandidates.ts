@@ -1,3 +1,5 @@
+import type { CloudPolicy } from "./cloudMedia";
+
 type RelayMedia = "video" | "application";
 const maximumCandidates = 24;
 const candidateWindowMs = 10_000;
@@ -39,13 +41,20 @@ export function hasScreenRelayIceBundle(sdp: string): boolean {
   return /^a=group:BUNDLE 0(?:\s|$)/m.test(sdp);
 }
 
-export function canTrickleRelayAnswer(sdp: string, media: RelayMedia, mid: string): boolean {
+export function canTrickleRelayAnswer(
+  sdp: string,
+  media: RelayMedia,
+  mid: string,
+  policy: CloudPolicy = "relay",
+): boolean {
   const description = readRelayIceDescription(sdp, media, mid);
   return (
     description !== null &&
-    description.bundled.length > 0 &&
+    (description.bundled.length > 0 || policy !== "relay") &&
     new Set(description.candidates).size <= maximumCandidates &&
-    description.candidates.every((candidate) => isRelayRoute(candidate, description.ufrag))
+    description.candidates.every((candidate) =>
+      isPermittedRoute(candidate, description.ufrag, policy),
+    )
   );
 }
 
@@ -83,7 +92,42 @@ function candidateValues(lines: string[]): string[] {
   return lines.filter((line) => /^a=candidate:/i.test(line)).map((line) => line.slice(2));
 }
 
-function isRelayRoute(candidate: string, ufrag: string): boolean {
+// Preserve browser address masking. Unsupported TCP and mDNS candidates
+// stay local to the browser. Incoming connectivity checks can establish a
+// peer-reflexive path without sending a hostname to the native peer.
+export function mediaAnswer(sdp: string, policy: CloudPolicy | null): string {
+  if (policy === "relay") {
+    return sdp;
+  }
+  if (!policy) {
+    throw new Error("Invalid media policy.");
+  }
+  const ufrag = /^a=ice-ufrag:([^\r\n]+)$/mu.exec(sdp)?.[1];
+  if (!ufrag) {
+    throw new Error("Missing media generation.");
+  }
+  const seen = new Set<string>();
+  return sdp
+    .split("\n")
+    .filter((line) => {
+      const value = line.trim();
+      if (!/^a=candidate:/iu.test(value)) {
+        return true;
+      }
+      if (
+        seen.has(value) ||
+        seen.size >= maximumCandidates ||
+        !isPermittedRoute(value.slice(2), ufrag, policy)
+      ) {
+        return false;
+      }
+      seen.add(value);
+      return true;
+    })
+    .join("\n");
+}
+
+export function isPermittedRoute(candidate: string, ufrag: string, policy: CloudPolicy): boolean {
   if (candidate.length > 1024 || !/^[ -~]+$/u.test(candidate)) {
     return false;
   }
@@ -95,7 +139,9 @@ function isRelayRoute(candidate: string, ufrag: string): boolean {
     component !== "1" ||
     protocol?.toLowerCase() !== "udp" ||
     type !== "typ" ||
-    relay !== "relay" ||
+    (relay === "relay"
+      ? policy === "direct"
+      : policy === "relay" || !["host", "srflx", "prflx"].includes(relay ?? "")) ||
     fields.length % 2 !== 0 ||
     !/^\d+$/u.test(priority ?? "") ||
     Number(priority) > 0xffffffff ||
@@ -107,6 +153,9 @@ function isRelayRoute(candidate: string, ufrag: string): boolean {
     return false;
   }
   for (let index = 8; index < fields.length; index += 2) {
+    if (fields[index] === "raddr" && !isLiteralIceAddress(fields[index + 1] ?? "")) {
+      return false;
+    }
     if (fields[index] === "ufrag" && fields[index + 1] !== ufrag) {
       return false;
     }
@@ -139,6 +188,7 @@ export function sendRelayCandidates(
   mid: string,
   signal: AbortSignal,
   sendCandidate: (sdpMid: string, candidate: string) => boolean,
+  policy: CloudPolicy = "relay",
 ): void {
   const initial = readRelayIceDescription(answerSdp, media, mid);
   const seen = new Set(initial?.candidates);
@@ -162,7 +212,7 @@ export function sendRelayCandidates(
     const current = readRelayIceDescription(peer.localDescription?.sdp ?? "", media, mid);
     const candidates = current?.ufrag === initial.ufrag ? current.bundled : [];
     for (const candidate of candidates) {
-      if (seen.has(candidate) || !isRelayRoute(candidate, initial.ufrag)) {
+      if (seen.has(candidate) || !isPermittedRoute(candidate, initial.ufrag, policy)) {
         continue;
       }
       seen.add(candidate);

@@ -123,7 +123,8 @@ internal sealed class ConnectionPageController : IDisposable
             SaveAndRestart,
             _webHost.RetryRelay,
             RefreshRelayUsage,
-            SetEnhancedCapabilitiesEnabled);
+            SetEnhancedCapabilitiesEnabled,
+            directCloudMediaEnabled: AppDeveloperSettings.DirectCloudMedia());
         _page.CandidateSelected += SelectAdapter;
         _portInput.Attach(_page, _state);
         Render();

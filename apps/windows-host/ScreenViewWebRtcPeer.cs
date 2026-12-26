@@ -11,6 +11,7 @@ internal interface IScreenViewWebRtcPeer : IDisposable
     Task Connected { get; }
     bool TransportStopped => false;
     bool AudioTrackStopped => false;
+    bool ReplacementPictureReceived => false;
     int TakeReceiverBitrate() => 0;
     Task<string> CreateOfferAsync(CancellationToken cancellationToken);
     void ApplyAnswer(string answerSdp);
@@ -27,7 +28,12 @@ internal interface IScreenViewWebRtcPeerFactory
     IScreenViewWebRtcPeer Create(ScreenViewPeerConfiguration? configuration) => Create();
 }
 
-internal sealed record ScreenViewPeerConfiguration(IReadOnlyList<string> IceServerUris, bool RelayOnly);
+internal sealed record ScreenViewPeerConfiguration(IReadOnlyList<string> IceServerUris, bool RelayOnly, string? DiscoveryUri = null)
+{
+    internal LateRelayCandidate? LateCandidate { get; init; }
+    internal bool ConfirmReplacementPicture { get; init; }
+    internal DateTimeOffset? TurnExpiresAt { get; init; }
+}
 
 internal readonly record struct ScreenViewVideoRtpTime(uint Timestamp, long? SentAt = null, double Remainder = 0)
 {
@@ -127,8 +133,11 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     private readonly LibDataChannelNative.ErrorCallback _errorCallback;
     private readonly LibDataChannelNative.PliCallback _pliCallback;
     private static readonly LibDataChannelNative.RembCallback ReceiverBitrateCallback = OnReceiverBitrate;
+    private static readonly LibDataChannelNative.MessageCallback PictureCallback = OnReplacementPicture;
+    private bool _replacementPictureReceived;
     private int _receiverBitrate;
     private readonly List<ITurnTlsBridge> _turnTlsBridges = [];
+    private readonly CloudIceTransport _cloudIce;
     private int _peer;
     private int _track;
     private int _audioTrack;
@@ -163,15 +172,9 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         nint pointer = GCHandle.ToIntPtr(_selfHandle);
         try
         {
-            IReadOnlyList<string> configuredIceServers = peerConfiguration?.RelayOnly == true
-                ? TurnTlsIceServerMapper.Map(peerConfiguration.IceServerUris, endpoint =>
-                {
-                    ITurnTlsBridge bridge = createTurnTlsBridge(endpoint);
-                    _turnTlsBridges.Add(bridge);
-                    return bridge.LocalIceServerUri;
-                })
-                : peerConfiguration?.IceServerUris ?? [];
-            using var iceServers = new NativeIceServerList(configuredIceServers);
+            _cloudIce = new CloudIceTransport(peerConfiguration?.IceServerUris ?? [], peerConfiguration?.RelayOnly == true,
+                peerConfiguration?.DiscoveryUri, createTurnTlsBridge, _turnTlsBridges, _offer, CompleteOffer, peerConfiguration?.LateCandidate);
+            using var iceServers = new NativeIceServerList(_cloudIce.Servers);
             var configuration = new LibDataChannelNative.Configuration
             {
                 IceServers = iceServers.Pointer,
@@ -180,13 +183,14 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
                 IceTransportPolicy = peerConfiguration?.RelayOnly == true
                     ? LibDataChannelNative.TransportPolicy.Relay
                     : LibDataChannelNative.TransportPolicy.All,
-                EnableIceTcp = peerConfiguration?.RelayOnly == true ? (byte)1 : (byte)0,
+                EnableIceTcp = _cloudIce.HasTurn ? (byte)1 : (byte)0,
                 DisableAutoNegotiation = 1,
                 ForceMediaTransport = 1,
                 Mtu = 1280
             };
             _peer = EnsureCreated(LibDataChannelNative.rtcCreatePeerConnection(in configuration), "create the WebRTC peer");
             LibDataChannelNative.rtcSetUserPointer(_peer, pointer);
+            EnsureSuccess(_cloudIce.Listen(_peer, peerConfiguration?.TurnExpiresAt, StopTransport), "watch for usable media routes");
             EnsureSuccess(LibDataChannelNative.rtcSetLocalDescriptionCallback(_peer, _descriptionCallback), "listen for the WebRTC offer");
             EnsureSuccess(LibDataChannelNative.rtcSetStateChangeCallback(_peer, _stateCallback), "listen for WebRTC state changes");
             EnsureSuccess(LibDataChannelNative.rtcSetGatheringStateChangeCallback(_peer, _gatheringCallback), "listen for WebRTC candidate gathering");
@@ -280,6 +284,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
             EnsureSuccess(LibDataChannelNative.rtcSetOpenCallback(_eventsChannel, _openCallback), "listen for the screen event channel");
             EnsureSuccess(LibDataChannelNative.rtcSetClosedCallback(_eventsChannel, _closedCallback), "listen for screen event channel closure");
             EnsureSuccess(LibDataChannelNative.rtcSetErrorCallback(_eventsChannel, _errorCallback), "listen for screen event channel errors");
+            if (peerConfiguration?.ConfirmReplacementPicture == true)
+                EnsureSuccess(LibDataChannelNative.rtcSetMessageCallback(_eventsChannel, PictureCallback), "confirm replacement video");
         }
         catch
         {
@@ -295,6 +301,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     public Task Connected => _connected.Task;
     public bool TransportStopped => Volatile.Read(ref _transportStopped) != 0;
     public bool AudioTrackStopped => Volatile.Read(ref _audioTrackStopped) != 0;
+    public bool ReplacementPictureReceived => Volatile.Read(ref _replacementPictureReceived);
 
     public async Task<string> CreateOfferAsync(CancellationToken cancellationToken)
     {
@@ -302,7 +309,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         EnsureSuccess(LibDataChannelNative.rtcSetLocalDescription(_peer, "offer"), "create the WebRTC offer");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(OfferTimeout);
-        return await _offer.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+        return await _cloudIce.WaitAsync(_offer, timeout.Token).ConfigureAwait(false);
     }
 
     public void ApplyAnswer(string answerSdp)
@@ -311,11 +318,12 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         if (string.IsNullOrWhiteSpace(answerSdp) ||
             answerSdp.Length > ScreenViewProtocol.MaxSdpLength ||
             !answerSdp.StartsWith("v=0", StringComparison.Ordinal) ||
-            !HasExpectedMedia(answerSdp, "recvonly"))
+            !HasExpectedMedia(answerSdp, "recvonly") || !_cloudIce.Accepts(answerSdp))
         {
             throw new ScreenViewWebRtcException("The browser answer did not contain the expected Screen media.");
         }
         EnsureSuccess(LibDataChannelNative.rtcSetRemoteDescription(_peer, answerSdp, "answer"), "apply the WebRTC answer");
+        _cloudIce.LateCandidate?.Answered();
     }
 
     public void ObserveVideoIdle()
@@ -331,7 +339,8 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         if (accessUnit.Length == 0 || framesPerSecond is < 1 or > 60) return false;
         lock (_gate)
         {
-            if (_disposed || TransportStopped || !_trackOpen || LibDataChannelNative.rtcGetBufferedAmount(_track) > 1_000_000) return false;
+            if (_disposed || TransportStopped || !_trackOpen || !_cloudIce.AllowsSend ||
+                LibDataChannelNative.rtcGetBufferedAmount(_track) > 1_000_000) return false;
             ScreenViewVideoRtpTime next = _videoRtpTime.ForFrame(TimeProvider.System.GetTimestamp());
             EnsureSuccess(LibDataChannelNative.rtcSetTrackRtpTimestamp(_track, next.Timestamp), "set the screen video timestamp");
             int result = LibDataChannelNative.rtcSendMessage(_track, accessUnit, accessUnit.Length);
@@ -359,6 +368,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
                 !TransportStopped &&
                 _eventsChannel > 0 &&
                 _eventsOpen &&
+                _cloudIce.AllowsSend &&
                 LibDataChannelNative.rtcGetBufferedAmount(_eventsChannel) <= 128 * 1024 &&
                 LibDataChannelNative.rtcSendMessage(_eventsChannel, eventBytes, eventBytes.Length) >= 0;
         }
@@ -369,7 +379,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         if (packet.Length == 0 || packet.Length > 1275) return false;
         lock (_gate)
         {
-            if (_disposed || TransportStopped || !_audioTrackOpen ||
+            if (_disposed || TransportStopped || !_audioTrackOpen || !_cloudIce.AllowsSend ||
                 LibDataChannelNative.rtcGetBufferedAmount(_audioTrack) > 64 * 1024) return false;
             EnsureSuccess(LibDataChannelNative.rtcSetTrackRtpTimestamp(_audioTrack, rtpTimestamp), "set the screen audio timestamp");
             return LibDataChannelNative.rtcSendMessage(_audioTrack, packet, packet.Length) >= 0;
@@ -403,6 +413,7 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         if (eventsChannel > 0) _ = LibDataChannelNative.rtcDeleteDataChannel(eventsChannel);
         if (audioTrack > 0) _ = LibDataChannelNative.rtcDeleteTrack(audioTrack);
         if (track > 0) _ = LibDataChannelNative.rtcDeleteTrack(track);
+        _cloudIce?.Dispose();
         if (peer > 0)
         {
             _ = LibDataChannelNative.rtcClosePeerConnection(peer);
@@ -413,45 +424,21 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
         _turnTlsBridges.Clear();
     }
 
-    private void CompleteOffer()
+    private void CompleteOffer(bool final = true)
     {
-        if (_turnTlsBridges.FirstOrDefault(bridge => bridge.FailureCode is not null) is { FailureCode: not null })
+        if (_offer.Task.IsCompleted) return;
+        if (!_cloudIce.AllowsDirect && _turnTlsBridges.Any(bridge => bridge.FailureCode is not null))
         {
             _offer.TrySetException(new ScreenViewWebRtcException("The TURN TLS connection failed."));
             return;
         }
-        int size = LibDataChannelNative.rtcGetLocalDescription(_peer, 0, 0);
-        if (size <= 1 || size > ScreenViewProtocol.MaxSdpLength + 1)
+        string? sdp = CloudIceTransport.ReadDescription(_peer);
+        if (sdp is null || !HasExpectedMedia(sdp, "sendonly"))
         {
-            _offer.TrySetException(new ScreenViewWebRtcException("The generated WebRTC offer was invalid."));
+            if (final) _offer.TrySetException(new ScreenViewWebRtcException("The generated WebRTC offer was invalid."));
             return;
         }
-        nint buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            int copied = LibDataChannelNative.rtcGetLocalDescription(_peer, buffer, size);
-            if (copied <= 1)
-            {
-                _offer.TrySetException(new ScreenViewWebRtcException("The generated WebRTC offer was unavailable."));
-                return;
-            }
-            string? sdp = Marshal.PtrToStringUTF8(buffer);
-            if (string.IsNullOrWhiteSpace(sdp) || sdp.Length > ScreenViewProtocol.MaxSdpLength)
-            {
-                _offer.TrySetException(new ScreenViewWebRtcException("The generated WebRTC offer exceeded its limit."));
-                return;
-            }
-            if (!HasExpectedMedia(sdp, "sendonly"))
-            {
-                _offer.TrySetException(new ScreenViewWebRtcException("The generated WebRTC offer did not contain the expected Screen media."));
-                return;
-            }
-            _offer.TrySetResult(sdp);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
+        _cloudIce.Publish(_offer, sdp, final);
     }
 
     private static ScreenViewWebRtcPeer? From(nint pointer) =>
@@ -491,6 +478,15 @@ internal sealed class ScreenViewWebRtcPeer : IScreenViewWebRtcPeer
     {
         _ = peer;
         if (state == LibDataChannelNative.GatheringState.Complete) From(pointer)?.CompleteOffer();
+    }
+
+    // The authenticated replacement peer can confirm only its own picture.
+    // Never dispatch commands or allocate from untrusted channel input.
+    private static void OnReplacementPicture(int id, nint message, int size, nint pointer)
+    {
+        if (size == 1 && message != 0 && Marshal.ReadByte(message) == 8 &&
+            From(pointer) is { } owner && id == owner._eventsChannel)
+            Volatile.Write(ref owner._replacementPictureReceived, true);
     }
 
     private static void OnOpen(int id, nint pointer)

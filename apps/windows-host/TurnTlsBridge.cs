@@ -64,16 +64,22 @@ internal static class TurnTlsIceServerMapper
 {
     public static IReadOnlyList<string> Map(
         IReadOnlyList<string> source,
-        Func<TurnTlsEndpoint, string> createBridge)
+        Func<TurnTlsEndpoint, string> createBridge,
+        string? discoveryUri = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(createBridge);
         var mapped = new List<string>();
         foreach (string value in source)
         {
-            if (TurnTlsEndpoint.TryParse(value, out var endpoint) && endpoint is not null)
-                mapped.Add(createBridge(endpoint));
+            if (!TurnTlsEndpoint.TryParse(value, out var endpoint) || endpoint is null) continue;
+            try { mapped.Add(createBridge(endpoint)); }
+            catch (SocketException) when (discoveryUri is not null)
+            {
+                // A failed optional loopback endpoint must not block other routes.
+            }
         }
+        if (discoveryUri is not null) mapped.Add(discoveryUri);
         if (mapped.Count == 0)
             throw new ScreenViewWebRtcException("The relay did not provide a TURN TLS server.");
         return mapped;
@@ -217,9 +223,17 @@ internal sealed class LoopbackTurnDatagramSocket : ITurnDatagramSocket
 
     public LoopbackTurnDatagramSocket()
     {
-        _client.Client.ExclusiveAddressUse = true;
-        _client.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        LocalPort = ((IPEndPoint)_client.Client.LocalEndPoint!).Port;
+        try
+        {
+            _client.Client.ExclusiveAddressUse = true;
+            _client.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            LocalPort = ((IPEndPoint)_client.Client.LocalEndPoint!).Port;
+        }
+        catch
+        {
+            _client.Dispose();
+            throw;
+        }
     }
 
     public int LocalPort { get; }
@@ -245,6 +259,7 @@ internal interface ITurnTlsBridge : IDisposable
 {
     string LocalIceServerUri { get; }
     string? FailureCode { get; }
+    Task Completion { get; }
 }
 
 internal sealed class TurnTlsBridge : ITurnTlsBridge
@@ -275,7 +290,7 @@ internal sealed class TurnTlsBridge : ITurnTlsBridge
 
     public string LocalIceServerUri { get; }
     public string? FailureCode { get; private set; }
-    internal Task Completion => _completion;
+    public Task Completion => _completion;
 
     private async Task RunAsync()
     {

@@ -4,6 +4,7 @@ import { getAutoRefreshSessionKey } from "../settings/appStorage";
 import type { PcProfile } from "../connection/pcProfiles";
 import { refreshWithFreshAppUrl, type FreshAppRefreshResult } from "./freshAppRefresh";
 import { shouldRefreshWebClient, usePwaLifecycle } from "./usePwaLifecycle";
+import { useRefreshHold } from "./refreshActivity";
 
 vi.mock(import("./freshAppRefresh"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -75,6 +76,24 @@ beforeEach(() => {
 });
 
 describe("PWA web build refresh", () => {
+  it("defers manual and automatic refresh until all active owners have released", async () => {
+    vi.mocked(refreshWithFreshAppUrl).mockResolvedValue(successfulRefresh);
+    const view = renderHook(
+      ({ camera, editing }) => {
+        useRefreshHold(camera);
+        useRefreshHold(editing);
+        return usePwaLifecycle(createOptions());
+      },
+      { initialProps: { camera: true, editing: true } },
+    );
+    await act(async () => view.result.current.refreshInstalledApp());
+    expect(refreshWithFreshAppUrl).not.toHaveBeenCalled();
+    view.rerender({ camera: false, editing: true });
+    expect(refreshWithFreshAppUrl).not.toHaveBeenCalled();
+    view.rerender({ camera: false, editing: false });
+    await waitFor(() => expect(refreshWithFreshAppUrl).toHaveBeenCalledOnce());
+    view.unmount();
+  });
   it("consumes an install prompt once even for simultaneous clicks", async () => {
     const choice = deferred<{ outcome: "accepted" | "dismissed"; platform: string }>();
     const prompt = vi.fn(() => Promise.resolve());

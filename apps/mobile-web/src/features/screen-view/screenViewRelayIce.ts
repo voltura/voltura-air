@@ -1,3 +1,4 @@
+import type { CloudPolicy } from "../../foundation/webrtc/cloudMedia";
 import {
   canTrickleRelayAnswer,
   hasScreenRelayIceBundle,
@@ -6,8 +7,11 @@ import {
 
 export { hasScreenRelayIceBundle as hasScreenViewRelayIceBundle };
 
-export function canTrickleScreenViewRelayAnswer(sdp: string): boolean {
-  return canTrickleRelayAnswer(sdp, "video", "0");
+export function canTrickleScreenViewRelayAnswer(
+  sdp: string,
+  policy: CloudPolicy = "relay",
+): boolean {
+  return canTrickleRelayAnswer(sdp, "video", "0", policy);
 }
 
 export function sendScreenViewRelayCandidates(
@@ -15,6 +19,7 @@ export function sendScreenViewRelayCandidates(
   answerSdp: string,
   signal: AbortSignal,
   sendCandidate: (sdpMid: string, candidate: string) => boolean,
+  policy: CloudPolicy = "relay",
 ): void {
-  sendRelayCandidates(peer, answerSdp, "video", "0", signal, sendCandidate);
+  sendRelayCandidates(peer, answerSdp, "video", "0", signal, sendCandidate, policy);
 }

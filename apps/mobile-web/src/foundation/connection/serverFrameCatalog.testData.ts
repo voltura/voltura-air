@@ -739,6 +739,26 @@ export const serverFrameCatalog = {
       },
     ],
   },
+  "phone.webcam.received": {
+    required: ["operationId", "width", "height", "stalled"],
+    frames: [
+      {
+        type: "phone.webcam.received",
+        operationId: "op-webcam-active",
+        width: 720,
+        height: 1280,
+        fps: 8.5,
+        stalled: false,
+      },
+      {
+        type: "phone.webcam.received",
+        operationId: "op-webcam-active",
+        width: 1280,
+        height: 720,
+        stalled: true,
+      },
+    ],
+  },
   "phone.webcam.ended": {
     required: ["operationId", "reason", "message"],
     frames: [

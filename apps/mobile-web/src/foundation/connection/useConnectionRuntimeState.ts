@@ -153,6 +153,7 @@ export function useConnectionRuntimeState(
         current.canUse === webcam.canUse &&
         current.requiresRepair === webcam.requiresRepair &&
         current.microphoneAvailable === webcam.microphoneAvailable &&
+        current.decodeReceipts === webcam.decodeReceipts &&
         current.maxWidth === webcam.maxWidth &&
         current.maxHeight === webcam.maxHeight &&
         current.maxFramesPerSecond === webcam.maxFramesPerSecond

@@ -7,6 +7,7 @@ namespace VolturaAir.Host.Features.Connection;
 
 public partial class ConnectionExplainerDialog : Window
 {
+    private readonly RelayGuideRoute _relayRoute;
     private bool _enhancedCapabilitiesEnabled;
     private bool _synchronizingSelection;
 
@@ -14,10 +15,17 @@ public partial class ConnectionExplainerDialog : Window
         Window owner,
         ConnectionTransportMode initialMethod,
         bool enhancedCapabilitiesEnabled,
+        RelayGuideRoute relayRoute,
         Func<bool>? allowsAutomaticMotion = null)
     {
         _enhancedCapabilitiesEnabled = enhancedCapabilitiesEnabled;
+        _relayRoute = relayRoute;
         InitializeComponent();
+        if (relayRoute == RelayGuideRoute.Custom)
+        {
+            RelayMethodButton.Content = "Custom relay";
+            System.Windows.Automation.AutomationProperties.SetName(RelayMethodButton, "Show custom relay explanation");
+        }
         if (allowsAutomaticMotion is not null) RouteDiagramView.SetAutomaticMotionPreference(allowsAutomaticMotion);
         Owner = owner;
         WpfTheme.Apply(this);
@@ -34,21 +42,25 @@ public partial class ConnectionExplainerDialog : Window
 
     internal ConnectionRouteDiagram Diagram => RouteDiagramView;
 
-    internal static void Show(
-        Window owner,
-        ConnectionTransportMode initialMethod,
-        bool enhancedCapabilitiesEnabled) =>
-        _ = new ConnectionExplainerDialog(
-            owner,
-            initialMethod,
-            enhancedCapabilitiesEnabled).ShowDialog();
+    internal static void Show(ConnectionPageView page)
+    {
+        if (GetWindow(page) is { } owner)
+        {
+            _ = new ConnectionExplainerDialog(
+                owner,
+                page.CurrentTransportMode,
+                page.CurrentEnhancedCapabilitiesEnabled,
+                page.CurrentRelayRoute).ShowDialog();
+        }
+    }
 
     internal static ConnectionExplainerDialog CreateForTest(
         Window owner,
         ConnectionTransportMode initialMethod,
         bool enhancedCapabilitiesEnabled,
-        Func<bool> allowsAutomaticMotion) =>
-        new(owner, initialMethod, enhancedCapabilitiesEnabled, allowsAutomaticMotion);
+        Func<bool> allowsAutomaticMotion,
+        RelayGuideRoute relayRoute = RelayGuideRoute.Cloud) =>
+        new(owner, initialMethod, enhancedCapabilitiesEnabled, relayRoute, allowsAutomaticMotion);
 
     private void OnLoaded(object sender, RoutedEventArgs eventArgs)
     {
@@ -79,7 +91,7 @@ public partial class ConnectionExplainerDialog : Window
 
         void OnMotionPreferenceChanged(object? sender, PropertyChangedEventArgs eventArgs)
         {
-            if (eventArgs.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
+            if (eventArgs.PropertyName == nameof(SystemParameters.HighContrast))
             {
                 refresh.Queue(DispatcherPriority.ApplicationIdle);
             }
@@ -130,6 +142,7 @@ public partial class ConnectionExplainerDialog : Window
         RouteDiagramView.ShowRoute(
             method,
             _enhancedCapabilitiesEnabled,
-            animate);
+            animate,
+            _relayRoute);
     }
 }

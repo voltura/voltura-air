@@ -129,6 +129,7 @@ vi.mock("../../foundation/webrtc/sessionCrypto", () => ({
 }));
 
 vi.mock("../../foundation/webrtc/iceGathering", () => ({
+  mediaSnapshotReady: () => undefined,
   hasOnlyRelayCandidates: () => true,
   waitForIceGathering: () => Promise.resolve(),
 }));
@@ -321,6 +322,7 @@ describe("TerminalWorkspace", () => {
   async function startTerminalNegotiation(
     send = vi.fn<(message: ClientMessage) => boolean | void>(),
     turnExpiresAt?: string,
+    checkedAt?: string,
   ) {
     const view = renderTerminal(send);
     fireEvent.click(screen.getByRole("button", { name: "Start Terminal" }));
@@ -334,6 +336,7 @@ describe("TerminalWorkspace", () => {
       offerSdp: "v=0\r\n",
       hostSignature: "host-signature",
       ...(turnExpiresAt ? { turnExpiresAt } : {}),
+      ...(checkedAt ? { relayUsageCheckedAt: checkedAt } : {}),
     };
     await act(async () => {
       publishTerminalResult({
@@ -350,8 +353,12 @@ describe("TerminalWorkspace", () => {
     return { send, offer, view };
   }
 
-  async function connectTerminal(turnExpiresAt?: string) {
-    const { send, offer, view } = await startTerminalNegotiation(undefined, turnExpiresAt);
+  async function connectTerminal(turnExpiresAt?: string, checkedAt?: string) {
+    const { send, offer, view } = await startTerminalNegotiation(
+      undefined,
+      turnExpiresAt,
+      checkedAt,
+    );
     const peer = FakePeerConnection.latest!;
     vi.spyOn(peer, "close");
     const channel = new FakeDataChannel();
@@ -766,6 +773,25 @@ describe("TerminalWorkspace", () => {
       expect(xtermWrites.payloads).toEqual([new Uint8Array([65])]);
       expect(channel.send).not.toHaveBeenCalled();
       expect(replacement.send).toHaveBeenCalledExactlyOnceWith(createTerminalAcknowledgement(1));
+    },
+  );
+
+  it.each([-2, 2])(
+    "renews using the provider clock with %i hours of skew even without parallel routing",
+    async (hours) => {
+      vi.useFakeTimers();
+      const now = Date.now() + hours * 3600000;
+      const { peer, send } = await connectTerminal(
+        new Date(now + 3600000).toISOString(),
+        new Date(now).toISOString(),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(54 * 60_000));
+      expect(peer.close).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(
+        send.mock.calls.filter(([message]) => message.type === "terminal.attach"),
+      ).toHaveLength(1);
+      expect(peer.close).toHaveBeenCalledOnce();
     },
   );
 

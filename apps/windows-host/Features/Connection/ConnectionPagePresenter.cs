@@ -28,7 +28,7 @@ internal static class ConnectionPagePresenter
             view.RelayScreenQuality = state.PendingConfiguration.RelayScreenQuality;
             view.CustomRelayEndpoint = state.PendingConfiguration.CustomRelayEndpoint ?? string.Empty;
             view.RelayEndpointValidation = state.IsRelayEndpointValid ? string.Empty : "Enter a complete HTTPS address without a query or fragment.";
-            view.RelayConnectionStatus = FormatRelayStatus(webHost.RelayState, webHost.RelayFailureCode);
+            view.RelayConnectionStatus = FormatRelayStatus(webHost.RelayState, webHost.RelayFailureCode, webHost.RelayEndpoint?.IsOfficial == false);
             view.RelayUsage = FormatRelayUsage(relayUsage?.Bytes, relayUsage?.CheckedAt);
             view.RelayUsagePercent = CalculateRelayUsagePercent(relayUsage?.Bytes, relayUsage?.CutoffBytes);
             view.RelayUsageSummary = FormatRelayUsageSummary(relayUsage?.Bytes, relayUsage?.CutoffBytes);
@@ -93,19 +93,37 @@ internal static class ConnectionPagePresenter
             (false, false) => "Custom adapter and port"
         };
 
-    internal static string FormatRelayStatus(RelayConnectionState state, string? failureCode) => state switch
+    internal static (RelayGuideRoute Route, string Title, string Description) GetRelayGuide(
+        string? customEndpoint,
+        bool directCloudMediaEnabled)
+    {
+        if (!string.IsNullOrWhiteSpace(customEndpoint))
+        {
+            return (RelayGuideRoute.Custom, "Custom relay",
+                "Encrypted commands use your custom service. Direct media is available only with Voltura Cloud.");
+        }
+
+        const string title = "Cloud Relay through Voltura";
+        return directCloudMediaEnabled
+            ? (RelayGuideRoute.CloudWithDirectMedia, title,
+                "Encrypted commands use Voltura Cloud. Media and transfers can connect directly, with TURN as a fallback when allowed.")
+            : (RelayGuideRoute.Cloud, title,
+                "Control your PC over the Internet. Encrypted commands use Voltura Cloud. Media and transfers use TURN when allowed.");
+    }
+
+    internal static string FormatRelayStatus(RelayConnectionState state, string? failureCode, bool customRelay) => state switch
     {
         RelayConnectionState.Disabled => "Relay is not active until Voltura Air restarts.",
-        RelayConnectionState.Connecting => "Connecting to Voltura Cloud…",
-        RelayConnectionState.Connected => "Connected to Voltura Cloud.",
+        RelayConnectionState.Connecting => customRelay ? "Connecting to the custom relay…" : "Connecting to Voltura Cloud…",
+        RelayConnectionState.Connected => customRelay ? "Connected to the custom relay." : "Connected to Voltura Cloud.",
         RelayConnectionState.Retrying => "Connection unavailable. Retrying automatically…",
         RelayConnectionState.Failed => $"Connection failed ({failureCode ?? "unknown"}). Retrying automatically.",
         _ => "Disconnected."
     };
 
     internal static string FormatRelayUsage(long? bytes, DateTimeOffset? checkedAt) => bytes is null || checkedAt is null
-        ? "Screen relay usage appears after the first viewing session."
-        : $"Estimated monthly screen transfer: {(bytes.Value / 1_000_000_000d).ToString("N1", CultureInfo.CurrentCulture)} GB · checked {checkedAt.Value.ToLocalTime():g}";
+        ? "TURN usage appears when the service reports it."
+        : $"Estimated monthly TURN usage {(bytes.Value / 1_000_000_000d).ToString("N1", CultureInfo.CurrentCulture)} GB · checked {checkedAt.Value.ToLocalTime():g}";
 
     internal static bool HasRelayUsageMeter(long? usageBytes, long? warningBytes, long? cutoffBytes) =>
         usageBytes >= 0 && warningBytes > 0 && cutoffBytes > warningBytes;
@@ -120,7 +138,7 @@ internal static class ConnectionPagePresenter
         if (usageBytes is not >= 0 || cutoffBytes is not > 0) return string.Empty;
         var used = usageBytes.Value / 1_000_000_000d;
         var remaining = Math.Max(0, cutoffBytes.Value - usageBytes.Value) / 1_000_000_000d;
-        return $"{used.ToString("N1", CultureInfo.CurrentCulture)} GB used · {remaining.ToString("N1", CultureInfo.CurrentCulture)} GB remaining before screen relay stops";
+        return $"{used.ToString("N1", CultureInfo.CurrentCulture)} GB used · {remaining.ToString("N1", CultureInfo.CurrentCulture)} GB remaining";
     }
 
     internal static string FormatRelayUsageThresholds(long? warningBytes, long? cutoffBytes)
@@ -128,7 +146,7 @@ internal static class ConnectionPagePresenter
         if (warningBytes is not > 0 || cutoffBytes is not > 0 || cutoffBytes.Value <= warningBytes.Value) return string.Empty;
         var warning = warningBytes.Value / 1_000_000_000d;
         var cutoff = cutoffBytes.Value / 1_000_000_000d;
-        return $"Data saver starts at {warning.ToString("N0", CultureInfo.CurrentCulture)} GB · Screen relay stops at {cutoff.ToString("N0", CultureInfo.CurrentCulture)} GB";
+        return $"Data saver starts at {warning.ToString("N0", CultureInfo.CurrentCulture)} GB · New TURN sessions stop at {cutoff.ToString("N0", CultureInfo.CurrentCulture)} GB";
     }
 
     internal static string GetPortHeaderStatus(ConnectionPageState state, bool activePortAutomatic)
@@ -172,10 +190,10 @@ internal static class ConnectionPagePresenter
         FormatPortSetting(string.Empty, state.PendingConfiguration, state.ManualPortText);
 
     internal static string GetConnectionMethodChange(ConnectionPageState state) =>
-        $"{FormatTransport(state.SavedConfiguration.TransportMode)} → {FormatTransport(state.PendingConfiguration.TransportMode)}";
+        $"{FormatTransport(state.SavedConfiguration)} → {FormatTransport(state.PendingConfiguration)}";
 
-    private static string FormatTransport(ConnectionTransportMode mode) => mode == ConnectionTransportMode.Relay
-        ? "Cloud relay through Voltura"
+    private static string FormatTransport(ConnectionConfiguration configuration) => configuration.TransportMode == ConnectionTransportMode.Relay
+        ? string.IsNullOrWhiteSpace(configuration.CustomRelayEndpoint) ? "Cloud Relay through Voltura" : "Custom relay"
         : "Direct local network";
 
     internal static string GetDisplayedConnectionWarning(string? addressWarning, string? portWarning)

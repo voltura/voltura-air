@@ -89,15 +89,16 @@ button chrome replaces it during playback so it does not compete with the route
 animation. Enhanced-device guidance
 appears only in the Direct view because Relay always includes those features.
 
-The Relay illustration shows possible routes for the pending endpoint. Both
-passes keep encrypted commands on the relay. The official service shows TURN
-for media and transfers when permitted. **Preferences → Developer tools →
-Direct media in Cloud Relay** is experimental and off by default. When enabled,
-the guide shows the optional direct path on the first pass, the dashed TURN
-fallback on the second and a warning that paired devices can learn network
-addresses. A custom endpoint shows its own command route without the official
-service paths. Keep the labels and accessible descriptions independent of
-animation. Live video route evidence belongs in View PC screen and Phone Webcam.
+The Relay illustration shows possible routes for the pending endpoint.
+Both passes keep encrypted commands on the relay. By default the official
+service shows a direct media path on the first pass, the dashed TURN route
+on the second and a warning that paired devices can learn network addresses.
+The two passes illustrate alternatives that Air checks in parallel.
+With **Preferences → Developer tools → Force TURN relay for media** checked,
+both passes show only TURN for media. A custom endpoint shows its own
+command route without the official service paths. Keep the labels and
+accessible descriptions independent of animation. Live video route
+evidence belongs in View PC screen and Phone Webcam.
 
 Preferences owns Direct Screen View quality. Automatic is the recommended
 adaptive default and preserves the Windows-scaling-derived readability floor.

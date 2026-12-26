@@ -98,17 +98,18 @@ metadata, and encrypted frame sizes, but not command contents. Text, pointer coo
 opened web addresses, pairing tokens, private reconnect keys, and reconnect
 proofs are not included in Voltura Air application logs.
 
-With the official Voltura Cloud Relay, **Preferences → Developer tools →
-Direct media in Cloud Relay** is an experimental setting, off by default.
-When both paired devices support it, the PC and browser may try a direct
-connection for **View PC screen**, **Phone Webcam**, **Apps** previews,
+On Voltura's official Cloud Relay, compatible devices automatically try a
+direct connection for **View PC screen**, **Phone Webcam**, **Apps** previews,
 file and screenshot transfers, and **Terminal** input and output. Encrypted
-control commands still travel through Cloud Relay. Each device can learn
-the other device's network addresses during connection setup, even if TURN
-ultimately carries the traffic. Cloudflare's STUN service also receives
-network requests to discover reachable addresses. Leave this option off
-to keep the default relay-only media policy. Custom relay endpoints and older
-clients retain their existing behavior.
+control commands still travel through Cloud Relay. Each paired device can
+learn the other's network addresses during setup, even if TURN ultimately
+carries the traffic. Cloudflare's STUN service also receives requests to
+discover reachable addresses.
+
+To prevent direct discovery, select **Preferences → Developer tools → Force
+TURN relay for media** on the PC before starting a stream or transfer.
+This also applies to new Terminal connections. Older clients and custom
+relay endpoints retain their existing behavior.
 
 The controller can distinguish direct video, TURN video and an unconfirmed
 route using connection statistics. Local measurements of startup, delivery
@@ -152,8 +153,9 @@ added to telemetry, or included in application logs. Commands still run with
 the signed-in Windows user's normal access and can read or change anything that
 account can access.
 
-Cloud Relay uses Cloudflare TURN by default for media and data channels,
-and as a fallback when permitted with direct media enabled. Cloudflare processes participant IP
+Cloud Relay prepares Cloudflare TURN alongside the direct route when
+permitted. With **Force TURN relay for media** selected, TURN is the only
+available media route. Cloudflare processes participant IP
 addresses, connection timing, credential requests, and byte counts while
 forwarding DTLS-SRTP ciphertext, but cannot decrypt screen pixels, PC audio, or the
 DTLS-protected data channel. The service can request TURN credentials while

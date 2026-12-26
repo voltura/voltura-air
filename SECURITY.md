@@ -151,18 +151,18 @@ therefore forwards ciphertext and cannot grant permission or synthesize valid
 commands. It can still deny service and observe routing/network metadata and
 encrypted frame sizes.
 
-Cloud Relay defaults to TURN-only media and data channels. On the official
-service, **Preferences → Developer tools → Direct media in Cloud Relay** lets
-compatible paired endpoints negotiate a direct path for Screen viewing, Phone
-Webcam, Apps previews, files and screenshots, and Terminal. This experimental
-setting starts off. Direct discovery uses Cloudflare STUN and may expose
-network addresses to the other paired endpoint during setup. Encrypted control
-commands stay on the relay. Existing permission, pairing and revocation checks
-apply on every path. Older peers and custom relay endpoints retain the original
-policy.
+On the official Cloud Relay, compatible paired endpoints automatically
+negotiate direct discovery alongside permitted TURN routes for Screen
+viewing, Phone Webcam, Apps previews, files and screenshots, and Terminal.
+Direct discovery uses Cloudflare STUN and may expose network addresses to
+the paired device during setup. **Preferences → Developer tools → Force TURN
+relay for media** excludes direct candidates from new connections and
+renewals. Encrypted control commands stay on the relay. Existing permission,
+pairing and revocation checks apply on every path. Older peers and custom
+relay endpoints retain their original policy.
 
-The authenticated session must negotiate the option before a signed offer can
-authorize direct discovery. The offer binds whether TURN is also allowed.
+The authenticated session must negotiate the policy before a signed offer
+can authorize direct discovery. The offer binds whether TURN is also allowed.
 Signed TURN credential requests require the active host routing key and reject
 timestamp/nonce replay. Usage thresholds restrict TURN issuance independently
 of command authentication. The official service can explicitly permit a

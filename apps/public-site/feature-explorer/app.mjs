@@ -186,7 +186,7 @@ function permissionRows(f) {
 }
 function relayLimit(f) {
   return f.media && state.mode === "relay"
-    ? "Encrypted commands stay on Cloud Relay. By default, media and transfers use TURN when permitted. Its monthly allowance is shared across the service. At the warning threshold, video uses Data saver. At the cutoff, new TURN sessions stop. Check Connection on the PC for limits. Optional direct media can expose network addresses to the paired device."
+    ? "Encrypted commands stay on Cloud Relay. Air automatically checks direct and permitted TURN routes in parallel. Only traffic carried by TURN uses the shared monthly allowance. At the warning threshold, video uses Data saver. At the cutoff, new TURN sessions stop. Check Connection on the PC for limits. Direct attempts can reveal network addresses to the paired device."
     : null;
 }
 function renderDetail() {
@@ -230,7 +230,7 @@ function renderComparison() {
     ["Where it works", "Same trusted LAN", "Same private LAN", "Across networks"],
     ["Internet needed", "No", "App loading + setup", "Throughout"],
     ["Control commands", "Local network", "Local network", "Encrypted relay"],
-    ["Media and transfers", "Local network", "Local network", "TURN or optional direct path"],
+    ["Media and transfers", "Local network", "Local network", "Automatic direct or TURN"],
     ["Gyro & phone webcam", "Not on local HTTP", "With device support", "With device support"],
     [
       "Device-local saving",

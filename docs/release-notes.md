@@ -6,6 +6,19 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.8.1
+
+- On Voltura Cloud Relay, compatible devices now try direct connections
+  automatically for View PC screen, Phone Webcam, Apps previews, files,
+  screenshots and Terminal. Air checks TURN at the same time when permitted.
+  Encrypted commands stay on Cloud Relay.
+- This is the default on new installations and upgrades. Air keeps explicit
+  choices from 1.8.0. Direct attempts can reveal network addresses to the
+  paired device. To prevent them, select **Preferences → Developer tools →
+  Force TURN relay for media** on the PC before starting a new connection.
+- **How connections work** shows both possible paths in automatic mode and
+  only the TURN media route when you force it.
+
 ## v1.8.0
 
 - Try **Direct media in Cloud Relay** under Developer tools in the Windows

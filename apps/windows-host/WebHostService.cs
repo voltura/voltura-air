@@ -293,7 +293,7 @@ public sealed class WebHostService : IAsyncDisposable
             () => phoneWebcamFeature?.AudioTargetStatus.IsReady == true,
             clientId => terminalCoordinator?.GetCapability(clientId) ?? new(false, false, null, null),
             clientId => aiAssistantCoordinator?.GetCapability(clientId) ?? new(false, false, false, false, false, null),
-            () => RelayEndpoint?.IsOfficial == true && AppDeveloperSettings.DirectCloudMedia());
+            () => AllowsDirectCloudMedia(RelayEndpoint));
         ComputerDiagnostics = computerDiagnosticsProbe is null
             ? new ComputerDiagnosticsProvider()
             : new ComputerDiagnosticsProvider(computerDiagnosticsProbe);
@@ -550,6 +550,9 @@ public sealed class WebHostService : IAsyncDisposable
     internal RelayEndpointDescriptor? RelayEndpoint { get; }
     internal string? RelayRouteId => _relay?.RouteId;
     internal string? SecureDirectRouteId => _secureDirect?.RouteId;
+
+    internal static bool AllowsDirectCloudMedia(RelayEndpointDescriptor? endpoint) =>
+        endpoint?.IsOfficial == true && !AppDeveloperSettings.ForceTurnRelayForMedia();
 
     internal static IPAddress? SelectSecureDirectBindAddress(
         bool isolatedTestMode,

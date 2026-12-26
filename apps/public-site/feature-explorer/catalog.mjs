@@ -1,5 +1,5 @@
 export const SOURCE = {
-  sha: "becf45d36cbe114c4232350dc378bcf04d768767",
+  sha: "5e27f65f41d369e69f6c64933315a4f58100f53e",
   date: "26 December 2026",
   base: "https://github.com/voltura/voltura-air",
 };
@@ -71,11 +71,11 @@ export const modes = {
     icon: "cloud",
     subtitle: "Different or restricted networks",
     description:
-      "Both devices connect outward over the internet. Encrypted commands stay on Voltura Cloud Relay. Compatible devices can send video and transfers directly if you opt in.",
+      "Both devices connect outward over the internet. Encrypted commands stay on Voltura Cloud Relay. Compatible devices automatically try a direct path for media and transfers alongside TURN when available.",
     route: "Encrypted commands through Voltura Cloud Relay",
     setup:
       "On the PC, open Connection → Cloud relay through Voltura, then Save and restart. Open Connect and use the new QR or Copy link.",
-    note: "Only the official Voltura service supports Preferences → Developer tools → Direct media in Cloud Relay. This experiment is off by default. A direct connection can reveal network addresses to the paired device. TURN remains a fallback when permitted.",
+    note: "Direct attempts can reveal network addresses to the paired device. To use only TURN for new sessions, select Preferences → Developer tools → Force TURN relay for media on the PC.",
   },
 };
 export const goals = [

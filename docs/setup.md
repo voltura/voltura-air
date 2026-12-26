@@ -227,9 +227,10 @@ output support one display and one viewer at a time. D3D11 conversion and a hard
 H.264 encoder plus WASAPI loopback/Opus feed an adaptive WebRTC stream using direct LAN
 ICE or Cloud Relay, up to 60 frames per second within the negotiated codec,
 hardware, receiver, and network capabilities. The browser must support H.264
-and Opus WebRTC playback. Cloud Relay uses TURN by default. On the official
-service, **Developer tools → Direct media in Cloud Relay** can try direct media
-alongside the permitted TURN route. The paired device may see network addresses.
+and Opus WebRTC playback. On the official Cloud Relay, compatible devices
+automatically try direct media alongside the permitted TURN route. The paired
+device may see network addresses during setup. To require TURN, select
+**Preferences → Developer tools → Force TURN relay for media** on the PC.
 Commands stay on Cloud Relay. PC-sound capture remains 48 kHz stereo. High, Standard,
 and Low configure nominal 96 kbps stereo, 64 kbps stereo, and 48 kbps mono output.
 Choose the PC default under **Preferences → Screen viewing** and optional device

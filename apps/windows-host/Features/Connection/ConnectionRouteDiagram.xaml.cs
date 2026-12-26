@@ -7,7 +7,7 @@ using WpfUserControl = System.Windows.Controls.UserControl;
 
 namespace VolturaAir.Host.Features.Connection;
 
-internal enum RelayGuideRoute { Cloud, CloudWithDirectMedia, Custom }
+internal enum RelayGuideRoute { Automatic, TurnOnly, Custom }
 
 public partial class ConnectionRouteDiagram : WpfUserControl
 {
@@ -77,7 +77,7 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         ConnectionTransportMode method,
         bool enhancedCapabilitiesEnabled,
         bool animate,
-        RelayGuideRoute relayRoute = RelayGuideRoute.Cloud)
+        RelayGuideRoute relayRoute = RelayGuideRoute.Automatic)
     {
         StopAnimations();
         _method = method;
@@ -85,15 +85,15 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         var usesRelay = method == ConnectionTransportMode.Relay;
         var showsInitialLoad = !usesRelay && enhancedCapabilitiesEnabled;
         var custom = relayRoute == RelayGuideRoute.Custom;
-        var directMedia = relayRoute == RelayGuideRoute.CloudWithDirectMedia;
+        var automatic = relayRoute == RelayGuideRoute.Automatic;
         RelayGuidePanel.Visibility = usesRelay ? Visibility.Visible : Visibility.Collapsed;
         RelayGuideSubtitle.Text = custom
             ? "Through your configured relay"
             : "Always through Voltura Cloud Relay";
         TurnRoutePanel.Visibility = usesRelay && !custom ? Visibility.Visible : Visibility.Collapsed;
-        TurnRouteTitle.Text = directMedia ? "TURN fallback" : "TURN relay";
-        TurnRouteTrack.StrokeDashArray = directMedia ? [5, 3] : null;
-        DirectMediaPanel.Visibility = usesRelay && directMedia ? Visibility.Visible : Visibility.Collapsed;
+        TurnRouteTitle.Text = automatic ? "TURN fallback" : "TURN only";
+        TurnRouteTrack.StrokeDashArray = automatic ? [5, 3] : null;
+        DirectMediaPanel.Visibility = usesRelay && automatic ? Visibility.Visible : Visibility.Collapsed;
 
         EnhancedRouteTogglePanel.Visibility = usesRelay
             ? Visibility.Collapsed
@@ -123,9 +123,9 @@ public partial class ConnectionRouteDiagram : WpfUserControl
         RouteExplanationText.Text = usesRelay
             ? relayRoute switch
             {
-                RelayGuideRoute.Custom => "Your paired device and PC exchange encrypted commands through the configured service. Direct media in Cloud Relay is available only with Voltura Cloud.",
-                RelayGuideRoute.CloudWithDirectMedia => "Encrypted commands stay on Cloud Relay. Compatible devices can send media and transfers directly. If a direct connection fails, TURN can carry them when permitted. A direct connection can reveal network addresses to the paired device.",
-                _ => "Encrypted commands travel through Cloud Relay. Media and transfers use TURN when permitted. Direct media is off by default. You can enable it in Developer tools."
+                RelayGuideRoute.Custom => "Your paired device and PC exchange encrypted commands through the configured service. Automatic direct media applies only to Voltura Cloud Relay.",
+                RelayGuideRoute.TurnOnly => "Encrypted commands stay on Cloud Relay. Force TURN relay for media is on in Developer tools. New streams and transfers require TURN. They cannot start if TURN is unavailable.",
+                _ => "Encrypted commands stay on Cloud Relay. Compatible devices automatically try direct media and permitted TURN fallback in parallel. Trying a direct connection can reveal network addresses to the paired device."
             }
             : showsInitialLoad
                 ? "The Internet is used for the initial secure web-app load. Normal controller communication then stays on your home network."

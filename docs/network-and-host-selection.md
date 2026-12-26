@@ -26,19 +26,23 @@ Wire shape: [protocol](protocol.md). Failure UX:
 
 ## Media paths in Cloud Relay
 
-The official service uses TURN by default for **View PC screen**, **Phone
-Webcam**, **Apps** previews, file and screenshot transfers, and **Terminal**
-input and output. Encrypted control commands always stay on Relay. The same
-pairing and feature permissions apply on every media path.
+On the official service, compatible devices automatically try direct and
+permitted TURN routes in parallel for **View PC screen**, **Phone Webcam**,
+**Apps** previews, file and screenshot transfers, and **Terminal** input
+and output. The same pairing and feature permissions apply on every path.
+Encrypted commands always stay on Relay.
 
-On the PC, **Preferences → Developer tools → Direct media in Cloud Relay**
-is experimental and off by default. With compatible endpoints it allows new
-sessions to try direct connectivity alongside TURN when permitted. A direct
-attempt can expose network addresses to the other paired device even if
-TURN eventually carries the traffic. Leave the option off to avoid direct
-discovery in Cloud Relay. Older peers and custom relay endpoints retain
-their existing policy. This option leaves the saved adapter, port, QR link,
-Standard Local and Enhanced Direct unchanged.
+A direct attempt can reveal network addresses to the other paired device
+even if TURN carries the traffic. To prevent these attempts, check
+**Preferences → Developer tools → Force TURN relay for media** on the PC.
+New streams, transfers and renewals then require TURN. If it is unavailable,
+the affected tool cannot connect. Uncheck the box to restore automatic
+routing. Neither change requires pairing again.
+
+Automatic routing is the default on new installations and upgrades. Air
+preserves a previous explicit choice to use only TURN. Older peers and
+custom endpoints retain their existing policy. This setting leaves the
+saved adapter, port, QR link, Standard Local and Enhanced Direct unchanged.
 
 **Connection → How connections work → Play flow** illustrates possibilities
 for the pending endpoint. For live video, **View PC screen** and **Phone

@@ -7,8 +7,10 @@ public static class AppDeveloperSettings
     private static string SettingsKeyPath => HostSettingsRegistry.SettingsKeyPath;
     private const string DeveloperModeValueName = "DeveloperMode";
     private const string EnableGestureDebugValueName = "EnableGestureDebug";
+    // Keep 1.8.0's stored direction so explicit choices survive upgrades and downgrades.
+    // An untouched installation has no value and now uses automatic routing.
     private const string DirectCloudMediaValueName = "DirectCloudMedia";
-    private static bool _directCloudMedia;
+    private static bool _forceTurnRelayForMedia;
 
     static AppDeveloperSettings()
     {
@@ -18,27 +20,28 @@ public static class AppDeveloperSettings
 
     public static event EventHandler? Changed;
 
-    public static bool DirectCloudMedia() => Volatile.Read(ref _directCloudMedia);
+    public static bool ForceTurnRelayForMedia() => Volatile.Read(ref _forceTurnRelayForMedia);
 
-    private static void RefreshMediaPolicy()
+    internal static void RefreshMediaPolicy()
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
-            Volatile.Write(ref _directCloudMedia, key?.GetValue(DirectCloudMediaValueName) is 1);
+            var value = key?.GetValue(DirectCloudMediaValueName);
+            Volatile.Write(ref _forceTurnRelayForMedia, value is not (null or 1));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            Volatile.Write(ref _directCloudMedia, false);
+            Volatile.Write(ref _forceTurnRelayForMedia, true);
         }
     }
 
-    public static void SetDirectCloudMedia(bool enabled)
+    public static void SetForceTurnRelayForMedia(bool enabled)
     {
-        if (DirectCloudMedia() == enabled) return;
+        if (ForceTurnRelayForMedia() == enabled) return;
         using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true);
-        key.SetValue(DirectCloudMediaValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
-        Volatile.Write(ref _directCloudMedia, enabled);
+        key.SetValue(DirectCloudMediaValueName, enabled ? 0 : 1, RegistryValueKind.DWord);
+        Volatile.Write(ref _forceTurnRelayForMedia, enabled);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

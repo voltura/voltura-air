@@ -33,7 +33,7 @@ public partial class ConnectionPageView : WpfUserControl
         Action? retryRelay = null,
         Action? refreshRelayUsage = null,
         Action<bool>? setEnhancedCapabilitiesEnabled = null,
-        bool directCloudMediaEnabled = false)
+        bool forceTurnRelayForMedia = false)
     {
         InitializeComponent();
         UpdateRelayDescription();
@@ -65,7 +65,7 @@ public partial class ConnectionPageView : WpfUserControl
 
         void UpdateRelayDescription() =>
             (CurrentRelayRoute, RelayRadioButton.Content, RelayDescriptionText.Text) =
-                ConnectionPagePresenter.GetRelayGuide(CustomRelayEndpointTextBox.Text, directCloudMediaEnabled);
+                ConnectionPagePresenter.GetRelayGuide(CustomRelayEndpointTextBox.Text, forceTurnRelayForMedia);
     }
 
     internal RelayGuideRoute CurrentRelayRoute { get; private set; }

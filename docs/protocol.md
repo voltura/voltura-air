@@ -627,14 +627,17 @@ connection.
 
 ## Cloud media path negotiation
 
-The official, encrypted Cloud Relay control socket can advertise
-`capabilities.cloudMedia = "parallel-v1"` when the Windows user enables
-**Direct media in Cloud Relay** under Developer tools. The setting is off
-when absent or invalid. Direct paths can reveal network addresses to the
-paired device. A supporting phone explicitly requests
-`{"type":"cloud.media.negotiate","policy":"parallel-v1"}` on that authenticated
-socket. The selection expires with the socket. The host checks the setting
-again for each offer. Turning it off applies to new connections and renewals.
+The official, encrypted Cloud Relay control socket advertises
+`capabilities.cloudMedia = "parallel-v1"` by default on new installations
+and upgrades. **Preferences → Developer tools → Force TURN relay for media**
+restricts new connections and renewals to TURN. Windows preserves the
+`DirectCloudMedia` DWORD from 1.8.0. An absent value or `1` selects automatic
+routing. An explicit `0`, an invalid value or a read failure requires TURN.
+The host checks the cached policy again for each offer.
+
+Direct paths can reveal network addresses to the paired device. A supporting
+phone explicitly requests `{"type":"cloud.media.negotiate","policy":"parallel-v1"}`
+on the authenticated socket. The selection expires with the socket.
 An absent capability, an older peer, or a self-hosted relay retains the
 existing relay-only protocol. Local and Enhanced Direct are unchanged.
 
@@ -647,8 +650,8 @@ authentication or feature denial. Unknown, duplicate or unrequested policies
 are invalid. No attribute means the original policy and transcript. These
 rules cover Screen View, Phone Webcam, Apps previews, files, screenshots and
 Terminal. The control socket always retains its existing role. Windows and
-the phone use Cloudflare STUN only for negotiated routes. Disabling the
-experiment needs no re-pairing.
+the phone use Cloudflare STUN only for negotiated routes. Changing routing
+policy requires no re-pairing.
 
 A capable host advertises `relay-v1` when parallel routing is disabled.
 Negotiating this value keeps TURN-only candidates and allows Terminal to
@@ -878,7 +881,7 @@ bounded `iceServers`, `turnExpiresAt`, `relayUsageBytes`,
 continues to override the locally selected quality.
 In a Relay session with `screenView.relayTrickle: true`, the browser may send
 `screen.view.answer` with the optional field `relayTrickle: true` as soon as its
-local SDP satisfies the negotiated candidate policy. In the default relay-only
+local SDP satisfies the negotiated candidate policy. Under the relay-only
 policy this requires a component-1 UDP relay candidate with a numeric IP
 address and excludes all other candidate types. The signature
 hashes the exact SDP snapshot and appends `:trickle` to the answer signing

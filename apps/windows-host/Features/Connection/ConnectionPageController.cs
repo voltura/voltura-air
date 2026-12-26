@@ -124,7 +124,7 @@ internal sealed class ConnectionPageController : IDisposable
             _webHost.RetryRelay,
             RefreshRelayUsage,
             SetEnhancedCapabilitiesEnabled,
-            directCloudMediaEnabled: AppDeveloperSettings.DirectCloudMedia());
+            forceTurnRelayForMedia: AppDeveloperSettings.ForceTurnRelayForMedia());
         _page.CandidateSelected += SelectAdapter;
         _portInput.Attach(_page, _state);
         Render();

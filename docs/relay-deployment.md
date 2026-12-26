@@ -39,19 +39,19 @@ Estimated screenshot and Apps preview traffic can exclude TURN before the
 cutoff. Reported usage is service-wide and subject to analytics lag.
 
 Pairing and encrypted control use outbound HTTPS/WebSocket. Screen viewing,
-Phone Webcam, Apps previews, files and screenshots, and Terminal default to
-TURN. The bounded Windows loopback bridge carries libjuice TURN traffic to
+Phone Webcam, Apps previews, files and screenshots, and Terminal automatically
+try direct and permitted TURN routes in parallel on the official service.
+The bounded Windows loopback bridge carries libjuice TURN traffic to
 Cloudflare's `turns` endpoint over certificate-validated TLS on TCP 443. This
 path works without external UDP on the PC. Verify it from a network that
 blocks outbound UDP and confirm a TURN selection while inspecting delivery.
 
-On the official service, compatible endpoints with **Preferences → Developer
-tools → Direct media in Cloud Relay** enabled can also try UDP directly.
-This option is off by default. Discovery uses Cloudflare STUN on UDP 3478
-and can reveal network addresses to the paired endpoint. Permitted TURN
-and direct candidates gather in parallel. A delayed TURN allocation can
-join the offer through an authenticated update. Check that direct and
-TURN paths both preserve encrypted control, feature permissions and quality
+**Preferences → Developer tools → Force TURN relay for media** restricts
+new media connections to TURN. It is unchecked by default. In automatic
+mode, direct discovery uses Cloudflare STUN on UDP 3478
+and can reveal network addresses to the paired endpoint. A delayed TURN
+allocation can join the offer through an authenticated update. Check that
+both paths preserve encrypted control, feature permissions and quality
 limits. A confirmed direct stream can outlive an unused TURN grant. Returning
 to TURN after expiry requires fresh authorization. Use the video path label
 and local diagnostics for verification, without recording addresses,
@@ -71,8 +71,8 @@ authentication, pairing, encryption, WebSocket, and TURN response contracts as
 Cloudflare. The supplied composition contains the standalone relay, coturn,
 TLS/SNI edge, DuckDNS updater, health check, and bounded UDP allocation range.
 Custom endpoints retain their existing policy and use their own infrastructure.
-The optional direct media setting does not enable discovery through Cloudflare
-or add a dependency on Voltura's official TURN or analytics services.
+Automatic routing on the official service leaves custom endpoints independent
+of Cloudflare discovery and Voltura's TURN and analytics services.
 The standalone relay sends a WebSocket ping every 30 seconds to keep idle
 connections open through the edge. It retires sockets that miss the next probe.
 

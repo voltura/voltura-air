@@ -186,7 +186,7 @@
   },
   "trust": {
     "title": "Du väljer hur du ansluter",
-    "body": "Direct LAN är förvalt. Enhanced Direct använder en säker webbtjänst för att ansluta. Därefter stannar styrningen i ditt privata nätverk. Cloud Relay kräver inget undantag för inkommande trafik i datorns brandvägg. Kommandon och skärmdelning krypteras från ände till ände. Om du väljer direktöverföring kan den parkopplade enheten se nätverksadresser.",
+    "body": "Direct LAN är förvalt. Enhanced Direct använder en säker webbtjänst för att ansluta. Därefter stannar styrningen i ditt privata nätverk. Cloud Relay kräver inget undantag för inkommande trafik i datorns brandvägg. Kommandon och skärmdelning krypteras från ände till ände. Med Cloud Relay försöker Air automatiskt skicka media direkt. Då kan den parkopplade enheten se nätverksadresser.",
     "remove": "Se parkopplade enheter och ta bort deras åtkomst när du vill.",
     "choose": "Bestäm vad varje parkopplad enhet får göra.",
     "local": "Parkopplingar, behörigheter, inställningar och sparade rapporter finns kvar på dina enheter.",
@@ -208,11 +208,11 @@
     },
     "outside": {
       "q": "Kan jag använda Voltura Air utanför hemnätverket?",
-      "a": "Ja. Välj Cloud Relay på datorn och parkoppla innan du går. Låt datorn vara vaken, inloggad och ansluten till internet. Som standard går video och filer via ett relä som kallas TURN när tjänsten tillåter det. Månadskvoten är gemensam för hela tjänsten. Du ser förbrukningen under Connection på datorn."
+      "a": "Ja. Välj Cloud Relay på datorn och parkoppla innan du går. Låt datorn vara vaken, inloggad och ansluten till internet. Air försöker skicka video och filer direkt och kontrollerar samtidigt om TURN-reläet är tillgängligt. Bara trafik som går via TURN räknas av från den gemensamma månadskvoten. Du ser förbrukningen under Connection på datorn."
     },
     "network": {
       "q": "Lämnar mina data nätverket?",
-      "a": "Standard Local använder ingen molntjänst. Enhanced Direct använder voltura.se för att ansluta. Med Cloud Relay går krypterade styrkommandon alltid via reläet. Bara i Volturas officiella tjänst kan du slå på Direct media in Cloud Relay under Preferences → Developer tools. Funktionen är avstängd från början. Den låter skärmdelning, Phone Webcam, förhandsvisningar i Apps, filer, skärmbilder och Terminal ansluta direkt. Redan vid anslutningsförsöket kan den parkopplade enheten se nätverksadresser, även om trafiken sedan går via TURN."
+      "a": "Standard Local använder ingen molntjänst. Enhanced Direct använder voltura.se för att ansluta. Med Cloud Relay går krypterade styrkommandon alltid via reläet. Med Volturas officiella tjänst försöker kompatibla enheter automatiskt ansluta direkt för skärmdelning, Phone Webcam, förhandsvisningar i Apps, filer, skärmbilder och Terminal. Den parkopplade enheten kan se nätverksadresser även om trafiken sedan går via TURN. Vill du undvika direkta anslutningsförsök väljer du Preferences → Developer tools → Force TURN relay for media på datorn innan du ansluter."
     },
     "again": {
       "q": "Måste jag parkoppla varje gång?",

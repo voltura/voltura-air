@@ -257,17 +257,18 @@ Direct LAN is intended for trusted local networks. Standard Local needs no cloud
 service. Enhanced Direct uses `voltura.se` to load the secure controller and
 exchange connection setup; established control traffic stays on the private
 LAN. With Cloud Relay, end-to-end encrypted commands travel through the relay.
-By default, encrypted media and transfers use a relay service called TURN
-when permitted. TURN traffic uses a shared monthly allowance. The PC's
-**Connection** page shows reported usage and limits.
+On Voltura's official Cloud Relay, compatible devices automatically try a
+direct path for **View PC screen**, **Phone Webcam**, **Apps** previews,
+file and screenshot transfers, and **Terminal**. They also prepare a relay
+called TURN in parallel when permitted. Only traffic carried by TURN uses
+the shared monthly allowance shown on the PC's **Connection** page.
 
-On the official Voltura Cloud Relay, **Preferences → Developer tools → Direct
-media in Cloud Relay** lets compatible paired devices try a direct path for
-**View PC screen**, **Phone Webcam**, **Apps** previews, file and screenshot
-transfers, and **Terminal**. This experimental option is off by default.
-Enabling it can reveal network addresses to the other paired device. TURN
-remains available as a fallback when permitted. Existing device permissions
-still apply. Older clients and custom relay endpoints keep their existing routes.
+Trying a direct connection can reveal network addresses to the paired device.
+To prevent direct attempts, select **Preferences → Developer tools → Force TURN
+relay for media** on the PC before starting a new session. If TURN is
+unavailable, affected tools cannot connect while this is checked. Commands
+remain connected. Existing permissions still apply. Older clients and
+custom relay endpoints keep their existing routes.
 
 Voltura Air does not sync files or wake a sleeping or shut-down PC.
 

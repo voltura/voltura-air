@@ -105,14 +105,17 @@ precedence over the WPF palette.
   Direct presents initial secure web-app loading once, followed by two normal-
   local-use passes. Standard Local shows only the local route without a stage
   heading and plays it twice.
-- On the official Cloud Relay, **Developer tools → Direct media in Cloud Relay**
-  enables an experiment for new connections. The setting defaults to off.
-  The guide animates encrypted commands through Relay on both passes and
-  illustrates a direct media path and a permitted TURN fallback. The diagram
-  explains possible routes. Live Screen View and Phone Webcam report the
-  selected path separately. Direct connections may reveal network addresses
-  to the paired device. Existing permissions still apply. Older clients and
-  custom relays keep the original TURN policy.
+- On the official Cloud Relay, Air automatically checks direct and permitted
+  TURN routes in parallel. This is the default for new and existing users.
+  A direct attempt can reveal network addresses to the paired device.
+  Select **Preferences → Developer tools → Force TURN relay for media**
+  on the PC to require TURN for new media sessions, transfers and renewals.
+  Air remembers explicit choices across upgrades.
+  The animated guide keeps encrypted commands on Relay in both passes. By
+  default it illustrates direct media and then TURN. When forced, it shows
+  only TURN for media. View PC screen and Phone Webcam report the actual
+  selected path separately. Existing permissions still apply. Older clients
+  and custom relays keep the original policy.
 - Hosted app automatic refresh checks its own publication channel when the
   paired app is visible and idle. Updates wait while a stream, recording,
   transfer, Terminal session or unsaved work is active. Manual refresh can
@@ -215,8 +218,8 @@ precedence over the WPF palette.
 - **View PC screen** is a lazy-loaded mobile tool. It remains visible on hosts
   that support it and explains whether the effective **View PC screen** permission
   or a fresh identity-pinning pairing is required.
-- Direct viewing uses LAN ICE. Cloud Relay normally uses TURN. With the
-  experiment enabled, both devices gather direct and TURN routes in parallel.
+- Direct viewing uses LAN ICE. With the official Cloud Relay, compatible
+  devices automatically try a direct route alongside TURN when permitted.
   When TURN is selected, Air renews its 15-minute credentials while the
   current mirror remains active. All cloud media paths use **High** (8 Mbps),
   **Standard** (4 Mbps), or **Data saver** (2 Mbps). At the service-defined monthly
@@ -518,7 +521,8 @@ precedence over the WPF palette.
   without restarting the webcam connection. Page hiding releases capture immediately.
   Returning to the visible paired PWA resumes the requested session using a fresh peer.
 - Enhanced Direct sends DTLS-SRTP media on the selected private LAN and is free and
-  unlimited. Cloud Relay uses TURN by default. A negotiated direct route keeps
+  unlimited. The official Cloud Relay automatically considers both direct
+  and permitted TURN routes on compatible devices. Direct video keeps
   the same quota-derived 8/4/2 Mbps policy and can continue when unused TURN
   credentials expire. A relayed session renews before its 15-minute deadline.
   A scheduled refresh keeps healthy camera
@@ -1052,8 +1056,8 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - A transfer start that receives no reply within 30 seconds is canceled so the file transfer can be retried.
 - In Cloud Relay, folder commands stay on the encrypted control connection.
   File bytes and screenshots use a separate reliable WebRTC data channel.
-  With the official service's **Direct media in Cloud Relay** option enabled,
-  compatible paired devices may transfer directly or use TURN when permitted.
+  On the official service, compatible devices automatically try a direct
+  transfer alongside TURN when permitted.
   If a screenshot would reach the projected monthly cutoff, Air removes TURN
   from the offer or declines the screenshot if only TURN is available. The
   selected path does not change file permissions, integrity checks or cleanup.
@@ -1083,9 +1087,9 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Opening Apps performs one list request. Once the list arrives, the deck waits up to 180 ms for the initial preview, then displays the cards while images load. **Open app** is the initial card when no windows are open. Missing list replies expire after 15 seconds with Refresh guidance. Unconfirmed activate/close actions expire after 30 seconds with guidance to check the PC and refresh before retrying. Refresh, activate, close, a confirmed stale action, a successful launcher action, and returning to Apps after the browser was backgrounded each cause one explicit refresh. A confirmed stale card disappears locally without an error toast. There is no polling, timer-driven capture, background discovery, or work while the tool is closed. The selected title is preserved when possible and the active window is otherwise centered.
 - Static card previews require both **Control open applications** and the independently resolved **View PC screen** permission. Apps uses one short-lived WebRTC data channel to request the centered window first, followed by its immediate neighbors. After each image, the host checks for a newer selection before capturing another window. **Refresh** renews eligible previews as their cards come into view. Each card keeps its image during refresh only for the same verified window and cross-fades to the replacement when ready. For minimized windows, Air requests the last thumbnail Windows has available without restoring the window. It may show older content. If no usable image is available, the card shows **Preview unavailable**. Previews are bounded in size and memory and are revoked on replacement, close, disconnect, permission loss, or failure. Direct, Secure Direct, and Relay reuse the existing ICE/TURN and bounded TLS bridge primitives without sharing Screen, Phone webcam, or Files lifecycle owners.
 - In Cloud Relay, the window list and actions stay on the encrypted command
-  connection. Only the preview images use the separate data channel. TURN is
-  the default. With **Direct media in Cloud Relay** enabled on the official
-  service, compatible devices can also try a direct path. Additional routes
+  connection. Only the preview images use the separate data channel.
+  Compatible devices on the official service automatically try a direct
+  path alongside permitted TURN routes. Additional routes
   can arrive while the preview connects. If the estimated preview would
   reach the quota, Air excludes TURN or declines the preview when a direct
   path is unavailable. The app switcher still works without previews.
@@ -1100,9 +1104,9 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Navigating within the PWA keeps Terminal active. A transient WebRTC `disconnected` state is allowed to recover without replacing the control or Terminal peer; terminal `failed` or `closed` states enter the reconnect lifecycle. An unexpected connection loss retains the process for 15 minutes and only the same authenticated device may resume from its acknowledged output offset. Reload does not persist terminal contents; starting after reload replaces the detached session. Relay transport renews independently without restarting PowerShell.
 - Mobile start, resume, and media setup waits expire after 15 seconds. Late or duplicate replies and offers cannot replace the current connection; an already-confirmed shell remains available to Stop after a setup timeout.
 - In Cloud Relay, Terminal start, stop and resume requests stay on the
-  encrypted control connection. The separate input and output channel uses
-  TURN by default. With **Direct media in Cloud Relay** enabled on the official
-  service, compatible devices can try a direct path, with TURN as a fallback
+  encrypted control connection. On the official service, compatible
+  devices automatically try a direct path for the separate input and
+  output channel, with TURN available in parallel
   when permitted. A confirmed direct channel can keep running while unused
   TURN credentials expire. Renewal preserves the shell and acknowledged offset.
   The hosted app defers refresh while Terminal is active, including when you

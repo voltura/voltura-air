@@ -163,8 +163,11 @@ bounded and independent from media, TURN/usage work, persistence, logging, and
 UI. Slow consumers close instead of building lag; screen media may degrade or
 stop while commands remain responsive. Status UI reads one immutable snapshot.
 
-On the official Relay, **Direct media in Cloud Relay** is an opt-in Windows
-setting. `HostStatusPayloadFactory` advertises support and the browser
+Official Cloud Relay sessions automatically try direct media alongside
+permitted TURN routes. **Force TURN relay for media** in Developer tools
+restricts new sessions and renewals to TURN. `AppDeveloperSettings` caches
+the policy so offers never wait for registry access. `HostStatusPayloadFactory`
+advertises the permitted policy and the browser
 negotiates on the authenticated socket. `RelayVirtualWebSocket` owns that
 decision for the connection. `CloudMedia.Select` combines it with each
 authorized grant. `CloudMedia.BindOffer` includes the chosen policy in the

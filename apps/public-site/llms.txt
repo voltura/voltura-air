@@ -67,13 +67,12 @@ Use a trusted local network or the optional Cloud relay over the internet.
 - No account is required for the app. Direct LAN is the default.
   The separate community library uses an
   optional account for submissions, ratings, and submission management.
-- Encrypted commands stay on Cloud Relay. Only the official Voltura service
-  supports Preferences → Developer tools → Direct media in Cloud Relay.
-  This experiment is off by default. It lets compatible paired devices try a
-  direct path for View PC screen, Phone Webcam, Apps previews, files and
-  screenshots, and Terminal. This may expose network addresses to the other
-  paired device. TURN is the default and the fallback when permitted. Its
-  monthly usage allowance is shared across the service.
+- Encrypted commands stay on Cloud Relay. On the official Voltura service,
+  compatible devices automatically try direct and permitted TURN routes in
+  parallel for View PC screen, Phone Webcam, Apps previews, files, screenshots
+  and Terminal. Direct attempts can reveal network addresses to the paired
+  device. Preferences → Developer tools → Force TURN relay for media restricts
+  new connections to TURN. Its monthly allowance is shared across the service.
 - Not a general remote-desktop, file-sync, bulk-transfer, or public-internet
   remote-control service. Device transfer is intentionally one selected file at
   a time.

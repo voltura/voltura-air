@@ -186,7 +186,7 @@
   },
   "trust": {
     "title": "You choose the connection",
-    "body": "Direct LAN is the default. Enhanced Direct uses secure online setup and keeps controls on your private network. Cloud Relay needs no incoming firewall rule on your PC. Commands and screen media are encrypted end to end. Optional direct media can reveal network addresses to the paired device.",
+    "body": "Direct LAN is the default. Enhanced Direct uses secure online setup and keeps controls on your private network. Cloud Relay needs no incoming firewall rule on your PC. Commands and screen media are encrypted end to end. Cloud Relay tries direct media automatically. This can reveal network addresses to the paired device.",
     "remove": "Review paired devices and remove access at any time.",
     "choose": "Choose what each paired device is allowed to do.",
     "local": "Keep pairing, permissions, settings and saved reports on your devices.",
@@ -208,11 +208,11 @@
     },
     "outside": {
       "q": "Can I use Voltura Air outside my home network?",
-      "a": "Yes. Select Cloud Relay on the PC and pair before you leave. Keep the PC awake, signed in and online. By default, video and transfers use a relay called TURN when permitted. Its monthly allowance is shared across the service. Check usage under Connection on the PC."
+      "a": "Yes. Select Cloud Relay on the PC and pair before you leave. Keep the PC awake, signed in and online. Air tries to send video and files directly and checks the TURN relay at the same time. Only traffic carried by TURN uses the shared monthly allowance. Check usage under Connection on the PC."
     },
     "network": {
       "q": "Does my data leave my network?",
-      "a": "Standard Local uses no cloud service. Enhanced Direct uses voltura.se for setup. With Cloud Relay, encrypted commands always pass through the relay. On Voltura’s official service only, you can turn on Direct media in Cloud Relay under Preferences → Developer tools. It’s off by default. Screen viewing, Phone Webcam, Apps previews, files, screenshots and Terminal can then connect directly. Trying a direct connection can reveal network addresses to the paired device, even if TURN carries the traffic."
+      "a": "Standard Local uses no cloud service. Enhanced Direct uses voltura.se for setup. With Cloud Relay, encrypted commands always pass through the relay. On Voltura’s official service, compatible devices automatically try a direct path for screen viewing, Phone Webcam, Apps previews, files, screenshots and Terminal. The paired device may see network addresses even if TURN carries the traffic. To prevent direct attempts, select Preferences → Developer tools → Force TURN relay for media on the PC before connecting."
     },
     "again": {
       "q": "Do I have to pair again every time?",

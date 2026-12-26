@@ -101,7 +101,7 @@ sequenceDiagram
   Client->>Control: bounded answer SDP + reconnect-key signature
   Control->>Peer: Apply authenticated answer
   Peer->>Peer: Gather permitted ICE routes and establish DTLS
-  Note over Peer: Cloud defaults to TURN. Opt-in allows direct media and address disclosure to the paired device.
+  Note over Peer: Official Cloud tries direct and permitted TURN routes in parallel. Direct discovery can reveal network addresses. Force TURN disables it.
   Peer->>DXGI: Begin selected-display duplication
   DXGI-->>Peer: GPU frame + cursor metadata
   Peer-->>Client: DTLS-SRTP H.264 video

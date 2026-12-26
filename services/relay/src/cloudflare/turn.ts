@@ -10,13 +10,36 @@ export interface TurnEnvironment {
 const mediaCredentialTtlSeconds = 15 * 60;
 const fileTransferCredentialTtlSeconds = 60 * 60;
 
+// Keep the deadline active through body consumption. Each request owns both
+// its authorization and cancellation, including concurrent requests in a room.
+async function providerRead<T>(
+  caller: AbortSignal | undefined,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  caller?.throwIfAborted();
+  caller?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, 4000);
+  try {
+    const result = await read(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } finally {
+    clearTimeout(timeout);
+    caller?.removeEventListener("abort", cancel);
+  }
+}
+
 export async function createTurnResponse(
   env: TurnEnvironment,
   routeId: string,
   ownsRoute: () => boolean,
   purpose?: "file-transfer" | "terminal",
+  caller?: AbortSignal,
 ): Promise<Response> {
-  if (!ownsRoute()) return new Response("Host unavailable", { status: 503 });
+  const available = () => !caller?.aborted && ownsRoute();
+  if (!available()) return new Response("Host unavailable", { status: 503 });
   const credentialTtlSeconds =
     purpose === "file-transfer" || purpose === "terminal"
       ? fileTransferCredentialTtlSeconds
@@ -26,50 +49,59 @@ export async function createTurnResponse(
   const { warningBytes, cutoffBytes } = limits;
   let usageBytes: number;
   try {
-    usageBytes = await readMonthlyTurnUsage(env);
+    usageBytes = await providerRead(caller, (signal) => readMonthlyTurnUsage(env, signal));
   } catch {
     return Response.json({ code: "usage-unavailable" }, { status: 503 });
   }
-  if (!ownsRoute()) return new Response("Host unavailable", { status: 503 });
+  if (!available()) return new Response("Host unavailable", { status: 503 });
   const credentialRequestedAt = Date.now();
   const checkedAt = new Date(credentialRequestedAt).toISOString();
+  const usage = {
+    usageBytes,
+    checkedAt,
+    usageWarningBytes: warningBytes,
+    usageCutoffBytes: cutoffBytes,
+  };
   if (usageBytes >= cutoffBytes) {
     return Response.json(
       {
         code: "quota-blocked",
         allowed: false,
-        usageBytes,
-        checkedAt,
-        usageWarningBytes: warningBytes,
-        usageCutoffBytes: cutoffBytes,
+        directOnly: true,
+        ...usage,
       },
       { status: 429 },
     );
   }
 
-  const response = await fetch(
-    `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.TURN_API_TOKEN}`,
-        "Content-Type": "application/json",
+  const payload: unknown = await providerRead(caller, async (signal) => {
+    const response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+      {
+        method: "POST",
+        signal,
+        headers: {
+          Authorization: `Bearer ${env.TURN_API_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ttl: credentialTtlSeconds, customIdentifier: routeId }),
       },
-      body: JSON.stringify({ ttl: credentialTtlSeconds, customIdentifier: routeId }),
-    },
-  ).catch(() => null);
-  if (!response?.ok) return Response.json({ code: "credential-unavailable" }, { status: 503 });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!ownsRoute()) return new Response("Host unavailable", { status: 503 });
+    );
+    if (!response.ok) return response.status >= 500 || response.status === 429 ? undefined : null;
+    return response.json().catch(() => null);
+  }).catch(() => undefined);
+  if (!available()) return new Response("Host unavailable", { status: 503 });
+  if (payload === undefined)
+    return Response.json(
+      { code: "credential-unavailable", allowed: false, directOnly: true, ...usage },
+      { status: 503 },
+    );
   const turn = parseIceServer(payload);
   if (!turn) return Response.json({ code: "credential-invalid" }, { status: 503 });
   return Response.json({
     allowed: true,
     forcedQuality: usageBytes >= warningBytes ? "data-saver" : null,
-    usageBytes,
-    checkedAt,
-    usageWarningBytes: warningBytes,
-    usageCutoffBytes: cutoffBytes,
+    ...usage,
     expiresAt: new Date(credentialRequestedAt + credentialTtlSeconds * 1000).toISOString(),
     iceServers: [turn],
   });
@@ -118,7 +150,10 @@ function parseUsageLimit(value: string | undefined): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export async function readMonthlyTurnUsage(env: TurnEnvironment): Promise<number> {
+export async function readMonthlyTurnUsage(
+  env: TurnEnvironment,
+  signal?: AbortSignal,
+): Promise<number> {
   const now = new Date();
   const dateFrom = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
   const dateTo = now.toISOString().slice(0, 10);
@@ -131,6 +166,7 @@ export async function readMonthlyTurnUsage(env: TurnEnvironment): Promise<number
   }`;
   const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
+    ...(signal && { signal }),
     headers: {
       Authorization: `Bearer ${env.CLOUDFLARE_ANALYTICS_TOKEN}`,
       "Content-Type": "application/json",

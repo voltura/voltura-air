@@ -246,7 +246,7 @@ export class RelayRoomObject extends DurableObject<Environment> {
       .filter(([, createdAt]) => createdAt < now - turnRequestNonceRetentionMs)
       .map(([key]) => key);
     if (expired.length > 0) await this.ctx.storage.delete(expired);
-    return createTurnResponse(this.env, routeId, () => this.authenticatedHost() === host, purpose);
+    return createTurnResponse(this.env, routeId, () => this.authenticatedHost() === host, purpose, request.signal);
   }
 
   async webSocketMessage(socket: WebSocket, message: ArrayBuffer | string): Promise<void> {

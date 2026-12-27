@@ -74,6 +74,13 @@ export function useAppLaunch(
 
     const pending = { actionId, operationId: createLocalId() };
     if (send({ type: "app.launch", ...pending }) === false) {
+      setAppLaunchResult({
+        type: "app.launch.result",
+        ...pending,
+        succeeded: false,
+        code: "VAIR-APP-LAUNCH-SEND-FAILED",
+        message: "Could not send the application launch request. Reconnect and try again.",
+      });
       return;
     }
     pendingRef.current = pending;

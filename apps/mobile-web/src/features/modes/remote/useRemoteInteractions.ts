@@ -35,6 +35,7 @@ interface PendingTap {
 }
 
 interface RemoteInteractionOptions {
+  sessionId: string;
   isConnected: boolean;
   mode: RemoteModeId;
   navigationRing: boolean;
@@ -45,6 +46,7 @@ interface RemoteInteractionOptions {
 }
 
 export function useRemoteInteractions({
+  sessionId,
   isConnected,
   mode,
   navigationRing,
@@ -106,7 +108,7 @@ export function useRemoteInteractions({
 
   useLayoutEffect(
     () => cancelInteractions,
-    [cancelInteractions, isConnected, mode, navigationRing, showUtilityPanel],
+    [cancelInteractions, sessionId, isConnected, mode, navigationRing, showUtilityPanel],
   );
 
   const finishRepeatingPress = (event: PointerEvent<HTMLButtonElement>) => {

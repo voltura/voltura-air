@@ -142,6 +142,15 @@ describe("operation response deadline ownership", () => {
       result.current.request();
     });
     expect(result.current.pending).toBe(false);
+    if (useCase === useLaunchCase) {
+      // The launch toast expires independently of the response deadline.
+      expect(result.current.feedback?.succeeded).toBe(false);
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      expect(result.current.feedback).toBeNull();
+    }
     expect(vi.getTimerCount()).toBe(0);
 
     send.mockReturnValue(true);
@@ -248,4 +257,34 @@ it("replaces old success feedback when the next text transfer is refused", () =>
     expect(result.current.request()).toBeNull();
   });
   expect(result.current.feedback?.succeeded).toBe(false);
+});
+
+it.each([
+  ["Keep awake", useAwakeCase],
+  ["application launch", useLaunchCase],
+] as const)("reports a refused remote %s command instead of the prior success", (_, useCase) => {
+  const send = vi
+    .fn<(message: ClientMessage) => boolean>()
+    .mockReturnValueOnce(true)
+    .mockReturnValueOnce(false)
+    .mockReturnValue(true);
+  const { result } = renderHook(() => useCase(send));
+  act(() => {
+    result.current.request();
+  });
+  const request = send.mock.calls[0]![0] as { operationId: string };
+  act(() => {
+    result.current.complete(request.operationId);
+  });
+  expect(result.current.feedback?.succeeded).toBe(true);
+  act(() => {
+    result.current.request();
+  });
+  expect(result.current.pending).toBe(false);
+  expect(result.current.feedback?.succeeded).toBe(false);
+  act(() => {
+    result.current.request();
+  });
+  expect(result.current.pending).toBe(true);
+  expect(result.current.feedback).toBeNull();
 });

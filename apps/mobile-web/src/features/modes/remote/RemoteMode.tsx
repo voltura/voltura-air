@@ -22,6 +22,8 @@ import { kodiRemoteShortcuts, remoteShortcutMaps, type RemoteShortcut } from "./
 import { useRemoteInteractions } from "./useRemoteInteractions";
 
 interface RemoteModeProps {
+  pcId?: string;
+  sessionKey?: number;
   appLaunchActions: AppLaunchActionSummary[];
   audioState: AudioStateMessage | null;
   awakeControl?: AwakeControlProps | undefined;
@@ -39,11 +41,13 @@ interface RemoteModeProps {
   powerCapabilities: PowerCapabilities | null;
   urlOpenCapability?: UrlOpenCapability | undefined;
   urlOpenResult: UrlOpenResultMessage | null;
-  sendSpecial: (key: string, modifiers?: string[], inputContext?: InputContext) => void;
+  sendSpecial: (key: string, modifiers?: string[], inputContext?: InputContext) => boolean | void;
   onUtilityPanelOpenChange?: (isOpen: boolean) => void;
 }
 
 export function RemoteMode({
+  pcId = "",
+  sessionKey = 0,
   appLaunchActions,
   audioState,
   awakeControl,
@@ -64,12 +68,14 @@ export function RemoteMode({
   sendSpecial,
   onUtilityPanelOpenChange,
 }: RemoteModeProps) {
+  const sessionId = `${pcId}:${sessionKey}`;
   const [showUtilityPanel, setShowUtilityPanel] = useState(false);
   const modeCopy = getRemoteModeCopy(remoteSettings.mode);
   const isKodiMode = remoteSettings.mode === "kodi";
   const shortcuts = remoteShortcutMaps[remoteSettings.mode];
   const { getRepeatablePressProps, miniTrackpadProps, navigationPanelProps } =
     useRemoteInteractions({
+      sessionId,
       isConnected,
       mode: remoteSettings.mode,
       navigationRing: remoteSettings.navigationRing,
@@ -182,6 +188,7 @@ export function RemoteMode({
         onVolumeUp={sendVolumeUp}
       />
       <RemoteNavigationSection
+        key={sessionId}
         awakeControl={awakeControl}
         getRepeatablePressProps={getRepeatablePressProps}
         isKodiMode={isKodiMode}
@@ -203,12 +210,15 @@ export function RemoteMode({
         }}
         pendingPowerAction={pendingPowerAction}
         powerActionResult={powerActionResult}
-        powerCapabilities={powerCapabilities}
+        powerCapabilities={isConnected ? powerCapabilities : null}
         sendSpecial={sendSpecial}
         showUtilityPanel={showUtilityPanel}
         utilityPanelId={utilityPanelId}
       />
       <RemoteUtilityPanel
+        pcId={pcId}
+        sessionId={sessionId}
+        showUtilityPanel={showUtilityPanel}
         appLaunchActions={appLaunchActions}
         id={utilityPanelId}
         isConnected={isConnected}

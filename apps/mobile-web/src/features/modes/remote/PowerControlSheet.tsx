@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Coffee,
   LockKeyhole,
@@ -126,6 +126,7 @@ export function PowerControlSheet({
   }
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const previousAction = useRef<SystemPowerAction | null>(null);
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -136,6 +137,20 @@ export function PowerControlSheet({
       }
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const action = previousAction.current;
+    previousAction.current = pendingAction?.action ?? null;
+    if (pendingAction) {
+      // Keep focus on a safe action when the originating row disappears.
+      dialogRef.current?.querySelector<HTMLButtonElement>(".power-confirm-cancel")?.focus();
+    } else if (action) {
+      const row = dialogRef.current?.querySelector<HTMLButtonElement>(
+        `[data-power-action="${action}"]:not(:disabled)`,
+      );
+      (row ?? closeButtonRef.current)?.focus();
+    }
+  }, [pendingAction]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -384,6 +399,7 @@ function PowerActionRow({
     <button
       className={`power-action-row ${definition.destructive ? "destructive" : ""}`}
       type="button"
+      data-power-action={definition.action}
       disabled={!isEnabled}
       onClick={() => {
         onChoose(definition);

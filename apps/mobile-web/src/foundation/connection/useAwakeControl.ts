@@ -59,6 +59,13 @@ export function useAwakeControl(
 
     const pending = { operationId: createLocalId(), enabled } satisfies PendingAwakeOperation;
     if (send({ type: "awake.set", ...pending }) === false) {
+      setAwakeResult({
+        type: "awake.result",
+        ...pending,
+        succeeded: false,
+        code: "VAIR-AWAKE-SEND-FAILED",
+        message: "Could not send the Keep awake request. Reconnect and try again.",
+      });
       return;
     }
     pendingRef.current = pending;

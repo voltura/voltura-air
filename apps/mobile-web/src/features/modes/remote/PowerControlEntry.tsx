@@ -39,6 +39,9 @@ export function PowerControlEntry({
 }: PowerControlEntryProps) {
   const [isOpen, setIsOpen] = useState(false);
   if (!capabilities) {
+    if (isOpen) {
+      setIsOpen(false);
+    }
     return null;
   }
 

@@ -3,6 +3,7 @@ import {
   Suspense,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -13,7 +14,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CornerDownLeft,
-  ExternalLink,
   Monitor,
   Plus,
   RefreshCw,
@@ -27,9 +27,7 @@ import type {
   UrlOpenResultMessage,
 } from "../../../foundation/protocol/messages";
 import type { RemoteSettings } from "../../../foundation/settings/remoteSettings";
-import { validateUrlDraft } from "./urlOpenValidation";
-import { InfoButton } from "../../../ui/overlays/InfoButton";
-import { ModalDialog } from "../../../ui/overlays/ModalDialog";
+import { RemoteUrlControl } from "./RemoteUrlControl";
 import { RemoteButton, type RepeatablePressProps } from "./RemoteButton";
 
 const switcherLongPressMs = 400;
@@ -44,6 +42,9 @@ interface SwitcherPointer {
 }
 
 interface RemoteUtilityPanelProps {
+  pcId: string;
+  sessionId: string;
+  showUtilityPanel: boolean;
   appLaunchActions: AppLaunchActionSummary[];
   id: string;
   isConnected: boolean;
@@ -53,7 +54,7 @@ interface RemoteUtilityPanelProps {
   pendingAppLaunchId: string | null;
   pendingUrlOpen: boolean;
   remoteSettings: RemoteSettings;
-  sendSpecial: (key: string, modifiers?: string[]) => void;
+  sendSpecial: (key: string, modifiers?: string[]) => boolean | void;
   urlOpenCapability?: UrlOpenCapability | undefined;
   urlOpenResult: UrlOpenResultMessage | null;
 }
@@ -82,6 +83,9 @@ function getAppLaunchLabelClass(label: string): string {
 }
 
 export function RemoteUtilityPanel({
+  pcId,
+  sessionId,
+  showUtilityPanel,
   appLaunchActions,
   id,
   isConnected,
@@ -96,43 +100,15 @@ export function RemoteUtilityPanel({
   urlOpenResult,
 }: RemoteUtilityPanelProps) {
   const [isSwitcherActive, setIsSwitcherActive] = useState(false);
-  const [isUrlDialogRequested, setIsUrlDialogRequested] = useState(false);
-  const isUrlDialogOpen = isConnected && isUrlDialogRequested;
-  const [urlDraft, setUrlDraft] = useState("");
-  const [dismissedUrlResultOperationId, setDismissedUrlResultOperationId] = useState<string | null>(
-    null,
-  );
+  const priorSession = useRef(sessionId);
   const switcherHintId = useId();
-  const urlValidationId = useId();
-  const urlInputRef = useRef<HTMLInputElement | null>(null);
   const switcherPointerRef = useRef<SwitcherPointer | null>(null);
   const switcherTimerRef = useRef<number | null>(null);
   const ignoreSwitcherClickRef = useRef(false);
   const sendSpecialRef = useRef(sendSpecial);
-  const pendingUrlOperationRef = useRef<string | null>(null);
-  const urlValidation = validateUrlDraft(urlDraft);
-  const visibleUrlOpenResult =
-    urlOpenResult?.operationId === dismissedUrlResultOperationId ? null : urlOpenResult;
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     sendSpecialRef.current = sendSpecial;
   }, [sendSpecial]);
-
-  useEffect(() => {
-    if (urlOpenResult?.operationId !== pendingUrlOperationRef.current) {
-      return;
-    }
-
-    pendingUrlOperationRef.current = null;
-  }, [urlOpenResult]);
-
-  const closeUrlDialog = () => {
-    if (pendingUrlOpen) {
-      return;
-    }
-
-    setIsUrlDialogRequested(false);
-  };
 
   const clearSwitcherTimer = () => {
     if (switcherTimerRef.current !== null) {
@@ -145,6 +121,9 @@ export function RemoteUtilityPanel({
     clearSwitcherTimer();
     const pointer = switcherPointerRef.current;
     switcherPointerRef.current = null;
+    if (!commit) {
+      ignoreSwitcherClickRef.current = false;
+    }
     if (!pointer?.active) {
       setIsSwitcherActive(false);
       return;
@@ -178,14 +157,21 @@ export function RemoteUtilityPanel({
     };
   }, []);
 
-  useEffect(() => {
-    if (!isConnected) {
+  useLayoutEffect(() => {
+    if (priorSession.current !== sessionId) {
+      // A replacement session must never receive the old switcher's Escape.
+      priorSession.current = sessionId;
+      clearSwitcherTimer();
+      switcherPointerRef.current = null;
+      ignoreSwitcherClickRef.current = false;
+      setIsSwitcherActive(false);
+    } else {
       finishSwitcherOnVisibilityChange(false);
     }
-  }, [isConnected]);
+  }, [isConnected, sessionId, showUtilityPanel, remoteSettings.mode]);
 
   const pressSwitcher = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) {
+    if (!isConnected || event.button !== 0) {
       return;
     }
     if (switcherPointerRef.current) {
@@ -194,7 +180,11 @@ export function RemoteUtilityPanel({
 
     event.preventDefault();
     ignoreSwitcherClickRef.current = true;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* Without capture, leaving the button cancels the gesture. */
+    }
     clearSwitcherTimer();
     switcherPointerRef.current = {
       id: event.pointerId,
@@ -208,10 +198,14 @@ export function RemoteUtilityPanel({
         return;
       }
 
+      switcherTimerRef.current = null;
+      if (sendSpecialRef.current("Tab", ["Control", "Alt"]) === false) {
+        ignoreSwitcherClickRef.current = false;
+        switcherPointerRef.current = null;
+        return;
+      }
       pointer.active = true;
       pointer.stepX = pointer.currentX;
-      switcherTimerRef.current = null;
-      sendSpecialRef.current("Tab", ["Control", "Alt"]);
       setIsSwitcherActive(true);
     }, switcherLongPressMs);
   };
@@ -251,6 +245,9 @@ export function RemoteUtilityPanel({
     }
 
     event.preventDefault();
+    queueMicrotask(() => {
+      ignoreSwitcherClickRef.current = false;
+    });
     if (pointer.active) {
       finishSwitcher(true);
     } else {
@@ -274,8 +271,13 @@ export function RemoteUtilityPanel({
     onPointerUp: releaseSwitcher,
     onPointerCancel: cancelSwitcher,
     onLostPointerCapture: cancelSwitcher,
-    onClick: () => {
-      if (ignoreSwitcherClickRef.current) {
+    onPointerLeave: (event) => {
+      if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        cancelSwitcher(event);
+      }
+    },
+    onClick: (event) => {
+      if (!isConnected || event.detail !== 0 || ignoreSwitcherClickRef.current) {
         ignoreSwitcherClickRef.current = false;
         return;
       }
@@ -445,134 +447,16 @@ export function RemoteUtilityPanel({
             </RemoteButton>
           </>
         )}
-        <RemoteButton
-          label="Open URL"
-          onClick={() => {
-            setIsUrlDialogRequested(true);
-          }}
-        >
-          <ExternalLink aria-hidden="true" />
-          <span>Open URL</span>
-        </RemoteButton>
+        <RemoteUrlControl
+          key={pcId}
+          sessionId={sessionId}
+          isConnected={isConnected}
+          onUrlOpen={onUrlOpen}
+          pendingUrlOpen={pendingUrlOpen}
+          urlOpenCapability={urlOpenCapability}
+          urlOpenResult={urlOpenResult}
+        />
       </div>
-      {isUrlDialogOpen && (
-        <ModalDialog
-          actions={
-            <>
-              {urlOpenCapability?.canOpen && (
-                <button
-                  type="submit"
-                  className="remote-url-dialog-primary"
-                  disabled={pendingUrlOpen || !urlValidation.valid}
-                >
-                  <ExternalLink aria-hidden="true" />
-                  <span>
-                    {pendingUrlOpen
-                      ? "Opening…"
-                      : visibleUrlOpenResult?.succeeded === false
-                        ? "Retry"
-                        : "Open"}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={pendingUrlOpen || urlDraft.length === 0}
-                onClick={() => {
-                  setUrlDraft("");
-                  setDismissedUrlResultOperationId(urlOpenResult?.operationId ?? null);
-                }}
-              >
-                Clear
-              </button>
-              <button type="button" onClick={closeUrlDialog} disabled={pendingUrlOpen}>
-                Close
-              </button>
-            </>
-          }
-          actionsClassName="remote-url-dialog-actions"
-          className="remote-url-dialog"
-          dismissLabel="Close"
-          formClassName="remote-url-dialog-form"
-          initialFocusRef={urlInputRef}
-          isOpen={isUrlDialogOpen}
-          landscapeSize="wide"
-          noValidate
-          onClose={closeUrlDialog}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!pendingUrlOpen && urlOpenCapability?.canOpen && urlValidation.valid) {
-              setDismissedUrlResultOperationId(null);
-              pendingUrlOperationRef.current = onUrlOpen(urlDraft);
-            }
-            return false;
-          }}
-          title="Open URL on PC"
-          titleAccessory={
-            <InfoButton
-              title="Opening URLs on PC"
-              size="detailed"
-              description="Enter a web address to open once in the PC's default browser. Addresses without a scheme use HTTPS. Only HTTP and HTTPS are supported. Voltura Air does not choose or fall back to a specific browser."
-            />
-          }
-        >
-          {!urlOpenCapability && (
-            <p className="remote-url-feedback error" role="alert">
-              Update the Windows host to open web addresses.
-            </p>
-          )}
-          {urlOpenCapability && !urlOpenCapability.canOpen && (
-            <p className="remote-url-feedback error" role="alert">
-              Allow URL opening in the PC permissions first.
-            </p>
-          )}
-          {urlOpenCapability?.canOpen && (
-            <label>
-              <span>Web address</span>
-              <input
-                ref={urlInputRef}
-                id="remote-url-draft"
-                name="url"
-                type="url"
-                inputMode="url"
-                autoComplete="url"
-                autoCapitalize="none"
-                autoCorrect="off"
-                enterKeyHint="go"
-                spellCheck={false}
-                maxLength={2048}
-                placeholder="example.com"
-                value={urlDraft}
-                aria-describedby={
-                  !urlValidation.valid && urlDraft.trim() ? urlValidationId : undefined
-                }
-                aria-invalid={!urlValidation.valid && urlDraft.trim() ? true : undefined}
-                onChange={(event) => {
-                  setUrlDraft(event.target.value);
-                }}
-              />
-            </label>
-          )}
-          {!urlValidation.valid && urlDraft.trim() && (
-            <p id={urlValidationId} className="remote-url-feedback error" role="alert">
-              {urlValidation.message}
-            </p>
-          )}
-          {pendingUrlOpen && (
-            <p className="remote-url-feedback pending" role="status">
-              Waiting for the PC.
-            </p>
-          )}
-          {!pendingUrlOpen && visibleUrlOpenResult && (
-            <p
-              className={`remote-url-feedback ${visibleUrlOpenResult.succeeded ? "success" : "error"}`}
-              role={visibleUrlOpenResult.succeeded ? "status" : "alert"}
-            >
-              {visibleUrlOpenResult.message}
-            </p>
-          )}
-        </ModalDialog>
-      )}
       {!kodiActions && appLaunchActions.length > 0 && (
         <>
           <div className="remote-section-title remote-helper-section-title">

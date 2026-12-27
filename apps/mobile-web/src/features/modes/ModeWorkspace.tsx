@@ -19,6 +19,7 @@ import { AppModeContent } from "./AppModeContent";
 
 type ConnectionContract = Pick<
   ReturnType<typeof useVolturaAirConnection>,
+  | "activePc"
   | "audioState"
   | "appLaunchResult"
   | "awakeCapability"
@@ -361,6 +362,8 @@ export function ModeWorkspace({
         },
       }}
       remoteMode={{
+        pcId: connection.activePc?.id ?? "",
+        sessionKey: connectionEpoch,
         appLaunchActions: connection.hostStatus?.appLaunchActions ?? [],
         audioState: displayedAudioState,
         awakeControl: {

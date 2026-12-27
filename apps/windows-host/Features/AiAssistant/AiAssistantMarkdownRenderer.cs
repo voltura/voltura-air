@@ -3,6 +3,9 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using Markdig;
+using MarkdownTable = Markdig.Extensions.Tables.Table;
+using MarkdownTableCell = Markdig.Extensions.Tables.TableCell;
+using MarkdownTableRow = Markdig.Extensions.Tables.TableRow;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using MarkdownInline = Markdig.Syntax.Inlines.Inline;
@@ -39,10 +42,12 @@ internal static class AiAssistantMarkdownRenderer
                 panel.Children.Add(CreateTextBlock(paragraph.Inline, urlOpenService));
                 break;
             case HeadingBlock heading:
-                TextBlock headingText = CreateTextBlock(heading.Inline, urlOpenService);
-                headingText.FontWeight = FontWeights.SemiBold;
+                TextBlock headingText = CreateTextBlock(heading.Inline, urlOpenService, heading: true);
                 headingText.FontSize = heading.Level <= 2 ? 18 : 15;
                 panel.Children.Add(headingText);
+                break;
+            case MarkdownTable table:
+                panel.Children.Add(CreateTable(table, urlOpenService, listDepth));
                 break;
             case ListBlock list:
                 int index = int.TryParse(list.OrderedStart, out int orderedStart) ? orderedStart : 1;
@@ -89,15 +94,52 @@ internal static class AiAssistantMarkdownRenderer
         }
     }
 
-    private static TextBlock CreateTextBlock(ContainerInline? inline, IUrlOpenService urlOpenService)
+    private static Grid CreateTable(MarkdownTable table, IUrlOpenService urlOpenService, int listDepth)
+    {
+        var grid = new Grid();
+        foreach (var row in table.OfType<MarkdownTableRow>())
+        {
+            var rowIndex = grid.RowDefinitions.Count;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            int column = 0;
+            foreach (var cell in row.OfType<MarkdownTableCell>())
+            {
+                if (column == grid.ColumnDefinitions.Count)
+                {
+                    grid.ColumnDefinitions.Add(new ColumnDefinition());
+                }
+
+                var content = new VolturaAir.Host.Ui.SpacingStackPanel { Spacing = 4, Margin = new Thickness(6, 4, 6, 4) };
+                Grid.SetRow(content, rowIndex);
+                Grid.SetColumn(content, column++);
+                foreach (MarkdownBlock child in cell)
+                {
+                    if (row.IsHeader && child is ParagraphBlock header)
+                    {
+                        content.Children.Add(CreateTextBlock(header.Inline, urlOpenService, heading: true));
+                    }
+                    else
+                    {
+                        AddBlock(content, child, urlOpenService, listDepth);
+                    }
+                }
+                if (row.IsHeader) content.SetResourceReference(WpfPanel.BackgroundProperty, "SurfaceBrush");
+                grid.Children.Add(content);
+            }
+        }
+        return grid;
+    }
+
+    private static TextBlock CreateTextBlock(ContainerInline? inline, IUrlOpenService urlOpenService, bool heading = false)
     {
         var text = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
+            FontWeight = heading ? FontWeights.SemiBold : FontWeights.Normal,
             LineHeight = 20
         };
         text.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-        if (inline is not null) AddInlines(text.Inlines, inline, urlOpenService, FontWeights.Normal, FontStyles.Normal);
+        if (inline is not null) AddInlines(text.Inlines, inline, urlOpenService, text.FontWeight, FontStyles.Normal);
         return text;
     }
 
@@ -106,23 +148,49 @@ internal static class AiAssistantMarkdownRenderer
         ContainerInline container,
         IUrlOpenService urlOpenService,
         FontWeight weight,
-        WpfFontStyle style)
+        WpfFontStyle style,
+        bool deleted = false)
     {
+        Run StyledText(string value)
+        {
+            var run = new Run(value) { FontWeight = weight, FontStyle = style };
+            if (deleted) run.TextDecorations = TextDecorations.Strikethrough;
+            return run;
+        }
+
         for (MarkdownInline? current = container.FirstChild; current is not null; current = current.NextSibling)
         {
             switch (current)
             {
                 case LiteralInline literal:
-                    destination.Add(new Run(literal.Content.ToString()) { FontWeight = weight, FontStyle = style });
+                    destination.Add(StyledText(literal.Content.ToString()));
+                    break;
+                case HtmlEntityInline entity:
+                    destination.Add(StyledText(entity.Transcoded.ToString()));
+                    break;
+                case AutolinkInline automatic:
+                    var address = StyledText(automatic.Url);
+                    if (!automatic.IsEmail && UrlOpenService.TryNormalize(automatic.Url, out _, out _, out _))
+                    {
+                        var hyperlink = CreateLink(automatic.Url, urlOpenService);
+                        hyperlink.Inlines.Add(address);
+                        destination.Add(hyperlink);
+                    }
+                    else
+                    {
+                        destination.Add(address);
+                    }
                     break;
                 case CodeInline code:
-                    destination.Add(new Run(code.Content)
-                    {
-                        FontFamily = new WpfFontFamily("Cascadia Mono, Consolas"),
-                    });
+                    var mono = StyledText(code.Content);
+                    mono.FontFamily = new WpfFontFamily("Cascadia Mono, Consolas");
+                    destination.Add(mono);
                     break;
                 case LineBreakInline:
                     destination.Add(new LineBreak());
+                    break;
+                case EmphasisInline { DelimiterChar: '~', DelimiterCount: 2 } removed:
+                    AddInlines(destination, removed, urlOpenService, weight, style, deleted: true);
                     break;
                 case EmphasisInline emphasis:
                     AddInlines(
@@ -130,7 +198,8 @@ internal static class AiAssistantMarkdownRenderer
                         emphasis,
                         urlOpenService,
                         emphasis.DelimiterCount >= 2 ? FontWeights.SemiBold : weight,
-                        emphasis.DelimiterCount == 1 ? FontStyles.Italic : style);
+                        emphasis.DelimiterCount == 1 ? FontStyles.Italic : style,
+                        deleted);
                     break;
                 case LinkInline link when link.IsImage:
                     string alt = GetPlainText(link);
@@ -143,19 +212,24 @@ internal static class AiAssistantMarkdownRenderer
                     string? target = link.GetDynamicUrl?.Invoke() ?? link.Url;
                     if (target is not null && UrlOpenService.TryNormalize(target, out _, out _, out _))
                     {
-                        var hyperlink = new Hyperlink();
-                        AddInlines(hyperlink.Inlines, link, urlOpenService, weight, style);
-                        hyperlink.Cursor = System.Windows.Input.Cursors.Hand;
-                        hyperlink.Click += (_, _) => _ = urlOpenService.Execute(target);
+                        var hyperlink = CreateLink(target, urlOpenService);
+                        AddInlines(hyperlink.Inlines, link, urlOpenService, weight, style, deleted);
                         destination.Add(hyperlink);
                     }
                     else
                     {
-                        AddInlines(destination, link, urlOpenService, weight, style);
+                        AddInlines(destination, link, urlOpenService, weight, style, deleted);
                     }
                     break;
             }
         }
+    }
+
+    private static Hyperlink CreateLink(string target, IUrlOpenService urlOpenService)
+    {
+        var hyperlink = new Hyperlink { Cursor = System.Windows.Input.Cursors.Hand };
+        hyperlink.Click += (_, _) => _ = urlOpenService.Execute(target);
+        return hyperlink;
     }
 
     private static string GetPlainText(ContainerInline container)
@@ -164,6 +238,10 @@ internal static class AiAssistantMarkdownRenderer
         for (MarkdownInline? current = container.FirstChild; current is not null; current = current.NextSibling)
         {
             if (current is LiteralInline literal) text.Append(literal.Content);
+            else if (current is CodeInline code) text.Append(code.Content);
+            else if (current is HtmlEntityInline entity) text.Append(entity.Transcoded);
+            else if (current is AutolinkInline automatic) text.Append(automatic.Url);
+            else if (current is LineBreakInline) text.Append(' ');
             else if (current is ContainerInline nested) text.Append(GetPlainText(nested));
         }
         return text.ToString();

@@ -80,3 +80,27 @@ test("self-hosted images use reviewed version tags", () => {
   assert.doesNotMatch(composition, /--(?:allow|no)-loopback-peers\b/u);
   assert.doesNotMatch(composition, /nginx:1\.29|coturn\/coturn:4\.7/u);
 });
+
+test("the native Screen WebRTC rebuild recipe pins source, submodules, OpenSSL, and static dependencies", () => {
+  const buildLibdatachannelScript = read("scripts/build-libdatachannel.ps1");
+  assert.match(buildLibdatachannelScript, /af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc/u);
+  assert.match(buildLibdatachannelScript, /d7d5eee2611cd25a114e65ac4d148738f206be81/u);
+  for (const [module, revision] of Object.entries({
+    json: "55f93686c01528224f448c19128836e7df245f72",
+    libjuice: "9924b454794e00237192c799b7d07d9c7b00af2e",
+    libsrtp: "d33b8ffb1491a0b4b58a206889f09800cf7310ab",
+    plog: "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+    usrsctp: "6a768c4618ca2442cfda21064075f84ff94c1863",
+  })) {
+    assert.ok(buildLibdatachannelScript.includes(`"deps/${module}" = "${revision}"`));
+  }
+  assert.match(buildLibdatachannelScript, /openssl"; version = "3\.5\.10"; "port-version" = 0/u);
+  assert.match(buildLibdatachannelScript, /Visual Studio 18 2026/u);
+  assert.match(buildLibdatachannelScript, /-DBUILD_SHARED_DEPS_LIBS=OFF/u);
+  assert.match(buildLibdatachannelScript, /-DOPENSSL_USE_STATIC_LIBS=TRUE/u);
+  assert.match(buildLibdatachannelScript, /CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded/u);
+  assert.match(
+    buildLibdatachannelScript,
+    /Review the ABI, dependency list, tests, hash, licenses, and SOURCE\.txt/u,
+  );
+});

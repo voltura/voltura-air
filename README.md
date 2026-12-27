@@ -91,9 +91,8 @@ See the [YouTube guides](https://www.youtube.com/@voltura-air) for setup.
 - Dictation sends completed phrases to the focused app as you speak. Pause
   stops delivery while browser recognition may continue. Use **Send text to PC**
   to review text or reuse snippets before sending. You can also request
-  clipboard text explicitly with **Get text from PC**. Buffered Keyboard,
-  Dictation and Send text keep your draft when you switch tools on the same
-  PC. Switching PCs or closing the page clears it.
+  clipboard text explicitly with **Get text from PC**. Switch tools on the
+  same PC without losing [unsent drafts](docs/features.md#dictation-and-text-transfer).
 - Control media, volume, browser tabs, windows, and applications selected on
   the PC.
 - Design reusable Custom screens on the PC with responsive buttons, shortcuts,

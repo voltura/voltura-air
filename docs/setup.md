@@ -80,7 +80,10 @@ and the default launch. Browse all commands with `npm run help`. Use
 The repository pins its .NET SDK, Node/npm range, NuGet graph, and npm graph.
 Run `npm run tools:check` after installing or updating prerequisites, and
 `npm run deps:check` for the non-mutating npm, NuGet, container, and native
-dependency audit.
+dependency audit. The build uses TypeScript 7. The `scripts/lint` workspace
+keeps the TypeScript 6 compiler API needed by the React Web API lint plugin
+separate from the build. After changing npm dependencies, run
+`npm ci --strict-peer-deps` and `npm ls --all` to verify the locked graph.
 
 Install the pinned PowerShell analyzer once with
 `Install-PSResource PSScriptAnalyzer -Version 1.25.0 -Scope CurrentUser`;

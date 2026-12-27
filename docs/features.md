@@ -1003,9 +1003,9 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Google Slides and PDF/browser retain their reviewed shortcut controls and
   local timer/report path. Browser-local presenting, slide, and break durations
   use a monotonic clock, so changing the device clock does not alter elapsed
-  time. Report dates retain wall-clock timestamps. Retrying an unchanged report
-  reuses its save ID. Continuing the presentation retires that ID so a late
-  response cannot clear the new timing.
+  time. Report dates retain wall-clock timestamps. If saving fails, the timer
+  stays frozen for a retry. If you continue presenting, confirmation of the
+  earlier save cannot clear the new timing.
 - The laser is Voltura Air's custom cursor, not PowerPoint's native laser.
   PowerPoint's arrow visibility is adjusted on a best-effort basis and restored
   to automatic on disable or mandatory cleanup; a native pointer-option failure

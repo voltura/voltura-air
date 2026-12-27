@@ -251,12 +251,15 @@ and frames are released after a valid pairing code, cancellation, fallback,
 page hiding, camera loss, or leaving the scanner. Photo QR decoding follows the
 same local-only handling.
 
-Typed or dictated text is delivered to Windows only when the user requests it.
-Text may become part of the Windows clipboard or the selected destination
-application as requested by the user. PC clipboard text is returned to a paired
-browser only after an explicit request and when the host permission allows it.
-The browser does not store returned clipboard text unless the user explicitly
-saves it as a text snippet.
+Buffered Keyboard, Dictation and Send text to PC keep drafts in page memory
+while you switch tools. Air does not write these drafts to browser storage.
+[Text transfer](docs/features.md#dictation-and-text-transfer) explains when
+drafts are cleared.
+
+Typed or dictated text reaches Windows on request and may become part of the
+Windows clipboard or the chosen application. Reading PC clipboard text requires
+an explicit request and host permission. You can copy it to the controller's
+system clipboard or save a snippet in browser storage.
 
 When a paired device opens Diagnostics or explicitly refreshes it, the Windows
 host may return a permission-gated, read-only snapshot containing connection

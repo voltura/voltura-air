@@ -100,10 +100,8 @@ change the single-file linker's resolved version. Keep the Node and npm policy
 aligned with both repositories' manifests and with the digest-pinned Relay image.
 
 The root `package-lock.json` owns the npm workspace graph. Keep its lifecycle
-script approvals in `package.json` scoped to the installed versions. The root,
-mobile and Relay builds use TypeScript 7. The private `scripts/lint` workspace
-isolates the TypeScript 6 API required by the React Web API lint plugin. Verify
-dependency changes with `npm ci --strict-peer-deps` and `npm ls --all`.
+script approvals in `package.json` scoped to the installed versions. Follow the
+[dependency checks](setup.md#development-workflows) when updating that graph.
 
 NuGet versions are managed in `Directory.Packages.props`. Refresh affected project
 locks, including both Windows publish variants if their graph changes, and

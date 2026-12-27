@@ -2101,8 +2101,11 @@ timeline; older report JSON without visits remains readable.
   its checkpoint equals final presentation duration.
 - The 64 KiB transport limit applies.
 
-The same operation/report pair is idempotent. Reusing a report ID with another
-operation returns `report-conflict`. Archive maximum: 1,000.
+The same operation/report pair is idempotent. A retry of a submitted frozen
+snapshot reuses both IDs. Resuming the local timer assigns a new report ID,
+so a late result for the old snapshot cannot complete the new one. Reusing
+a report ID with another operation returns `report-conflict`. The archive
+holds up to 1,000 reports.
 
 ```json
 {

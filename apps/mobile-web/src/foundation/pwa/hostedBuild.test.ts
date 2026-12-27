@@ -114,3 +114,117 @@ describe("hosted app checks", () => {
     }
   });
 });
+
+describe("build marker lifecycle", () => {
+  it("releases a refused response body immediately", async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ cancel }), {
+      headers: { "content-length": "400" },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    expect(await readHostedBuild(url, new AbortController().signal)).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("does not splice separate build IDs through a byte order mark at a chunk boundary", async () => {
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("first"));
+          controller.enqueue(new TextEncoder().encode("\ufeffsecond"));
+          controller.close();
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    expect(await readHostedBuild(url, new AbortController().signal)).toBeNull();
+  });
+
+  it("resumes checks after a held pointer is lost on blur", async () => {
+    vi.useFakeTimers();
+    const update = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("new-build")));
+    const stop = watchHostedBuild(url, update);
+    try {
+      document.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 1 }));
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(update).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
+  it("suspends checks on pagehide and rechecks on pageshow while visibility stays visible", async () => {
+    vi.useFakeTimers();
+    const update = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("new-build")));
+    const stop = watchHostedBuild(url, update);
+    try {
+      window.dispatchEvent(new Event("pagehide"));
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(update).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event("pageshow"));
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(update).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
+  it("returns to the regular schedule after a network timeout", async () => {
+    vi.useFakeTimers();
+    const update = vi.fn();
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(
+        (_url: URL, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          }),
+      )
+      .mockResolvedValueOnce(new Response("new-build"));
+    vi.stubGlobal("fetch", fetch);
+    const stop = watchHostedBuild(url, update);
+    try {
+      await vi.advanceTimersByTimeAsync(61000);
+      expect(fetch).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(15 * 60000);
+      expect(update).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retains the activity-based retry after a check is interrupted", async () => {
+    vi.useFakeTimers();
+    const update = vi.fn();
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(
+        (_url: URL, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          }),
+      )
+      .mockResolvedValueOnce(new Response("new-build"));
+    vi.stubGlobal("fetch", fetch);
+    const stop = watchHostedBuild(url, update);
+    try {
+      await vi.advanceTimersByTimeAsync(2000);
+      document.dispatchEvent(new Event("input"));
+      await vi.advanceTimersByTimeAsync(60100);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(update).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

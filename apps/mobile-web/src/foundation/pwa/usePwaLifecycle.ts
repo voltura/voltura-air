@@ -60,29 +60,61 @@ export function usePwaLifecycle({
   const blocked = useRefreshBlocked();
   const manualPendingRef = useRef(false);
   const [hostedBuild, setHostedBuild] = useState<string | null>(null);
-  const canRefreshRef = useRef(false);
-  useLayoutEffect(() => {
-    canRefreshRef.current = autoRefresh && state === "paired" && !blocked;
-  }, [autoRefresh, state, blocked]);
-  const refreshAttemptRef = useRef<Promise<FreshAppRefreshResult> | null>(null);
-  const refreshKeysRef = useRef(new Set<string>());
-  const refreshGuardsCommittedRef = useRef(false);
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   const isMountedRef = useRef(true);
+  const pagePresent = useRef(true);
+  const installGeneration = useRef(0);
+  const hosted = activePc?.transportMode !== undefined;
+  const id = hosted ? hostedBuild : hostStatus?.webClientBuildId;
+  const refreshValue =
+    id && activePc && (hosted ? id !== __WEB_BUILD_ID__ : shouldRefreshWebClient(activePc, id))
+      ? (hosted ? "hosted:" : "host:") + id
+      : null;
+  const refreshKey =
+    autoRefresh && state === "paired" && !blocked && visible && activePc && refreshValue && id
+      ? getAutoRefreshSessionKey(clientId, activePc.id, hosted ? refreshValue : id)
+      : null;
+  const currentKey = useRef(refreshKey);
+  const refreshAttemptRef = useRef<{
+    key: string | undefined;
+    promise: Promise<FreshAppRefreshResult>;
+  } | null>(null);
+  useLayoutEffect(() => {
+    currentKey.current = refreshKey;
+  }, [refreshKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     isMountedRef.current = true;
+    const visibility = () =>
+      setVisible(pagePresent.current && document.visibilityState === "visible");
+    const pageHide = () => {
+      pagePresent.current = false;
+      setVisible(false);
+    };
+    const pageShow = () => {
+      pagePresent.current = true;
+      visibility();
+    };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", pageHide);
+    window.addEventListener("pageshow", pageShow);
     return () => {
       isMountedRef.current = false;
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", pageHide);
+      window.removeEventListener("pageshow", pageShow);
     };
   }, []);
 
   useEffect(() => {
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
+      installGeneration.current += 1;
       installPromptRef.current = event as BeforeInstallPromptEvent;
       setInstallPrompt(event as BeforeInstallPromptEvent);
     };
     const onAppInstalled = () => {
+      installGeneration.current += 1;
       setIsInstalled(true);
       installPromptRef.current = null;
       setInstallPrompt(null);
@@ -99,18 +131,23 @@ export function usePwaLifecycle({
 
   const installApp = async () => {
     const prompt = installPromptRef.current;
-    if (!prompt) {
+    const generation = installGeneration.current;
+    if (!prompt || !isMountedRef.current) {
       return;
     }
     installPromptRef.current = null;
     setInstallPrompt(null);
     try {
       const [, choice] = await Promise.all([prompt.prompt(), prompt.userChoice]);
-      if (choice.outcome === "accepted" && isMountedRef.current) {
+      if (
+        choice.outcome === "accepted" &&
+        isMountedRef.current &&
+        installGeneration.current === generation
+      ) {
         setIsInstalled(true);
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && installGeneration.current === generation) {
         setRefreshMessage(
           "Could not open the install prompt. Use your browser's install menu to try again.",
         );
@@ -118,69 +155,79 @@ export function usePwaLifecycle({
     }
   };
 
-  const runRefreshAttempt = useCallback((refreshKey?: string, refreshValue?: string) => {
-    if (refreshKey) {
-      refreshKeysRef.current.add(refreshKey);
-      if (refreshGuardsCommittedRef.current) {
-        setRefreshGuard(refreshKey);
+  const runRefreshAttempt = useCallback(function run(
+    key?: string,
+    value?: string,
+  ): Promise<FreshAppRefreshResult> {
+    const active = refreshAttemptRef.current;
+    if (active) {
+      if (!key || active.key === key) {
+        return active.promise;
       }
+      // A newer build can arrive during an asynchronous direct-host reset.
+      // Only the current build may navigate or acquire its session guard.
+      return active.promise.then((result) => {
+        if (
+          !result.navigationStarted &&
+          isMountedRef.current &&
+          currentKey.current === key &&
+          !appRefreshBlocked() &&
+          !hasRefreshGuard(key)
+        ) {
+          return run(key, value);
+        }
+        return result;
+      });
     }
-
-    const activeAttempt = refreshAttemptRef.current;
-    if (activeAttempt) {
-      return activeAttempt;
-    }
-
-    refreshGuardsCommittedRef.current = false;
     const attempt = (async () => {
       let result: FreshAppRefreshResult;
+      let committed = false;
       try {
         result = await refreshWithFreshAppUrl(
           undefined,
           () => {
             if (
               !isMountedRef.current ||
-              (refreshKey && (!canRefreshRef.current || document.visibilityState === "hidden"))
+              (key &&
+                (key !== currentKey.current ||
+                  !pagePresent.current ||
+                  document.visibilityState !== "visible"))
             ) {
               return false;
             }
-            refreshGuardsCommittedRef.current = true;
-            for (const key of refreshKeysRef.current) {
+            if (key) {
+              committed = true;
               setRefreshGuard(key);
             }
             return undefined;
           },
-          refreshValue,
+          value,
         );
-      } catch (error) {
+      } catch {
         result = {
           navigationStarted: false,
           navigationMethod: null,
-          warnings: [
-            `refresh boundary failed: ${error instanceof Error ? error.message : String(error)}`,
-          ],
+          warnings: ["Refresh failed."],
         };
       }
-
-      if (!result.navigationStarted) {
-        for (const key of refreshKeysRef.current) {
-          clearRefreshGuard(key);
-        }
+      if (key && committed && !result.navigationStarted) {
+        clearRefreshGuard(key);
       }
       return result;
     })();
-    refreshAttemptRef.current = attempt;
+    refreshAttemptRef.current = { key, promise: attempt };
     void attempt.then(() => {
-      if (refreshAttemptRef.current === attempt) {
+      if (refreshAttemptRef.current?.promise === attempt) {
         refreshAttemptRef.current = null;
-        refreshKeysRef.current.clear();
-        refreshGuardsCommittedRef.current = false;
       }
     });
     return attempt;
   }, []);
 
   const refreshInstalledApp = useCallback(async () => {
+    if (!isMountedRef.current) {
+      return;
+    }
     if (appRefreshBlocked()) {
       manualPendingRef.current = true;
       setRefreshMessage("Refresh queued. Finish the current session or clear unsaved work first.");
@@ -219,27 +266,26 @@ export function usePwaLifecycle({
   }, [autoRefresh, blocked, state, activePc?.id, activePc?.transportMode]);
 
   useEffect(() => {
-    if (!autoRefresh || blocked || appRefreshBlocked() || state !== "paired" || !activePc) {
+    if (
+      !refreshKey ||
+      !refreshValue ||
+      appRefreshBlocked() ||
+      hasRefreshGuard(refreshKey) ||
+      hasRefreshUrlGuard(refreshValue)
+    ) {
       return;
     }
-
-    const hosted = activePc.transportMode !== undefined;
-    const id = hosted ? hostedBuild : hostStatus?.webClientBuildId;
-    if (!id || (hosted ? id === __WEB_BUILD_ID__ : !shouldRefreshWebClient(activePc, id))) {
-      return;
-    }
-    const refreshValue = (hosted ? "hosted:" : "host:") + id;
-    const refreshKey = getAutoRefreshSessionKey(clientId, activePc.id, hosted ? refreshValue : id);
-    if (hasRefreshGuard(refreshKey) || hasRefreshUrlGuard(refreshValue)) {
-      return;
-    }
-
     void runRefreshAttempt(refreshKey, refreshValue).then((result) => {
-      if (!result.navigationStarted && isMountedRef.current && !appRefreshBlocked()) {
+      if (
+        !result.navigationStarted &&
+        isMountedRef.current &&
+        currentKey.current === refreshKey &&
+        !appRefreshBlocked()
+      ) {
         setRefreshMessage("Could not refresh the app automatically. Use Refresh app to try again.");
       }
     });
-  }, [activePc, autoRefresh, blocked, clientId, hostStatus, hostedBuild, runRefreshAttempt, state]);
+  }, [refreshKey, refreshValue, hostStatus, runRefreshAttempt]);
 
   return {
     installApp,

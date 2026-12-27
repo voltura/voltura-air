@@ -14,10 +14,14 @@ export type StorageProtectionState =
   | "failed";
 
 function supportsPersistentStorage(): boolean {
-  return (
-    typeof navigator.storage?.persisted === "function" &&
-    typeof navigator.storage?.persist === "function"
-  );
+  try {
+    return (
+      typeof navigator.storage?.persisted === "function" &&
+      typeof navigator.storage?.persist === "function"
+    );
+  } catch {
+    return false;
+  }
 }
 
 async function shouldRequestAutomatically(): Promise<boolean> {
@@ -49,11 +53,12 @@ export function usePersistentStorage() {
   const initialCheck = useRef<Promise<boolean> | null>(null);
   const mounted = useRef(false);
   const requesting = useRef(false);
+  const protectedRef = useRef(false);
   const requested = useRef(false);
   const autoAttempted = useRef(false);
 
   const requestProtection = useCallback(async () => {
-    if (!mounted.current || requesting.current) {
+    if (!mounted.current || requesting.current || protectedRef.current) {
       return;
     }
     if (!supportsPersistentStorage()) {
@@ -66,6 +71,7 @@ export function usePersistentStorage() {
     try {
       const persistent = await navigator.storage.persist();
       if (mounted.current) {
+        protectedRef.current = persistent;
         setStorageProtection(persistent ? "enabled" : "declined");
       }
     } catch {
@@ -94,6 +100,7 @@ export function usePersistentStorage() {
         .then(async (persistent) => {
           if (!cancelled && !requested.current) {
             if (persistent) {
+              protectedRef.current = true;
               setStorageProtection("enabled");
             } else {
               const automatic =
@@ -127,13 +134,5 @@ export function usePersistentStorage() {
     };
   }, [requestProtection]);
 
-  const protectSavedData = useCallback(async () => {
-    if (!mounted.current || requesting.current || storageProtection === "enabled") {
-      return;
-    }
-    // Invoke directly from the settings action, without awaiting the initial check.
-    await requestProtection();
-  }, [requestProtection, storageProtection]);
-
-  return { protectSavedData, storageProtection };
+  return { protectSavedData: requestProtection, storageProtection };
 }

@@ -309,3 +309,130 @@ describe("PWA web build refresh", () => {
     await manualRefresh;
   });
 });
+
+describe("refresh and installation ownership", () => {
+  it("does not start local app reset while the tab is hidden and checks on return", async () => {
+    vi.mocked(refreshWithFreshAppUrl).mockResolvedValue(successfulRefresh);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const view = renderHook(() => usePwaLifecycle(createOptions()));
+      expect(refreshWithFreshAppUrl).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      });
+      expect(refreshWithFreshAppUrl).toHaveBeenCalledOnce();
+      view.unmount();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("abandons direct refresh when a different PC takes over before navigation", async () => {
+    const pending = deferred<FreshAppRefreshResult>();
+    let go!: () => void | false;
+    vi.mocked(refreshWithFreshAppUrl).mockImplementation((_env, commit) => {
+      go = commit!;
+      return pending.promise;
+    });
+    const view = renderHook(({ pc }) => usePwaLifecycle(createOptions(undefined, pc)), {
+      initialProps: { pc: activePc },
+    });
+    view.rerender({ pc: relayPc });
+    try {
+      expect(go()).toBe(false);
+      expect(
+        sessionStorage.getItem(getAutoRefreshSessionKey("client-a", activePc.id, "build-b")),
+      ).toBeNull();
+    } finally {
+      pending.resolve(failedRefresh);
+      await act(() => pending.promise);
+    }
+    expect(view.result.current.refreshMessage).not.toContain("Could not refresh");
+  });
+
+  it("refreshes the newest build without marking an earlier build as loaded", async () => {
+    const pending = deferred<FreshAppRefreshResult>();
+    let go!: () => void | false;
+    vi.mocked(refreshWithFreshAppUrl)
+      .mockImplementationOnce((_env, commit) => {
+        go = commit!;
+        return pending.promise;
+      })
+      .mockImplementationOnce((_env, commit) => {
+        commit?.();
+        return Promise.resolve(successfulRefresh);
+      });
+    const view = renderHook(
+      ({ build }) => usePwaLifecycle(createOptions({ webClientBuildId: build })),
+      { initialProps: { build: "build-b" } },
+    );
+    view.rerender({ build: "build-c" });
+    const allowed = go();
+    pending.resolve(allowed === false ? failedRefresh : successfulRefresh);
+    await act(() => pending.promise);
+    expect(allowed).toBe(false);
+    expect(refreshWithFreshAppUrl).toHaveBeenLastCalledWith(
+      undefined,
+      expect.any(Function),
+      "host:build-c",
+    );
+    expect(
+      sessionStorage.getItem(getAutoRefreshSessionKey("client-a", activePc.id, "build-b")),
+    ).toBeNull();
+    expect(
+      sessionStorage.getItem(getAutoRefreshSessionKey("client-a", activePc.id, "build-c")),
+    ).toBe("true");
+  });
+
+  it("discards a late install failure when appinstalled already confirmed success", async () => {
+    const pending = deferred<void>();
+    const view = renderHook(() => usePwaLifecycle({ ...createOptions(), autoRefresh: false }));
+    act(() => {
+      window.dispatchEvent(
+        Object.assign(new Event("beforeinstallprompt"), {
+          prompt: () => pending.promise,
+          userChoice: Promise.resolve({ outcome: "accepted", platform: "web" }),
+        }),
+      );
+    });
+    let install!: Promise<void>;
+    act(() => {
+      install = view.result.current.installApp();
+      window.dispatchEvent(new Event("appinstalled"));
+    });
+    await act(async () => {
+      pending.reject(new Error("obsolete"));
+      await install;
+    });
+    expect(view.result.current.isInstalled).toBe(true);
+    expect(view.result.current.refreshMessage).not.toContain("Could not open");
+  });
+
+  it("does not invoke a retained install prompt after unmount", async () => {
+    const prompt = vi.fn(() => Promise.resolve());
+    const view = renderHook(() => usePwaLifecycle({ ...createOptions(), autoRefresh: false }));
+    act(() => {
+      window.dispatchEvent(
+        Object.assign(new Event("beforeinstallprompt"), {
+          prompt,
+          userChoice: Promise.resolve({ outcome: "dismissed", platform: "web" }),
+        }),
+      );
+    });
+    const install = view.result.current.installApp;
+    view.unmount();
+    await install();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("does not run cache reset from a stale manual refresh callback", async () => {
+    vi.mocked(refreshWithFreshAppUrl).mockResolvedValue(successfulRefresh);
+    const view = renderHook(() => usePwaLifecycle({ ...createOptions(), autoRefresh: false }));
+    const refresh = view.result.current.refreshInstalledApp;
+    view.unmount();
+    await refresh();
+    expect(refreshWithFreshAppUrl).not.toHaveBeenCalled();
+  });
+});

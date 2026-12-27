@@ -335,3 +335,24 @@ describe("persistent browser storage", () => {
     expect(persist).toHaveBeenCalledOnce();
   });
 });
+
+it("keeps the app usable when browser storage access is blocked at the getter", async () => {
+  vi.stubGlobal("navigator", {
+    get storage() {
+      throw new DOMException("Blocked", "SecurityError");
+    },
+  });
+  const view = renderHook(() => usePersistentStorage());
+  await act(() => view.result.current.protectSavedData());
+  expect(view.result.current.storageProtection).toBe("unavailable");
+});
+
+it("does not issue another storage request from a retained action after protection succeeds", async () => {
+  const persist = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal("navigator", { storage: { persisted: () => Promise.resolve(false), persist } });
+  const view = renderHook(() => usePersistentStorage());
+  const request = view.result.current.protectSavedData;
+  await act(() => request());
+  await act(() => request());
+  expect(persist).toHaveBeenCalledOnce();
+});

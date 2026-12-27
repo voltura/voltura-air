@@ -174,3 +174,24 @@ describe("screen wake lock ownership", () => {
     expect(appLock.release).not.toHaveBeenCalled();
   });
 });
+
+it("survives a blocked Wake Lock accessor", () => {
+  vi.stubGlobal("navigator", {
+    get wakeLock() {
+      throw new DOMException("Blocked", "SecurityError");
+    },
+  });
+  const view = renderHook(() => useScreenWakeLock(true));
+  view.unmount();
+});
+
+it("contains synchronous sentinel retirement errors on cleanup", async () => {
+  const release = vi.fn(() => {
+    throw new DOMException("Already gone", "InvalidStateError");
+  });
+  vi.stubGlobal("navigator", { wakeLock: { request: () => Promise.resolve({ release }) } });
+  const view = renderHook(() => useScreenWakeLock(true));
+  await act(() => Promise.resolve());
+  expect(() => view.unmount()).not.toThrow();
+  expect(release).toHaveBeenCalledOnce();
+});

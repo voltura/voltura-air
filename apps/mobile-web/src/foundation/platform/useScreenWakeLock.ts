@@ -1,7 +1,11 @@
 import { useEffect } from "react";
 
 export function supportsScreenWakeLock(): boolean {
-  return typeof navigator.wakeLock?.request === "function";
+  try {
+    return typeof navigator.wakeLock?.request === "function";
+  } catch {
+    return false;
+  }
 }
 
 // Each consumer owns its sentinel, so ending Gyro cannot release the app's lock.
@@ -19,10 +23,8 @@ export function useScreenWakeLock(enabled: boolean): void {
       generation += 1;
       const owned = sentinel;
       sentinel = null;
-      if (owned && !owned.released) {
-        void owned.release().catch(() => {
-          // The browser may already have released the lock.
-        });
+      if (owned) {
+        void releaseSentinel(owned);
       }
     };
     const acquire = async () => {
@@ -30,9 +32,7 @@ export function useScreenWakeLock(enabled: boolean): void {
       try {
         const lock = await navigator.wakeLock.request("screen");
         if (disposed || attempt !== generation || document.visibilityState !== "visible") {
-          if (!lock.released) {
-            await lock.release();
-          }
+          await releaseSentinel(lock);
         } else {
           sentinel = lock;
         }
@@ -68,4 +68,14 @@ export function useScreenWakeLock(enabled: boolean): void {
       release();
     };
   }, [enabled]);
+}
+
+async function releaseSentinel(lock: WakeLockSentinel) {
+  try {
+    if (!lock.released) {
+      await lock.release();
+    }
+  } catch {
+    // The browser may already have retired the sentinel.
+  }
 }

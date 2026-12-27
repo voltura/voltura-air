@@ -90,7 +90,7 @@ function waves(): void
       } catch { /* The page works with storage disabled. */ }
     </script>
     <link rel="stylesheet" href="./home/home.css?v=20261226">
-    <script defer src="./home/home.js?v=20261220"></script>
+    <script defer src="./home/home.js?v=20261228"></script>
   </head>
   <body id="top">
     <a class="skip" href="#main"><?= h($nav['skip']) ?></a>

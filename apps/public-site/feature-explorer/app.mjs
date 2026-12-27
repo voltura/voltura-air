@@ -129,6 +129,10 @@ function statusMarkup(r) {
   return `<span class="feature-status ${r.status}-text">${icon(r.status === "available" ? "check" : r.status === "conditional" ? "circle-help" : "circle-minus")}${r.label}</span>`;
 }
 function renderResults() {
+  const results = $("#results");
+  copyRequests.delete(results);
+  results.querySelector(".copy-fallback")?.remove();
+  if (activeToast === $("#toast")) clearToast();
   let list = getFeatures(state, $("#search").value).map((feature) => ({
     feature,
     result: evaluate(feature, state),
@@ -192,6 +196,7 @@ function relayLimit(f) {
 function renderDetail() {
   const f = features.find((f) => f.id === selected);
   if (!f) return;
+  featureOpenerId = selected;
   const r = evaluate(f, state),
     steps = setupSteps(f, state);
   const notices = [...r.blockers.map((b) => b.text), ...r.checks];
@@ -200,15 +205,13 @@ function renderDetail() {
 }
 function showSelectedFeature() {
   const dialog = $("#feature-dialog");
-  if (!dialog.open) {
-    dialog.showModal();
-    dialog.querySelector(".close-dialog").focus();
-  }
+  if (!dialog.open) dialog.showModal();
+  $("#feature-detail").scrollTop = 0;
+  dialog.querySelector(".close-dialog").focus();
 }
 function openFeature(id) {
   if (!features.some((f) => f.id === id)) return;
   const origin = location.href;
-  featureOpenerId = id;
   selected = id;
   renderDetail();
   showSelectedFeature();
@@ -378,6 +381,7 @@ $("#show-results").addEventListener("click", () => {
 $("#compare").addEventListener("click", () => {
   renderComparison();
   $("#compare-dialog").showModal();
+  $("#compare-dialog .dialog-body").scrollTop = 0;
   $("#compare-dialog .close-dialog").focus();
 });
 $("#copy-config").addEventListener("click", () => {
@@ -396,7 +400,11 @@ $("#feature-dialog").addEventListener("close", () => {
     selected = null;
     setUrl();
   }
-  if (document.activeElement === document.body) {
+  if (
+    document.activeElement === document.body ||
+    document.activeElement === $("#results") ||
+    $("#feature-dialog").contains(document.activeElement)
+  ) {
     ($(`[data-feature="${featureOpenerId}"]`) ?? $("#results")).focus();
   }
   featureOpenerId = undefined;
@@ -413,14 +421,12 @@ for (const d of document.querySelectorAll("dialog"))
   });
 window.addEventListener("popstate", () => {
   featureBackPending = false;
+  if ($("#compare-dialog").open) $("#compare-dialog").close();
   restoreSelection(new URLSearchParams(location.search));
   if (selected) {
     render();
-    if ($("#feature-dialog").open) $("#feature-dialog .close-dialog").focus();
-    else {
-      renderDetail();
-      showSelectedFeature();
-    }
+    if (!$("#feature-dialog").open) renderDetail();
+    showSelectedFeature();
   } else {
     if ($("#feature-dialog").open) $("#feature-dialog").close();
     render();
@@ -429,6 +435,9 @@ window.addEventListener("popstate", () => {
 function setTheme(theme) {
   document.documentElement.classList.add("theme-changing");
   document.documentElement.dataset.theme = theme;
+  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement)
+    .getPropertyValue("--bg")
+    .trim();
   $("#theme").innerHTML = icon(theme === "dark" ? "sun" : "moon");
   $("#theme").setAttribute(
     "aria-label",

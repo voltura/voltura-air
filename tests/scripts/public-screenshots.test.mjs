@@ -232,3 +232,100 @@ test("public screenshot inventory stays curated and aligned", async () => {
   assert.equal(marketingPage.match(/<picture>/gu)?.length, 4);
   assert.equal(readme.match(/<picture>/gu)?.length, 4);
 });
+
+async function interactiveHome(t, { lang = "en", showing } = {}) {
+  const dom = new JSDOM(renderHome("lang=" + lang), {
+    url: "https://example.test/air/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const video = document.querySelector("video");
+  const tracks = [...video.querySelectorAll("track")].map((element) => {
+    const track = {
+      language: element.srclang,
+      mode: showing === element.srclang ? "showing" : "disabled",
+    };
+    Object.defineProperty(element, "track", { value: track });
+    return track;
+  });
+  Object.defineProperty(video, "textTracks", { value: tracks });
+  const dialog = document.querySelector("dialog");
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  dialog.close = () => {
+    dialog.open = false;
+    queueMicrotask(() => dialog.dispatchEvent(new dom.window.Event("close")));
+  };
+  dialog.getBoundingClientRect = () => ({ left: 10, top: 10, right: 220, bottom: 400 });
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  dom.window.eval(await readFile(new URL("home/home.js", site), "utf8"));
+  video.dispatchEvent(new dom.window.Event("loadedmetadata"));
+  return {
+    window: dom.window,
+    document,
+    dialog,
+    tracks,
+    links: [...document.querySelectorAll(".screen-grid a")],
+  };
+}
+
+test("the Swedish trailer enables its default track when the player starts with all tracks off", async (t) => {
+  const sv = await interactiveHome(t, { lang: "sv" });
+  assert.deepEqual(
+    sv.tracks.map((track) => track.mode),
+    ["disabled", "showing"],
+  );
+  sv.tracks[1].mode = "disabled";
+  sv.document.querySelector("video").dispatchEvent(new sv.window.Event("loadedmetadata"));
+  assert.equal(sv.tracks[1].mode, "disabled");
+  const en = await interactiveHome(t);
+  assert.deepEqual(
+    en.tracks.map((track) => track.mode),
+    ["disabled", "disabled"],
+  );
+  const alternate = await interactiveHome(t, { lang: "sv", showing: "en" });
+  assert.deepEqual(
+    alternate.tracks.map((track) => track.mode),
+    ["showing", "disabled"],
+  );
+});
+
+test("the enlarged screenshot follows a theme change made on another page", async (t) => {
+  const { window, dialog, links } = await interactiveHome(t);
+  links[0].click();
+  const first = links[0].href;
+  window.dispatchEvent(
+    new window.StorageEvent("storage", { key: "voltura-site-theme", newValue: "light" }),
+  );
+  assert.notEqual(links[0].href, first);
+  assert.equal(dialog.querySelector("img").src, links[0].href);
+});
+
+test("clicking inside screenshot padding keeps the viewer open, clicking the backdrop closes it", async (t) => {
+  const { window, dialog, links } = await interactiveHome(t);
+  links[0].click();
+  dialog.dispatchEvent(new window.MouseEvent("click", { clientX: 14, clientY: 100 }));
+  assert.equal(dialog.open, true);
+  dialog.dispatchEvent(new window.MouseEvent("click", { clientX: 8, clientY: 100 }));
+  assert.equal(dialog.open, false);
+});
+
+test("a previous close event cannot clear a newly opened screenshot", async (t) => {
+  const { dialog, links } = await interactiveHome(t);
+  links[0].click();
+  dialog.close();
+  links[1].click();
+  await Promise.resolve();
+  assert.equal(dialog.querySelector("img")?.src, links[1].href);
+});
+
+test("the screenshot viewer restores focus if the browser leaves focus on the page body", async (t) => {
+  const { dialog, links, document } = await interactiveHome(t);
+  links[1].click();
+  dialog.close();
+  await Promise.resolve();
+  assert.equal(document.activeElement, links[1]);
+});

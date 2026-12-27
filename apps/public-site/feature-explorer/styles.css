@@ -995,6 +995,9 @@ dialog {
   overflow: hidden;
   border-radius: 14px;
 }
+html:has(dialog[open]) {
+  overflow: hidden;
+}
 dialog::backdrop {
   background: rgba(3, 8, 14, 0.76);
   backdrop-filter: blur(4px);

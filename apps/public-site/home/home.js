@@ -3,6 +3,9 @@ const themeKey = "voltura-site-theme";
 const root = document.documentElement;
 const toggle = document.querySelector(".theme-toggle");
 const color = document.querySelector('meta[name="theme-color"]');
+const dialog = document.querySelector("dialog");
+const picture = dialog.querySelector(".enlarged");
+let pictureLink;
 
 function applyTheme(value) {
   const light = value === "light";
@@ -13,6 +16,8 @@ function applyTheme(value) {
     source.media = light ? "not all" : "all";
     const link = source.closest("a");
     link.href = light ? link.querySelector("img").src : source.srcset;
+    if (dialog.open && link === pictureLink && picture.firstElementChild)
+      picture.firstElementChild.src = link.href;
   }
 }
 
@@ -64,6 +69,17 @@ addEventListener("hashchange", keepSection);
 // Keep native controls and the MP4 link usable if playback is blocked.
 const video = document.querySelector(".player video");
 const play = document.querySelector(".play");
+// Some players leave even the page's default captions disabled.
+const captions = video.querySelector('track[kind="captions"][default]')?.track;
+if (captions) {
+  // Wait for the player to finish selecting its tracks. Respect subsequent user choices.
+  const selectDefault = () => {
+    if (!Array.from(video.textTracks).some((track) => track.mode === "showing"))
+      captions.mode = "showing";
+  };
+  if (video.readyState >= HTMLMediaElement.HAVE_METADATA) selectDefault();
+  else video.addEventListener("loadedmetadata", selectDefault, { once: true });
+}
 if (video.paused && !video.error) {
   video.controls = false;
   play.hidden = false;
@@ -84,8 +100,6 @@ play.addEventListener("click", async () => {
 video.addEventListener("play", nativeControls);
 video.addEventListener("error", nativeControls);
 
-const dialog = document.querySelector("dialog");
-const picture = dialog.querySelector(".enlarged");
 if (typeof dialog.showModal === "function") {
   document.querySelector(".screen-grid").addEventListener("click", (event) => {
     const link = event.target.closest("a");
@@ -98,13 +112,29 @@ if (typeof dialog.showModal === "function") {
     dialog.querySelector("strong").textContent = link
       .closest("figure")
       .querySelector("figcaption").textContent;
+    pictureLink = link;
     picture.replaceChildren(img);
     dialog.showModal();
   });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    )
+      dialog.close();
   });
-  dialog.addEventListener("close", () => picture.replaceChildren());
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    picture.replaceChildren();
+    if (document.activeElement === document.body || dialog.contains(document.activeElement)) {
+      pictureLink?.focus({ preventScroll: true });
+    }
+    pictureLink = undefined;
+  });
 }
 
 // Match the damped background light on the Voltura AB site.

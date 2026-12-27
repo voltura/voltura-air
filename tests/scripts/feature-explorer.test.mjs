@@ -246,3 +246,89 @@ test("Direct links offer the corresponding video segment and community library",
     assert.equal(links.has("https://voltura.se/air/screens/"), id === "custom");
   }
 });
+
+test("changing setup retires the previous manual link and pending clipboard result", async (t) => {
+  const window = loadExplorer(t, "");
+  const { document } = window;
+  const button = document.querySelector("#copy-config");
+  button.click();
+  await Promise.resolve();
+  assert.ok(document.querySelector("#results .copy-fallback"));
+  document.querySelector('[data-family="Tablet"]').click();
+  assert.equal(document.querySelector("#results .copy-fallback"), null);
+  let reject;
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: {
+      writeText: () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    },
+  });
+  button.click();
+  const search = document.querySelector("#search");
+  search.value = "mouse";
+  search.dispatchEvent(new window.Event("input"));
+  reject(new Error("Unavailable"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(document.querySelector("#results .copy-fallback"), null);
+});
+
+test("Back through setup history retires an open connection comparison", async (t) => {
+  const window = loadExplorer(t, "");
+  const { document } = window;
+  document.querySelector('[data-mode="local"]').click();
+  document.querySelector("#compare").click();
+  const back = new Promise((resolve) =>
+    window.addEventListener("popstate", resolve, { once: true }),
+  );
+  window.history.back();
+  await back;
+  assert.equal(document.querySelector("#compare-dialog").open, false);
+  assert.equal(
+    document.querySelector('[data-mode="enhanced"]').getAttribute("aria-pressed"),
+    "true",
+  );
+});
+
+test("new comparison and guide openings start at their headings", async (t) => {
+  const { document } = loadExplorer(t, "");
+  for (const [selector, dialog] of [
+    ["#compare", "#compare-dialog"],
+    ['[data-feature="gyro"]', "#feature-dialog"],
+  ]) {
+    const body = document.querySelector(dialog + " .dialog-body");
+    body.scrollTop = 500;
+    document.querySelector(selector).click();
+    assert.equal(body.scrollTop, 0);
+    document.querySelector(dialog + " .close-dialog").click();
+  }
+});
+
+test("a guide revisited via Forward still returns focus to its matching card", async (t) => {
+  const window = loadExplorer(t, "");
+  const { document } = window;
+  const step = async (direction) => {
+    const returned = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history[direction]();
+    await returned;
+    await Promise.resolve();
+  };
+  document.querySelector('[data-feature="gyro"]').click();
+  await step("back");
+  await step("forward");
+  await step("back");
+  assert.equal(document.activeElement, document.querySelector('[data-feature="gyro"]'));
+});
+
+test("the toolbar color reflects the selected light theme", (t) => {
+  const window = loadExplorer(t, "");
+  const { document } = window;
+  window.requestAnimationFrame = (callback) => callback(0);
+  document.documentElement.style.setProperty("--bg", "#f6f8fa");
+  document.querySelector("#theme").click();
+  assert.equal(document.documentElement.dataset.theme, "light");
+  assert.equal(document.querySelector('meta[name="theme-color"]').content, "#f6f8fa");
+});

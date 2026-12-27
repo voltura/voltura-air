@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { loadLiveKeyboardDefault, saveLiveKeyboardPreference } from "../settings/appStorage";
 import {
   didDeleteLiveKeyboardSentinel,
@@ -11,10 +11,13 @@ import type { KeyboardSpecialMessage, KeyboardTextMessage } from "../protocol/me
 export function useKeyboardInput(
   emit: (payload: KeyboardTextMessage | KeyboardSpecialMessage) => boolean | void,
   sessionLive = false,
+  buffered?: [string, React.Dispatch<React.SetStateAction<string>>],
+  sessionKey?: number,
 ) {
-  const [keyboardText, setKeyboardText] = useState("");
+  const localText = useState("");
   const [liveKeyboard, setLiveKeyboard] = useState(() => sessionLive || loadLiveKeyboardDefault());
-  const committedKeyboardTextRef = useRef("");
+  const [keyboardText, setKeyboardText] = !liveKeyboard && buffered ? buffered : localText;
+  const committedKeyboardTextRef = useRef(keyboardText);
   const isComposingRef = useRef(false);
   const lastEmptyDeleteRef = useRef<{ key: string; timeStamp: number } | null>(null);
   const keyboardTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -25,7 +28,21 @@ export function useKeyboardInput(
     committedKeyboardTextRef.current = "";
     isComposingRef.current = false;
     lastEmptyDeleteRef.current = null;
-  }, []);
+  }, [setKeyboardText]);
+
+  const lastSession = useRef(sessionKey);
+  useLayoutEffect(() => {
+    if (lastSession.current !== sessionKey) {
+      lastSession.current = sessionKey;
+      lastEmptyDeleteRef.current = null;
+      isComposingRef.current = false;
+      if (liveKeyboard) {
+        resetKeyboardInput();
+      } else {
+        committedKeyboardTextRef.current = keyboardText;
+      }
+    }
+  }, [keyboardText, liveKeyboard, resetKeyboardInput, sessionKey]);
 
   const placeLiveKeyboardCaret = useCallback(() => {
     const textarea = keyboardTextareaRef.current;
@@ -58,6 +75,11 @@ export function useKeyboardInput(
   const setLiveTyping = (enabled: boolean) => {
     if (sessionLive) {
       return;
+    }
+    if (buffered && enabled !== liveKeyboard) {
+      const [, setNextText] = enabled ? localText : buffered;
+      setNextText(keyboardText);
+      setKeyboardText("");
     }
     setLiveKeyboard(enabled);
     saveLiveKeyboardPreference(enabled);

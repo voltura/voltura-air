@@ -21,7 +21,7 @@ import { CompactModeSelectorButton, ModeNavigation, ModeSelector } from "./app/M
 import { useAppTheme } from "./app/useAppTheme";
 import { useAppNavigation } from "./app/useAppNavigation";
 import { InputRecoveryNotice } from "./features/input-recovery";
-import { ModeWorkspace } from "./features/modes";
+import { ModeWorkspace, useModeDrafts } from "./features/modes";
 import type { AppToastMessage } from "./ui/feedback/AppToast";
 import { AnchoredHint } from "./ui/guidance/AnchoredHint";
 import { useOneShotHint } from "./ui/guidance/useOneShotHint";
@@ -228,6 +228,7 @@ export function App() {
     remoteSettings,
     trackpadSettings,
   } = pcSettings;
+  const modeDrafts = useModeDrafts(connection, appSettings.clearTextAfterSending);
   const presentationAvailable = presentationCapability !== undefined;
   const filesAvailable = fileManagerCapability !== undefined;
   const terminalAvailable = terminalCapability !== undefined;
@@ -1285,6 +1286,7 @@ export function App() {
           </WorkspaceErrorBoundary>
         ) : tab !== "terminal" ? (
           <ModeWorkspace
+            drafts={modeDrafts}
             appSettings={appSettings}
             connection={connection}
             connectionEpoch={connectionEpoch}

@@ -2618,3 +2618,100 @@ describe("Text transfer feedback", () => {
     ).toEqual(["Right", "Left"]);
   });
 });
+
+describe("Mode draft lifetime", () => {
+  function open(name: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const menu = screen.getByRole("heading", { name: "Menu" }).closest("dialog")!;
+    fireEvent.click(within(menu).getByRole("button", { name }));
+  }
+  it.each([
+    ["Send text to PC", "Text to send"],
+    ["Keyboard", "Keyboard text"],
+    ["Dictation", "Dictation text"],
+  ])("keeps the unsent %s draft through an Assistant visit", async (name, label) => {
+    localStorage.setItem("voltura-air.liveKeyboard", "false");
+    mockConnection({
+      aiAssistantCapability: {
+        enabled: true,
+        available: true,
+        permissionGranted: true,
+        canUse: true,
+        requiresRepair: false,
+        active: false,
+        ownedByClient: false,
+        working: false,
+      },
+    });
+    render(<App />);
+    open(name);
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: "local draft" } });
+    open("AI Assistant");
+    fireEvent.click(await screen.findByRole("button", { name: "Back from Assistant" }));
+    expect(await screen.findByLabelText(label)).toHaveProperty("value", "local draft");
+  });
+
+  it.each([true, false])(
+    "honors clear after sending while the transfer tab is hidden (success %s)",
+    async (succeeded) => {
+      const view = render(<App />);
+      open("Send text to PC");
+      fireEvent.change(await screen.findByLabelText("Text to send"), {
+        target: { value: "local draft" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+      open("Trackpad");
+      mockConnection({
+        textTransferResult: {
+          type: "text.send.result",
+          operationId: "operation-a",
+          succeeded,
+          message: "result",
+        },
+      });
+      view.rerender(<App />);
+      mockConnection();
+      view.rerender(<App />);
+      open("Send text to PC");
+      expect(await screen.findByLabelText("Text to send")).toHaveProperty(
+        "value",
+        succeeded ? "" : "local draft",
+      );
+    },
+  );
+
+  it("retires the live edit baseline on reconnect while keeping unsent buffered text", () => {
+    const view = render(<App />);
+    open("Keyboard");
+    const keyboard = screen.getByLabelText<HTMLTextAreaElement>("Keyboard text");
+    const empty = keyboard.value;
+    fireEvent.change(keyboard, { target: { value: empty + "sent" } });
+    mockConnection({ connectionEpoch: 2 });
+    view.rerender(<App />);
+    expect(keyboard.value).toBe(empty);
+    fireEvent.click(screen.getByRole("switch", { name: "Live typing" }));
+    fireEvent.change(keyboard, { target: { value: "local draft" } });
+    mockConnection({ connectionEpoch: 3 });
+    view.rerender(<App />);
+    expect(keyboard.value).toBe("local draft");
+  });
+
+  it("does not reuse the previous PC's live keyboard edit baseline", () => {
+    const view = render(<App />);
+    open("Keyboard");
+    const keyboard = screen.getByLabelText<HTMLTextAreaElement>("Keyboard text");
+    const empty = keyboard.value;
+    fireEvent.change(keyboard, { target: { value: empty + "old" } });
+    mockConnection({
+      connectionEpoch: 2,
+      activePc: {
+        customName: true,
+        id: "pc-b",
+        name: "Second PC",
+        url: "http://other.local:51395",
+      },
+    });
+    view.rerender(<App />);
+    expect(screen.getByLabelText("Keyboard text")).toHaveProperty("value", empty);
+  });
+});

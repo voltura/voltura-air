@@ -10,8 +10,10 @@ export function useSpeechDictation(
   sendText: (text: string) => void,
   enabled = true,
   sessionKey?: number,
+  draft?: [string, React.Dispatch<React.SetStateAction<string>>],
 ) {
-  const [dictationText, setDictationText] = useState("");
+  const localDraft = useState("");
+  const [dictationText, setDictationText] = draft ?? localDraft;
   const [isListening, setIsListening] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);

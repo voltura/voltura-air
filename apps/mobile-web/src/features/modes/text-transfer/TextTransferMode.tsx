@@ -52,7 +52,6 @@ interface TextTransferModeProps {
 }
 
 export function TextTransferMode(props: TextTransferModeProps) {
-  const { clearAfterSending, onDraftChange, result } = props;
   const [snippetCopyFeedback, setSnippetCopyFeedback] = useState<{ name: string } | null>(null);
   const [phoneClipboardFeedback, setPhoneClipboardFeedback] = useState<{
     message: string;
@@ -75,12 +74,6 @@ export function TextTransferMode(props: TextTransferModeProps) {
   const phoneClipboardPendingRef = useRef(false);
   const clipboardGenerationRef = useRef(0);
   const editingRef = useRef(isEditing);
-  const pendingClearOperation = useRef<{
-    operationId: string;
-    submittedText: string;
-    clearAfterSending: boolean;
-    draftRevision: number;
-  } | null>(null);
   const target = props.target ?? {
     mode: "focused" as const,
     displayName: "Currently focused application",
@@ -111,7 +104,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
         }
       : target.mode === "clipboard"
         ? {
-            summary: "Text is copied for manual paste.",
+            summary: "Clipboard only. Paste manually and press Enter on the PC if needed.",
             title: "Windows clipboard",
             description:
               "Voltura Air does not paste automatically. Open the destination on the PC and paste when ready.",
@@ -142,7 +135,6 @@ export function TextTransferMode(props: TextTransferModeProps) {
   useLayoutEffect(() => {
     clipboardGenerationRef.current += 1;
     phoneClipboardPendingRef.current = false;
-    pendingClearOperation.current = null;
   }, [props.clientId]);
 
   useLayoutEffect(() => {
@@ -158,23 +150,9 @@ export function TextTransferMode(props: TextTransferModeProps) {
     draftRevision.current += 1;
   }, [props.draft]);
 
-  useEffect(() => {
-    const pendingClear = pendingClearOperation.current;
-    if (!result || result.operationId !== pendingClear?.operationId) {
-      return;
-    }
-
-    pendingClearOperation.current = null;
-    if (
-      result.succeeded &&
-      pendingClear.clearAfterSending &&
-      props.draft === pendingClear.submittedText &&
-      draftRevision.current === pendingClear.draftRevision
-    ) {
-      setPhoneClipboardFeedback(null);
-      onDraftChange("");
-    }
-  }, [onDraftChange, props.draft, result]);
+  if (!props.draft && phoneClipboardFeedback?.tone === "success") {
+    setPhoneClipboardFeedback(null);
+  }
 
   useEffect(() => {
     if (!snippetCopyFeedback) {
@@ -194,21 +172,13 @@ export function TextTransferMode(props: TextTransferModeProps) {
       !canSend ||
       (props.draft.length >= longTextConfirmationThreshold &&
         !window.confirm(
-          `Send ${props.draft.length.toLocaleString()} characters to the PC? Check that the correct application has focus before continuing.`,
+          `Send ${props.draft.length.toLocaleString()} characters to ${target.displayName}?${target.mode === "focused" ? " Check that the correct application has focus before continuing." : ""}`,
         ))
     ) {
       return;
     }
 
-    const operationId = props.requestTextTransfer(props.draft, sendEnter);
-    if (operationId) {
-      pendingClearOperation.current = {
-        operationId,
-        submittedText: props.draft,
-        clearAfterSending,
-        draftRevision: draftRevision.current,
-      };
-    }
+    props.requestTextTransfer(props.draft, sendEnter);
   };
 
   const loadSnippet = (snippet: SavedTextSnippet) => {
@@ -514,7 +484,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
             </button>
             <button
               type="button"
-              disabled={!canSend}
+              disabled={!canSend || target.mode === "clipboard"}
               onClick={() => {
                 send(true);
               }}

@@ -5,7 +5,13 @@ import {
   canReadTextFromDeviceClipboard,
   readTextFromDeviceClipboard,
 } from "../../../foundation/platform/deviceClipboard";
-import { TextTransferMode } from "./TextTransferMode";
+import { TextTransferMode as Editor } from "./TextTransferMode";
+import { useDraftSubmission } from "../useModeDrafts";
+
+function TextTransferMode(props: React.ComponentProps<typeof Editor>) {
+  const requestTextTransfer = useDraftSubmission(props);
+  return <Editor {...props} requestTextTransfer={requestTextTransfer} />;
+}
 
 vi.mock("../../../foundation/platform/deviceClipboard", () => ({
   canReadTextFromDeviceClipboard: vi.fn(),
@@ -468,6 +474,33 @@ describe("TextTransferMode", () => {
     );
     expect(screen.getByRole("button", { name: "Send text" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("alert").textContent).toMatch(/unavailable/i);
+  });
+
+  it("avoids promising an Enter keypress for a clipboard-only destination", () => {
+    render(
+      <TextTransferMode
+        {...props}
+        target={{ mode: "clipboard", displayName: "Windows clipboard", available: true }}
+        draft="Content"
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Send text" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Send text + Enter" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("identifies the real destination in long text confirmation", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      render(<TextTransferMode {...props} draft={"x".repeat(2000)} />);
+      fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(props.target.displayName));
+      expect(props.requestTextTransfer).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it("reads the device clipboard only on activation and inserts at the retained selection", async () => {

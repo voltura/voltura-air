@@ -14,6 +14,7 @@ import { toLiveKeyboardValue } from "../../foundation/input/keyboardDelta";
 import type { RemoteSettings } from "../../foundation/settings/remoteSettings";
 import type { useVolturaAirConnection } from "../../foundation/connection/useVolturaAirConnection";
 import type { AppToastMessage } from "../../ui/feedback/AppToast";
+import type { useModeDrafts } from "./useModeDrafts";
 import { AppModeContent } from "./AppModeContent";
 
 type ConnectionContract = Pick<
@@ -56,7 +57,6 @@ type ConnectionContract = Pick<
   | "requestPresentationCommand"
   | "requestPresentationSession"
   | "requestPresentationReportSave"
-  | "requestTextTransfer"
   | "requestUrlOpen"
   | "send"
   | "setClipboardText"
@@ -71,6 +71,7 @@ type ConnectionContract = Pick<
 >;
 
 interface ModeWorkspaceProps {
+  drafts: ReturnType<typeof useModeDrafts>;
   appSettings: AppSettings;
   connection: ConnectionContract;
   connectionEpoch: number;
@@ -96,6 +97,7 @@ interface ModeWorkspaceProps {
 }
 
 export function ModeWorkspace({
+  drafts,
   appSettings,
   connection,
   connectionEpoch,
@@ -130,7 +132,6 @@ export function ModeWorkspace({
   const [isTrackpadExpanded, setIsTrackpadExpanded] = useState(false);
   const [isPresentationTrackpadOpen, setIsPresentationTrackpadOpen] = useState(false);
   const [trackpadTwoFingerMode, setTrackpadTwoFingerMode] = useState<TwoFingerMode>("scroll");
-  const [textTransferDraft, setTextTransferDraft] = useState("");
   const effectiveTrackpadTwoFingerMode = trackpadSettings.zoomGestures
     ? trackpadTwoFingerMode
     : "scroll";
@@ -184,7 +185,12 @@ export function ModeWorkspace({
     sendEmptyDelete,
     setKeyboardText,
     setLiveTyping,
-  } = useKeyboardInput((message) => emit({ ...message, inputContext: "keyboard" }));
+  } = useKeyboardInput(
+    (message) => emit({ ...message, inputContext: "keyboard" }),
+    false,
+    drafts.keyboard,
+    connectionEpoch,
+  );
   const {
     canUseSpeech,
     dictationText,
@@ -199,17 +205,10 @@ export function ModeWorkspace({
     sendText,
     tab === "dictation" && connection.state === "paired",
     connectionEpoch,
+    drafts.dictation,
   );
   const { requestAudioState, state: connectionState, supportsVolumeControl } = connection;
-  useRefreshHold(
-    Boolean(
-      textTransferDraft ||
-      dictationText ||
-      isListening ||
-      isStarting ||
-      (!liveKeyboard && keyboardText),
-    ),
-  );
+  useRefreshHold(isListening || isStarting);
 
   useEffect(() => {
     const trackpadVolumeVisible =
@@ -407,10 +406,10 @@ export function ModeWorkspace({
       textTransferMode={{
         clearAfterSending: appSettings.clearTextAfterSending,
         clientId: connection.clientId,
-        draft: textTransferDraft,
+        draft: drafts.draft,
         leftHandedButtons: trackpadSettings.leftHandedButtons,
         onClearAfterSendingChange,
-        onDraftChange: setTextTransferDraft,
+        onDraftChange: drafts.onDraftChange,
         onPointerButtonClick: (button) => {
           emit({ type: "pointer.button", button, action: "click" });
         },
@@ -419,7 +418,7 @@ export function ModeWorkspace({
         onTouchMove,
         onTouchStart,
         pending: connection.pendingTextTransfer,
-        requestTextTransfer: connection.requestTextTransfer,
+        requestTextTransfer: drafts.requestTextTransfer,
         result: connection.textTransferResult,
         supported: connection.supportsTextTransfer,
         target: connection.hostStatus?.textTransferTarget,

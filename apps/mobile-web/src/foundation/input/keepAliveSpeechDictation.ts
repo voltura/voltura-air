@@ -4,7 +4,7 @@ import { createSpeechSession, type SpeechSession } from "./speechRecognitionSess
 export interface SpeechDestination {
   enabled: () => boolean;
   state: (state: "starting" | "listening" | "paused") => void;
-  text: (text: string) => void;
+  text: (text: string) => boolean | void;
   error: (message: string) => void;
 }
 
@@ -27,6 +27,15 @@ const startupTimeoutMs = 15000;
 function clearStartupTimer(current: SharedDictation) {
   clearTimeout(current.startupTimer);
   current.startupTimer = undefined;
+}
+
+export function getSpeechRecognition() {
+  try {
+    const api = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    return typeof api === "function" ? api : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function speechRestartGuidance() {
@@ -70,7 +79,7 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
     return;
   }
 
-  const Api = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const Api = getSpeechRecognition();
   if (!Api) {
     destination.state("paused");
     return;
@@ -93,20 +102,28 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
       clearStartupTimer(current);
       session.abort();
     };
-    const session = createSpeechSession(recognition, () => {
-      clearStartupTimer(current);
-      document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("pagehide", pageHide);
-      if (shared === current) {
-        shared = null;
-      }
-      const target = current.destination;
-      current.destination = null;
-      target?.state("paused");
-      if (target) {
-        target.error(current.finishMessage ?? speechRestartGuidance());
-      }
-    });
+    const session = createSpeechSession(
+      recognition,
+      () => {
+        clearStartupTimer(current);
+        document.removeEventListener("visibilitychange", hidden);
+        window.removeEventListener("pagehide", pageHide);
+        if (shared === current) {
+          shared = null;
+        }
+        const target = current.destination;
+        current.destination = null;
+        target?.state("paused");
+        if (target) {
+          target.error(current.finishMessage ?? speechRestartGuidance());
+        }
+      },
+      () => {
+        if (shared === current && !current.ending) {
+          markCaptureReady();
+        }
+      },
+    );
     const current: SharedDictation = {
       session,
       destination,
@@ -135,13 +152,6 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
       session.record("start-timeout");
       session.abort();
     }, startupTimeoutMs);
-    recognition.onaudiostart = () => {
-      if (shared !== current || current.ending) {
-        return;
-      }
-      session.record("audio-start");
-      markCaptureReady();
-    };
     recognition.onresult = (event) => {
       if (shared !== current || current.ending) {
         return;
@@ -174,7 +184,12 @@ export function resumeSpeechDestination(destination: SpeechDestination) {
         }
         const text = result[0]?.transcript?.trim();
         if (text && current.destination === target && target?.enabled()) {
-          target.text(`${text} `);
+          if (target.text(`${text} `) === false) {
+            pauseSpeechDestination(target);
+            target.error(
+              "Could not send the latest text. Check the draft and reconnect before resuming.",
+            );
+          }
         }
       }
     };

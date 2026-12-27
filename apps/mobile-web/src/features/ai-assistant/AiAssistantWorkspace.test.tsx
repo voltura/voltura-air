@@ -485,3 +485,25 @@ describe("AiAssistantWorkspace", () => {
     expect(container.querySelectorAll(".ai-assistant-message")).toHaveLength(32);
   });
 });
+
+it("keeps request failures visible after late microphone errors", async () => {
+  installMockSpeechRecognition();
+  const send = vi.fn<(message: ClientMessage) => void>();
+  render(workspace(send));
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  act(() =>
+    publishAiAssistantResult({
+      type: "ai.assistant.open.result",
+      operationId: sentOperationId(send, "ai.assistant.open"),
+      succeeded: true,
+      message: "Ready",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
+  act(() => MockSpeechRecognition.instances[0]?.onerror?.({ error: "not-allowed" }));
+  expect(screen.getByText(/Microphone access was denied/u)).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sample question" } });
+  send.mockImplementationOnce(() => false);
+  fireEvent.click(screen.getByRole("button", { name: "Send question" }));
+  expect(screen.getByText(/Could not send the Assistant request/u)).toBeTruthy();
+});

@@ -40,6 +40,11 @@ const workingPhrases = [
   "Investigating…",
   "Putting the answer together…",
 ];
+// Some IMEs clear isComposing before the final Enter keydown.
+function isCompositionKey(event: { isComposing: boolean; keyCode?: number }) {
+  return event.isComposing || event.keyCode === 229;
+}
+
 const maximumConversationMessages = 32;
 const maximumQuestionLength = 16 * 1024;
 const truncateQuestion = (value: string) => {
@@ -74,6 +79,7 @@ export default function AiAssistantWorkspace({
   const questionRef = useRef<HTMLTextAreaElement | null>(null);
   const openedRef = useRef(false);
   const openAttemptedRef = useRef(false);
+  const streamActiveRef = useRef(state === "paired" && capability.canUse);
   const sendRef = useRef(send);
   useEffect(() => {
     sendRef.current = send;
@@ -123,6 +129,10 @@ export default function AiAssistantWorkspace({
 
   useEffect(() => {
     const unsubscribe = subscribeAiAssistantResults((message) => {
+      // Stream events carry no request ID. Retire the entire stream until a new open.
+      if (!streamActiveRef.current) {
+        return;
+      }
       if (message.type === "ai.assistant.snapshot.start") {
         setMessages([]);
       } else if (message.type === "ai.assistant.message") {
@@ -151,9 +161,16 @@ export default function AiAssistantWorkspace({
         });
       } else if (message.type === "ai.assistant.state") {
         setWorking(message.state === "working");
+        if (message.state !== "working") {
+          setWorkingPhrase(0);
+        }
         setStatus(
           message.message ??
-            (message.state === "failed" ? "The answer did not complete." : "Ready"),
+            (message.state === "failed"
+              ? "The answer did not complete."
+              : message.state === "working"
+                ? ""
+                : "Ready"),
         );
       } else if (message.type === "ai.assistant.open.result") {
         if (message.operationId !== openOperationRef.current) {
@@ -164,6 +181,7 @@ export default function AiAssistantWorkspace({
         openedRef.current = message.succeeded;
         setOpened(message.succeeded);
         if (!message.succeeded) {
+          streamActiveRef.current = false;
           openAttemptedRef.current = false;
           setWorking(false);
         }
@@ -190,6 +208,7 @@ export default function AiAssistantWorkspace({
           setMessages([]);
         }
       } else if (message.type === "ai.assistant.closed") {
+        streamActiveRef.current = false;
         openOperationRef.current = null;
         askOperationRef.current = null;
         resetOperationRef.current = null;
@@ -210,6 +229,8 @@ export default function AiAssistantWorkspace({
     }
     const timer = window.setTimeout(() => {
       if (openOperationRef.current === pendingOperation) {
+        streamActiveRef.current = false;
+        setWorking(false);
         openOperationRef.current = null;
       }
       if (askOperationRef.current?.operationId === pendingOperation) {
@@ -228,6 +249,7 @@ export default function AiAssistantWorkspace({
     if (state === "paired" && capability.canUse) {
       return;
     }
+    streamActiveRef.current = false;
     openedRef.current = false;
     openOperationRef.current = null;
     askOperationRef.current = null;
@@ -235,6 +257,12 @@ export default function AiAssistantWorkspace({
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
+        setMessages([]);
+        setStatus(
+          state === "paired"
+            ? "The Assistant is unavailable on this PC."
+            : "Reconnect to the PC to use the Assistant.",
+        );
         setOpened(false);
         setWorking(false);
         setPendingOperation(null);
@@ -289,15 +317,20 @@ export default function AiAssistantWorkspace({
     }
     setPendingOperation(operationId);
     setStatus("Opening the Assistant…");
+    streamActiveRef.current = true;
     openAttemptedRef.current = true;
     openOperationRef.current = operationId;
-    if (send({ type: "ai.assistant.open", operationId, clientSignature: signature }) === false) {
+    if (
+      sendRef.current({ type: "ai.assistant.open", operationId, clientSignature: signature }) ===
+      false
+    ) {
+      streamActiveRef.current = false;
       openOperationRef.current = null;
       openAttemptedRef.current = false;
       setPendingOperation(null);
       setStatus("Could not open the Assistant. Reconnect and reopen the tool.");
     }
-  }, [activePc.hostIdentityPublicKey, capability.canUse, clientId, send, sign, state]);
+  }, [activePc.hostIdentityPublicKey, capability.canUse, clientId, sign, state]);
 
   useEffect(() => {
     const timer = window.setTimeout(open, 0);
@@ -361,6 +394,7 @@ export default function AiAssistantWorkspace({
       assistantResetTranscript(clientId, activePc.hostIdentityPublicKey, operationId),
     );
     if (!signature) {
+      setStatus("Scan the PC pairing QR again before starting a new conversation.");
       return;
     }
     setPendingOperation(operationId);
@@ -484,7 +518,7 @@ export default function AiAssistantWorkspace({
           disabled={!canInteract}
           onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter" && !event.shiftKey && !isCompositionKey(event.nativeEvent)) {
               event.preventDefault();
               submit();
             }
@@ -511,9 +545,14 @@ export default function AiAssistantWorkspace({
           <SendHorizontal aria-hidden="true" />
         </button>
       </form>
-      <p className={`ai-assistant-status ${speechError ? "error" : ""}`} aria-live="polite">
-        {speechError ?? (isListening ? "Listening…" : isStarting ? "Starting microphone…" : status)}
+      <p className="ai-assistant-status" aria-live="polite">
+        {isListening ? "Listening…" : isStarting ? "Starting microphone…" : status}
       </p>
+      {speechError && canInteract && (
+        <p className="ai-assistant-status error" role="alert">
+          {speechError}
+        </p>
+      )}
       {speechNotice && (
         <p className="ai-assistant-status" role="status">
           {speechNotice}

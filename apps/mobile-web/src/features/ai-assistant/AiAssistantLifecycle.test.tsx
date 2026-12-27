@@ -5,7 +5,7 @@ import type { ClientMessage } from "../../foundation/protocol/messages";
 import AiAssistantWorkspace from "./AiAssistantWorkspace";
 
 vi.mock("../../foundation/connection/pairingCredentials", () => ({
-  signClientPayload: () => "signature",
+  signClientPayload: vi.fn((): string | null => "signature"),
 }));
 const capability = {
   enabled: true,
@@ -249,4 +249,112 @@ it("opens a fresh session after reconnect instead of retaining a stale opened fl
   await waitFor(() =>
     expect(send.mock.calls.filter(([m]) => m.type === "ai.assistant.open")).toHaveLength(2),
   );
+});
+
+function answer(sequence: number) {
+  publishAiAssistantResult({
+    type: "ai.assistant.message",
+    sequence,
+    messageId: "reply-" + sequence,
+    sender: "assistant",
+    chunkIndex: 0,
+    finalChunk: true,
+    text: "Sample answer " + sequence,
+  });
+}
+function working() {
+  publishAiAssistantResult({ type: "ai.assistant.state", state: "working", message: null });
+}
+
+it("ignores a trailing stream after a closed attachment", async () => {
+  const { send } = setup();
+  accept((await open(send)).operationId);
+  act(() => {
+    publishAiAssistantResult({ type: "ai.assistant.closed", reason: "closed" });
+    publishAiAssistantResult({ type: "ai.assistant.snapshot.start" });
+    answer(1);
+    working();
+  });
+  expect(screen.queryByText("Sample answer 1")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText(/The Assistant connection closed/u)).toBeTruthy();
+});
+
+it("retains reconnect guidance after opening times out during a delayed snapshot", async () => {
+  vi.useFakeTimers();
+  setup();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => vi.advanceTimersByTimeAsync(30_001));
+  expect(screen.getByText(/did not confirm the Assistant/u)).toBeTruthy();
+  act(() => {
+    publishAiAssistantResult({ type: "ai.assistant.snapshot.start" });
+    answer(1);
+    publishAiAssistantResult({ type: "ai.assistant.state", state: "ready" });
+  });
+  expect(screen.getByText(/did not confirm the Assistant/u)).toBeTruthy();
+  expect(screen.queryByText("Sample answer 1")).toBeNull();
+});
+
+it("removes the previous conversation and ready status when access is withdrawn", async () => {
+  const { send, props, rerender } = setup();
+  accept((await open(send)).operationId);
+  act(() => answer(1));
+  expect(screen.getByText("Sample answer 1")).toBeTruthy();
+  rerender(<AiAssistantWorkspace {...props} capability={{ ...capability, canUse: false }} />);
+  await screen.findByText(/unavailable/iu);
+  expect(screen.queryByText("Sample answer 1")).toBeNull();
+  expect(screen.queryByText("Ready")).toBeNull();
+});
+
+it("never labels a working answer as Ready", async () => {
+  const { send } = setup();
+  accept((await open(send)).operationId);
+  act(working);
+  expect(screen.queryByText("Ready")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("Working");
+});
+
+it("starts each new turn with the initial progress phrase", async () => {
+  const { send } = setup();
+  accept((await open(send)).operationId);
+  vi.useFakeTimers();
+  act(working);
+  act(() => {
+    vi.advanceTimersByTime(2400);
+  });
+  act(() => publishAiAssistantResult({ type: "ai.assistant.state", state: "ready" }));
+  act(working);
+  expect(screen.getByRole("status").textContent).toContain("Working");
+});
+
+it("gives repair guidance when a reset cannot be signed", async () => {
+  const { signClientPayload } = await import("../../foundation/connection/pairingCredentials");
+  const { send } = setup();
+  accept((await open(send)).operationId);
+  vi.mocked(signClientPayload).mockReturnValueOnce(null);
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(screen.getByText(/Scan the PC pairing QR again/u)).toBeTruthy();
+  expect(send.mock.calls.some(([m]) => m.type === "ai.assistant.reset")).toBe(false);
+});
+
+it("ignores Enter with the composition key code even when isComposing has just cleared", async () => {
+  const { send } = setup();
+  accept((await open(send)).operationId);
+  fireEvent.change(question(), { target: { value: "漢字" } });
+  fireEvent.keyDown(question(), { key: "Enter", keyCode: 229, isComposing: false });
+  expect(send.mock.calls.some(([m]) => m.type === "ai.assistant.ask")).toBe(false);
+  fireEvent.keyDown(question(), { key: "Enter", keyCode: 13 });
+  expect(send.mock.calls.filter(([m]) => m.type === "ai.assistant.ask")).toHaveLength(1);
+});
+
+it("does not undo a host close when the open callback changes", async () => {
+  const { send, props, rerender } = setup();
+  accept((await open(send)).operationId);
+  act(() => publishAiAssistantResult({ type: "ai.assistant.closed", reason: "closed" }));
+  vi.useFakeTimers();
+  const next = vi.fn<(m: ClientMessage) => void>();
+  rerender(<AiAssistantWorkspace {...props} send={next} />);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(next).not.toHaveBeenCalled();
+  expect(screen.getByText(/The Assistant connection closed/u)).toBeTruthy();
 });

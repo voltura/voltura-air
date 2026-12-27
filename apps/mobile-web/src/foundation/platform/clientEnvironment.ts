@@ -36,13 +36,13 @@ export function getDefaultDeviceName(): string {
 
 export function getDisplayMode(): "browser" | "installed" | "unknown" {
   if (
-    window.matchMedia("(display-mode: standalone)").matches ||
+    window.matchMedia?.("(display-mode: standalone)").matches ||
     window.navigator.standalone === true
   ) {
     return "installed";
   }
 
-  if (window.matchMedia("(display-mode: browser)").matches) {
+  if (window.matchMedia?.("(display-mode: browser)").matches) {
     return "browser";
   }
 

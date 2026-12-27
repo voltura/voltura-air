@@ -364,3 +364,78 @@ describe("keep-alive dictation", () => {
     expect(MockSpeechRecognition.instances).toHaveLength(1);
   });
 });
+
+it("keeps manual entry available when the browser blocks speech detection", () => {
+  const original = Object.getOwnPropertyDescriptor(window, "SpeechRecognition");
+  Object.defineProperty(window, "SpeechRecognition", {
+    configurable: true,
+    get() {
+      throw new DOMException("Unavailable", "SecurityError");
+    },
+  });
+  try {
+    render(<DictationHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(screen.getByTestId("dictation-draft")).toBeTruthy();
+  } finally {
+    if (original) {
+      Object.defineProperty(window, "SpeechRecognition", original);
+    } else {
+      Reflect.deleteProperty(window, "SpeechRecognition");
+    }
+  }
+});
+
+it("retains and reports refused automatic dictation instead of continuing silently", () => {
+  installMockSpeechRecognition();
+  const onText = vi.fn().mockReturnValue(false);
+  render(<DictationHarness onText={onText} />);
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  const native = MockSpeechRecognition.instances[0]!;
+  act(() => native.onresult?.({ resultIndex: 0, results: [final("first")] }));
+  expect(screen.getByTestId("dictation-draft").textContent).toBe("first ");
+  expect(screen.getByTestId("speech-error").textContent).toMatch(/could not send/iu);
+  expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+  expect(native.abort).not.toHaveBeenCalled();
+});
+
+it("recovers if native capture has ended and the service never ends", () => {
+  vi.useFakeTimers();
+  installMockSpeechRecognition();
+  const onText = vi.fn();
+  render(<DictationHarness onText={onText} />);
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  const native = MockSpeechRecognition.instances[0]!;
+  act(() => native.onaudioend?.());
+  act(() => native.onresult?.({ resultIndex: 0, results: [final("last")] }));
+  expect(onText).toHaveBeenCalledWith("last ");
+  act(() => {
+    vi.advanceTimersByTime(17_001);
+  });
+  expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+  expect(screen.getByTestId("speech-error").textContent).toMatch(/restart/iu);
+});
+
+it("can report a service failure even without display mode queries", () => {
+  installMockSpeechRecognition();
+  vi.stubGlobal("matchMedia", undefined);
+  render(<DictationHarness />);
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  act(() => MockSpeechRecognition.instances[0]?.onerror?.({ error: "network" }));
+  expect(screen.getByTestId("speech-error").textContent).toMatch(/restart/iu);
+});
+
+it("cancels the audio end deadline if audio starts again", () => {
+  vi.useFakeTimers();
+  installMockSpeechRecognition();
+  render(<DictationHarness />);
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  const native = MockSpeechRecognition.instances[0]!;
+  act(() => native.onaudioend?.());
+  act(() => native.onaudiostart?.());
+  act(() => {
+    vi.advanceTimersByTime(17_001);
+  });
+  expect(native.abort).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Listening" })).toBeTruthy();
+});

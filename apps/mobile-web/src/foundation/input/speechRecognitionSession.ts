@@ -73,6 +73,7 @@ export function getSpeechDiagnostics() {
 export function createSpeechSession(
   recognition: SpeechRecognition,
   onFinish: () => void,
+  onAudioStart?: () => void,
 ): SpeechSession {
   const id = ++nextSession;
   const startedAt = performance.now();
@@ -80,12 +81,14 @@ export function createSpeechSession(
   let recognitionStarted = false;
   let aborting = false;
   let endTimer: ReturnType<typeof setTimeout> | undefined;
+  let audioEndTimer: ReturnType<typeof setTimeout> | undefined;
   const finish = () => {
     if (finished) {
       return;
     }
     finished = true;
     clearTimeout(endTimer);
+    clearTimeout(audioEndTimer);
     recognition.onstart = recognition.onaudiostart = recognition.onaudioend = null;
     recognition.onspeechstart =
       recognition.onresult =
@@ -147,7 +150,23 @@ export function createSpeechSession(
     },
   };
   recognition.onstart = () => session.record("started");
-  recognition.onaudioend = () => session.record("audio-end");
+  recognition.onaudiostart = () => {
+    if (!finished && !aborting) {
+      clearTimeout(audioEndTimer);
+      session.record("audio-start");
+      onAudioStart?.();
+    }
+  };
+  recognition.onaudioend = () => {
+    if (finished || aborting) {
+      return;
+    }
+    session.record("audio-end");
+    // Final text can arrive after audio capture stops. Give it time to drain
+    // without retaining a silent recognizer indefinitely if end never arrives.
+    clearTimeout(audioEndTimer);
+    audioEndTimer = setTimeout(session.abort, 15000);
+  };
   recognition.onspeechstart = () => session.record("speech-start");
   recognition.onend = () => {
     session.record("end");

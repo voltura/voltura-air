@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  getSpeechRecognition,
   pauseSpeechDestination,
   resumeSpeechDestination,
   speechRestartGuidance,
@@ -7,7 +8,7 @@ import {
 } from "./keepAliveSpeechDictation";
 
 export function useSpeechDictation(
-  sendText: (text: string) => void,
+  sendText: (text: string) => boolean | void,
   enabled = true,
   sessionKey?: number,
   draft?: [string, React.Dispatch<React.SetStateAction<string>>],
@@ -24,7 +25,7 @@ export function useSpeechDictation(
   const enabledRef = useRef(enabled);
   const sessionKeyRef = useRef(sessionKey);
   const sendTextRef = useRef(sendText);
-  const canUseSpeech = Boolean(window.SpeechRecognition ?? window.webkitSpeechRecognition);
+  const canUseSpeech = Boolean(getSpeechRecognition());
 
   const [destination] = useState<SpeechDestination>(() => ({
     enabled: () => enabledRef.current && activeRef.current,
@@ -41,7 +42,7 @@ export function useSpeechDictation(
       setSpeechNotice(null);
       setProgress((value) => value + 1);
       setDictationText((current) => `${current}${text}`);
-      sendTextRef.current(text);
+      return sendTextRef.current(text);
     },
     error: (message) => {
       activeRef.current = false;

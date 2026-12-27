@@ -141,6 +141,7 @@ try {
         await page.goto(origin + "probe");
         await checkStorage(context, page, origin);
       }
+      await checkQrPhoto(await context.newPage(), origin);
       await checkAccent(await context.newPage(), origin);
       await checkCustomTrackpad(await context.newPage(), origin);
       await checkRemote(await context.newPage(), origin);
@@ -152,6 +153,44 @@ try {
   }
 } finally {
   await server.close();
+}
+
+async function checkQrPhoto(page, origin) {
+  await page.goto(origin + "probe");
+  const results = await page.evaluate(async () => {
+    const { decodeQrImage } = await import("/src/foundation/pairing/qrCode.ts");
+    // A version 1 QR matrix encoding a fixed offline test label, one integer per row.
+    const rows = [
+      2081407, 1071937, 1526365, 1530205, 1525341, 1072961, 2086271, 1792, 2063274, 2039025, 585486,
+      1577406, 222024, 5748, 2086786, 1065396, 1529152, 1531126, 1529156, 1073052, 2088786,
+    ];
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 232;
+    const context = canvas.getContext("2d");
+    const result = [];
+    for (const inverted of [false, true]) {
+      context.fillStyle = inverted ? "black" : "white";
+      context.fillRect(0, 0, 232, 232);
+      context.fillStyle = inverted ? "white" : "black";
+      rows.forEach((bits, y) => {
+        for (let x = 0; x < 21; x++) {
+          if (bits & (1 << (20 - x))) context.fillRect((x + 4) * 8, (y + 4) * 8, 8, 8);
+        }
+      });
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+      const decoded = await decodeQrImage(
+        new File([blob], "test.png", { type: "image/png" }),
+      ).catch(() => null);
+      result.push(decoded === "Air offline test");
+    }
+    return result;
+  });
+  assert.deepEqual(
+    results,
+    [true, true],
+    "Both normal and inverted QR photos must decode in the real worker",
+  );
+  await page.close();
 }
 
 async function checkAccent(page, origin) {

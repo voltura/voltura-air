@@ -7,6 +7,18 @@ const liveFrameIntervalMs = 250;
 const liveFrameMaximumDimension = 640;
 const cameraFrameTimeoutMs = 5000;
 
+function releaseCameraResource(release: () => void) {
+  try {
+    release();
+  } catch {
+    // A retired media resource must not prevent the remaining cleanup or photo handoff.
+  }
+}
+
+function stopCameraTracks(stream: MediaStream | null) {
+  stream?.getTracks().forEach((track) => releaseCameraResource(() => track.stop()));
+}
+
 interface PairingQrScannerDialogProps {
   attemptId: number | null;
   onAccept: (attemptId: number, scannedText: string) => boolean;
@@ -46,6 +58,8 @@ export function PairingQrScannerDialog({
     let timer = 0;
     let frameTimeout: number | undefined;
     let videoFrameRequest: number | undefined;
+    let useFrameCallbacks = true;
+    let useFrameMetrics = true;
     let frameGeneration = 0;
     let lastFrameProgress: number | undefined;
     let hasPresentedFrame = false;
@@ -68,18 +82,20 @@ export function PairingQrScannerDialog({
       videoTrack?.removeEventListener("ended", cameraEnded);
       videoTrack?.removeEventListener("mute", cameraMuted);
       videoTrack = null;
-      decoder?.dispose();
+      releaseCameraResource(() => decoder?.dispose());
       decoder = null;
-      stream?.getTracks().forEach((track) => {
-        track.stop();
-      });
+      stopCameraTracks(stream);
       stream = null;
-      if (preview) {
-        if (videoFrameRequest !== undefined) {
-          preview.cancelVideoFrameCallback(videoFrameRequest);
+      const video = preview;
+      preview = null;
+      if (video) {
+        const request = videoFrameRequest;
+        if (request !== undefined) {
+          releaseCameraResource(() => video.cancelVideoFrameCallback(request));
         }
-        preview.srcObject = null;
-        preview = null;
+        releaseCameraResource(() => {
+          video.srcObject = null;
+        });
       }
     };
     releaseAttemptRef.current = release;
@@ -103,16 +119,21 @@ export function PairingQrScannerDialog({
           return;
         }
         if (
+          useFrameCallbacks &&
           typeof video.requestVideoFrameCallback === "function" &&
           typeof video.cancelVideoFrameCallback === "function"
         ) {
-          videoFrameRequest = video.requestVideoFrameCallback(() => {
-            videoFrameRequest = undefined;
-            void decodeFrame(video, true);
-          });
-        } else {
-          void decodeFrame(video, false);
+          try {
+            videoFrameRequest = video.requestVideoFrameCallback(() => {
+              videoFrameRequest = undefined;
+              void decodeFrame(video, true);
+            });
+            return;
+          } catch {
+            useFrameCallbacks = false;
+          }
         }
+        void decodeFrame(video, false);
       }, delay);
     };
     const watchForFrame = () => {
@@ -144,14 +165,22 @@ export function PairingQrScannerDialog({
       }
       if (!presented) {
         // Older browsers lack frame callbacks. Prefer frame count over the playback clock.
-        const quality = video.getVideoPlaybackQuality?.();
-        const hasFrameCount = quality && quality.totalVideoFrames > 0;
-        const progress = hasFrameCount
-          ? quality.totalVideoFrames - quality.droppedVideoFrames
-          : video.currentTime;
+        let quality: VideoPlaybackQuality | undefined;
+        if (useFrameMetrics) {
+          try {
+            quality = video.getVideoPlaybackQuality?.();
+          } catch {
+            useFrameMetrics = false;
+          }
+        }
+        const displayedFrames =
+          quality && quality.totalVideoFrames > 0
+            ? quality.totalVideoFrames - quality.droppedVideoFrames
+            : undefined;
+        const progress = displayedFrames ?? video.currentTime;
         if (
           !Number.isFinite(progress) ||
-          (hasFrameCount && progress <= 0) ||
+          (displayedFrames !== undefined && displayedFrames <= 0) ||
           progress === lastFrameProgress
         ) {
           scheduleFrame(100);
@@ -258,9 +287,7 @@ export function PairingQrScannerDialog({
           return;
         }
         if (!active || finished) {
-          candidate.getTracks().forEach((track) => {
-            track.stop();
-          });
+          stopCameraTracks(candidate);
           return;
         }
 

@@ -62,6 +62,44 @@ describe("usePairingController", () => {
     vi.restoreAllMocks();
   });
 
+  it("clears canceled photo guidance together with its read state", async () => {
+    const options = createOptions(),
+      read = deferred<string>();
+    vi.mocked(decodePairingQrImage).mockReturnValueOnce(read.promise);
+    const { result } = renderHook(() => usePairingController(options));
+    let scan!: Promise<void>;
+    act(() => {
+      scan = result.current.onPairingQrSelected(qrSelection());
+    });
+    expect(result.current.isPairingQrReading).toBe(true);
+    act(() => {
+      result.current.cancelPairingScan();
+    });
+    await act(async () => {
+      read.resolve("");
+      await scan;
+    });
+    expect(result.current.isPairingQrReading).toBe(false);
+    expect(result.current.pairingScanFeedback).toBeNull();
+    expect(result.current.pairingStatusMessage).toBe(options.message);
+  });
+
+  it("does not revive a retired scan error when a connection retry repeats the same status", async () => {
+    vi.mocked(decodePairingQrImage).mockResolvedValueOnce("");
+    const options = createOptions();
+    const { result, rerender } = renderHook((value) => usePairingController(value), {
+      initialProps: options,
+    });
+    await act(async () => {
+      await result.current.onPairingQrSelected(qrSelection());
+    });
+    expect(result.current.pairingScanFeedback).toMatch(/Could not read/);
+    rerender({ ...options, message: "Attempting a new connection" });
+    expect(result.current.pairingScanFeedback).toBeNull();
+    rerender(options);
+    expect(result.current.pairingStatusMessage).toBe(options.message);
+  });
+
   it.each(["host", "pairing"] as const)(
     "does not replace a newer manual %s target with an older photo result",
     async (kind) => {

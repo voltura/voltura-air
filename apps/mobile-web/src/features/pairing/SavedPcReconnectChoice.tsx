@@ -4,12 +4,14 @@ export interface SavedPcReconnectOption {
 }
 
 interface SavedPcReconnectChoiceProps {
+  disabled?: boolean;
   onChange: (pcId: string) => void;
   options: SavedPcReconnectOption[];
   selectedPcId?: string | undefined;
 }
 
 export function SavedPcReconnectChoice({
+  disabled,
   onChange,
   options,
   selectedPcId,
@@ -23,6 +25,7 @@ export function SavedPcReconnectChoice({
       <span>Saved PC</span>
       <select
         className="text-input"
+        disabled={disabled}
         value={selectedPcId}
         onChange={(event) => {
           onChange(event.target.value);

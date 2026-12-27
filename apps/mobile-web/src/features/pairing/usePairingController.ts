@@ -47,11 +47,13 @@ export function usePairingController(options: PairingControllerOptions) {
   useLayoutEffect(() => {
     messageRef.current = message;
   }, [message]);
-  const currentScanMessage =
-    pairingFeedback.sourceMessage === message ? pairingFeedback.scanMessage : null;
+  if (pairingFeedback.sourceMessage !== message) {
+    setPairingFeedback({ sourceMessage: message, scanMessage: null });
+  }
+  const currentScanMessage = pairingFeedback.scanMessage;
   const pairingScanMessage = currentScanMessage ?? defaultScanMessage;
   const pairingStatusMessage = (currentScanMessage ?? message.trim()) || defaultScanMessage;
-  const setPairingScanMessage = (scanMessage: string) => {
+  const setPairingScanMessage = (scanMessage: string | null) => {
     setPairingFeedback({ sourceMessage: messageRef.current, scanMessage });
   };
   const pairingDeviceNamePlaceholder = getDefaultDeviceName();
@@ -74,6 +76,7 @@ export function usePairingController(options: PairingControllerOptions) {
     photoAbortRef.current = null;
     readingQrRef.current = false;
     setIsPairingQrReading(false);
+    setPairingScanMessage(null);
     setLivePairingScannerAttempt((current) => (current === false ? false : null));
     return scanGenerationRef.current;
   };

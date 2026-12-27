@@ -24,7 +24,9 @@ workerScope.onmessage = (event) => {
   let response: QrDecodeResponse;
   try {
     const code = jsQR(new Uint8ClampedArray(request.pixels), request.width, request.height, {
-      inversionAttempts: request.inversionAttempts,
+      // jsQR 1.4 skips allocating the inverted matrix in its "onlyInvert" path.
+      // Keep Air's single fallback request and ask jsQR to build that matrix.
+      inversionAttempts: request.inversionAttempts === "onlyInvert" ? "invertFirst" : "dontInvert",
     });
     response = { id: request.id, ...(code?.data ? { data: code.data } : {}) };
   } catch {

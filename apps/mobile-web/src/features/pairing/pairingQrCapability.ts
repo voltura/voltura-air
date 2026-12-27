@@ -1,8 +1,16 @@
 export function canUseLivePairingQrScanner(
   protocol = window.location.protocol,
-  mediaDevices = navigator.mediaDevices,
+  mediaDevices?: MediaDevices,
 ): boolean {
-  return protocol === "https:" && typeof mediaDevices?.getUserMedia === "function";
+  try {
+    return (
+      protocol === "https:" &&
+      typeof (mediaDevices ?? navigator.mediaDevices)?.getUserMedia === "function"
+    );
+  } catch {
+    // A restricted browser can deny access even to the capability getter.
+    return false;
+  }
 }
 
 export async function decodePairingQrImage(file: File, signal?: AbortSignal): Promise<string> {

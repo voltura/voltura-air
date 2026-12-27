@@ -67,6 +67,7 @@ export function PairingGate({
   if (manualReconnectProgress !== undefined && activePc) {
     return (
       <PairingStatus
+        key={`progress-${activePc.id}`}
         activePcUnavailable
         blocksAppInteraction
         connectionProgress={manualReconnectProgress}
@@ -82,6 +83,7 @@ export function PairingGate({
     const canReconnectSavedPc = !pendingPairing && selectedReconnectPc !== null;
     return (
       <PairingStatus
+        key={pendingPairing ? "confirmation" : "connect"}
         blocksAppInteraction
         diagnostics={diagnostics}
         deviceName={pendingPairing ? pairingDeviceName : undefined}
@@ -143,6 +145,7 @@ export function PairingGate({
 
   return (
     <PairingStatus
+      key={`unavailable-${activePc?.id ?? ""}`}
       activePcUnavailable
       blocksAppInteraction
       diagnostics={diagnostics}

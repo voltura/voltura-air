@@ -371,6 +371,7 @@ export function PairingStatus({
 
           {hasSavedPcChoice && onSavedPcChange && (
             <SavedPcReconnectChoice
+              disabled={isReadingQr}
               onChange={onSavedPcChange}
               options={savedPcOptions}
               selectedPcId={selectedSavedPcId}

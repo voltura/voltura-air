@@ -70,6 +70,87 @@ describe("PairingQrScannerDialog", () => {
     expect(canUseLivePairingQrScanner("https:")).toBe(false);
   });
 
+  it("supports photo mode with a restricted camera capability getter", () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      get() {
+        throw new DOMException("Unavailable", "SecurityError");
+      },
+    });
+    expect(canUseLivePairingQrScanner("https:")).toBe(false);
+    expect(canUseLivePairingQrScanner("http:")).toBe(false);
+  });
+
+  function preview() {
+    vi.useFakeTimers();
+    const camera = fakeStream();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: () => Promise.resolve(camera.stream) },
+    });
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const accept = vi.fn(() => true),
+      fallback = vi.fn(),
+      dispose = vi.fn(),
+      decode = vi.fn().mockResolvedValue("offline");
+    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose });
+    render(<PairingQrScannerDialog attemptId={27} onAccept={accept} onFallback={fallback} />);
+    const video = screen.getByLabelText<HTMLVideoElement>("Camera view for pairing QR code");
+    return { camera, video, accept, fallback, dispose, decode };
+  }
+
+  it.each(["callback registration", "frame metrics"])(
+    "continues on the playback clock after %s fails",
+    async (mode) => {
+      const { video, camera, accept } = preview();
+      const unavailable = () => {
+        throw new DOMException("Unsupported", "NotSupportedError");
+      };
+      if (mode === "callback registration") {
+        video.requestVideoFrameCallback = unavailable;
+        video.cancelVideoFrameCallback = vi.fn();
+      } else {
+        Object.defineProperty(video, "requestVideoFrameCallback", { value: undefined });
+        video.getVideoPlaybackQuality = unavailable;
+      }
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(accept).toHaveBeenCalledOnce();
+      expect(camera.track.stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["dispose", "stop", "callback"])(
+    "finishes scanner cleanup and photo handoff after a failed %s",
+    async (mode) => {
+      const { camera, video, fallback, dispose } = preview();
+      const fail = () => {
+        throw new DOMException("Already gone", "InvalidStateError");
+      };
+      const stop = vi.fn();
+      video.requestVideoFrameCallback = () => 12;
+      video.cancelVideoFrameCallback = mode === "callback" ? fail : vi.fn();
+      if (mode === "stop") {
+        const first = { stop: fail } as unknown as MediaStreamTrack;
+        camera.stream.getTracks = () => [first, camera.track];
+      }
+      if (mode === "dispose") {
+        dispose.mockImplementation(fail);
+      }
+      camera.track.stop = stop;
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      fireEvent.click(screen.getByRole("button", { name: "Take photo instead" }));
+      expect(stop).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(video.srcObject).toBeNull();
+      expect(fallback).toHaveBeenCalledWith(27, expect.any(String), true);
+    },
+  );
+
   it("does not request the camera when opened while the document is already hidden", async () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const getUserMedia = vi.fn();

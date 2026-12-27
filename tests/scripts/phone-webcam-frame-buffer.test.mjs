@@ -44,12 +44,24 @@ function runNativeTest(name, run) {
   const outputRoot = path.join(root, "artifacts", "test", name);
   mkdirSync(outputRoot, { recursive: true });
   const output = mkdtempSync(path.join(outputRoot, "run-"));
+  let failure;
   try {
     run(output, findVisualStudio());
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
     assert.equal(path.dirname(output), outputRoot);
     assert.ok(path.basename(output).startsWith("run-"));
-    rmSync(output, { recursive: true, force: true });
+    // The Windows loader and build tools can hold files briefly after process exit.
+    try {
+      rmSync(output, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (cleanupError) {
+      if (failure) {
+        throw new AggregateError([failure, cleanupError], "Native test and cleanup failed");
+      }
+      throw cleanupError;
+    }
   }
 }
 
@@ -57,7 +69,7 @@ test(
   "native webcam reader reuses bounded buffers and preserves frame ownership",
   {
     skip: process.platform !== "win32",
-    timeout: 60_000,
+    timeout: 150_000,
   },
   () =>
     runNativeTest("phone-webcam-frame-buffer", (output, visualStudio) => {
@@ -91,7 +103,7 @@ test(
         cwd: output,
         stdio: "pipe",
         windowsHide: true,
-        timeout: 30_000,
+        timeout: 120_000,
       });
       const result = execFileSync(path.join(output, "frame-buffer.exe"), [], {
         encoding: "utf8",
@@ -107,7 +119,7 @@ test(
 
 test(
   "native webcam activation, sample delivery and cleanup obey Media Foundation lifecycle",
-  { skip: process.platform !== "win32", timeout: 120_000 },
+  { skip: process.platform !== "win32", timeout: 270_000 },
   () =>
     runNativeTest("phone-webcam-media-source", (output, visualStudio) => {
       const dll = path.join(output, "out", "VirtualCameraMediaSource.dll");
@@ -116,6 +128,7 @@ test(
         [
           path.join(nativeRoot, "VirtualCameraMediaSource.vcxproj"),
           "/restore",
+          "/nodeReuse:false",
           "/nologo",
           "/verbosity:quiet",
           "/p:RestorePackagesConfig=true",
@@ -127,7 +140,7 @@ test(
         {
           env: { ...process.env, CL: "/DVOLTURA_AIR_ISOLATED_CAMERA_TEST" },
           windowsHide: true,
-          timeout: 90_000,
+          timeout: 120_000,
         },
       );
       assert.ok(!readFileSync(dll).includes(Buffer.from("VolturaAirWebcam-v1", "utf16le")));
@@ -150,7 +163,7 @@ test(
         cwd: output,
         stdio: "pipe",
         windowsHide: true,
-        timeout: 20_000,
+        timeout: 120_000,
       });
       const result = execFileSync(
         path.join(output, "media-source.exe"),

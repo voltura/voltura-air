@@ -95,6 +95,7 @@ describe("standalone WebSocket lifecycle", () => {
   it.each([
     [undefined, 900],
     ["terminal", 3600],
+    ["file-transfer", 3600],
   ] as const)(
     "reports the exact coturn username expiry for purpose %s",
     async (purpose, lifetime) => {
@@ -125,6 +126,22 @@ describe("standalone WebSocket lifecycle", () => {
       const validUntil = (Math.floor(Number(timestamp) / 1000) + lifetime) * 1000;
       expect(body.iceServers[0].username).toBe(`${validUntil / 1000}:${routeId}`);
       expect(new Date(body.expiresAt).getTime()).toBe(validUntil);
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        "raw",
+        encoder.encode(process.env.TURN_SHARED_SECRET),
+        { name: "HMAC", hash: "SHA-1" },
+        false,
+        ["verify"],
+      );
+      expect(
+        await crypto.subtle.verify(
+          "HMAC",
+          key,
+          Buffer.from(body.iceServers[0].credential, "base64"),
+          encoder.encode(`${validUntil / 1000}:${routeId}`),
+        ),
+      ).toBe(true);
       expect(body.iceServers[0].urls).toEqual(["turns:turn.example.invalid:443?transport=tcp"]);
     },
   );

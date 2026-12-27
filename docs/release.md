@@ -81,12 +81,12 @@ release, run the equivalent entry point in `voltura-air-service` to additionally
 configure and check production access and the existing update signing key.
 See [machine setup](setup.md#windows-machine-setup).
 
-- Windows, Node.js 26 LTS (26.13.1 or newer within 26.x), npm 12.2.3 or a newer
+- Windows, Node.js 26 LTS (26.15.1 or newer within 26.x), npm 12.2.3 or a newer
   12.2 patch, .NET SDK 10.0.405, PowerShell 7.6.9 LTS or a newer 7.6 patch, Git,
   and NSIS 3.13 or newer.
 - Visual Studio 2026 18.9 or newer with the Desktop development with C++ workload,
   v143 toolset, Windows SDK 10.0.26100.0, and bundled CMake.
-- PHP 8.5.12 or newer on the 8.5 line for the public-site validation gate.
+- PHP 8.5.13 or newer on the 8.5 line for the public-site validation gate.
 - Authenticated GitHub CLI with write access to `voltura/voltura-air`.
 - Clean `main`, no merge/rebase, and no divergence from `origin/main`.
 - No workflow YAML under `.github/workflows`.
@@ -100,8 +100,12 @@ change the single-file linker's resolved version. Keep the Node and npm policy
 aligned with both repositories' manifests and with the digest-pinned Relay image.
 
 The root `package-lock.json` owns the npm workspace graph. Keep its lifecycle
-script approvals in `package.json` scoped to the installed versions. NuGet
-versions are managed in `Directory.Packages.props`. Refresh affected project
+script approvals in `package.json` scoped to the installed versions. The root,
+mobile and Relay builds use TypeScript 7. The private `scripts/lint` workspace
+isolates the TypeScript 6 API required by the React Web API lint plugin. Verify
+dependency changes with `npm ci --strict-peer-deps` and `npm ls --all`.
+
+NuGet versions are managed in `Directory.Packages.props`. Refresh affected project
 locks, including both Windows publish variants if their graph changes, and
 verify the locked restores. Update [Third-party notices](../THIRD-PARTY-NOTICES.md)
 for changed shipped dependencies and run `npm run third-party:generate` to refresh

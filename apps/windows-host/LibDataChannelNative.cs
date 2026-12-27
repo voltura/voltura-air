@@ -81,6 +81,9 @@ internal static partial class LibDataChannelNative
         internal nint ProxyServer;
         internal nint BindAddress;
         internal CertificateType CertificateType;
+        internal nint CertificatePemFile;
+        internal nint KeyPemFile;
+        internal nint KeyPemPass;
         internal TransportPolicy IceTransportPolicy;
         internal byte EnableIceTcp;
         internal byte EnableIceUdpMux;
@@ -90,6 +93,7 @@ internal static partial class LibDataChannelNative
         internal ushort PortRangeEnd;
         internal int Mtu;
         internal int MaxMessageSize;
+        internal byte DisableFingerprintVerification;
     }
 
     [StructLayout(LayoutKind.Sequential)]

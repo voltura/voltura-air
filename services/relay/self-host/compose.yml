@@ -25,7 +25,7 @@ services:
       retries: 3
 
   coturn:
-    image: coturn/coturn:4.15.0-r0@sha256:0feee4fc1f45c7c053c8fee3e1ab941b1a1b9a0429bc01e18126735410770bfd
+    image: coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     restart: unless-stopped
     depends_on:
       relay:
@@ -45,7 +45,7 @@ services:
       - --pkey=/certs/privkey.pem
       - --no-cli
       - --no-multicast-peers
-      - --no-loopback-peers
+      # coturn denies loopback peers by default.
     volumes:
       - "${CERTIFICATE_PATH}:/certs/fullchain.pem:ro"
       - "${CERTIFICATE_KEY_PATH}:/certs/privkey.pem:ro"
@@ -54,7 +54,7 @@ services:
       - "49160-49200:49160-49200/udp"
 
   edge:
-    image: nginx:1.30.4-alpine@sha256:97d490c12ba55b4946b01546d1c3ed324e8d41ab1c9fcb2a616aa470620e5b46
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     restart: unless-stopped
     depends_on:
       relay:
@@ -73,7 +73,7 @@ services:
       - "443:443/tcp"
 
   duckdns:
-    image: lscr.io/linuxserver/duckdns:af6dcae5-ls86@sha256:ac65c0d1d2cdfd380ab7b450d97b8c80b2a30f2e086bd79b4cce2fc7190d33a6
+    image: lscr.io/linuxserver/duckdns:5347c8b7-ls103@sha256:9d0559727f19721dbb851ff69a7566bf9f61202ba961d2dc5a52833730bef786
     restart: unless-stopped
     environment:
       SUBDOMAINS: "${DUCKDNS_SUBDOMAINS}"

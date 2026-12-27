@@ -7,7 +7,7 @@ with Voltura Air or Voltura AB. Each component is provided under its own
 license and warranty disclaimer.
 
 ------------------------------------------------------------------------
-@noble/curves 2.5.1
+@noble/curves 2.5.2
 License: MIT
 Source: https://github.com/paulmillr/noble-curves
 ------------------------------------------------------------------------
@@ -91,7 +91,7 @@ MIT License
     SOFTWARE
 
 ------------------------------------------------------------------------
-@types/estree 1.0.9
+@types/estree 1.0.11
 License: MIT
 Source: https://github.com/DefinitelyTyped/DefinitelyTyped
 ------------------------------------------------------------------------
@@ -315,7 +315,7 @@ MIT License
     SOFTWARE
 
 ------------------------------------------------------------------------
-@ungap/structured-clone 1.4.0
+@ungap/structured-clone 1.4.1
 License: ISC
 Source: https://github.com/ungap/structured-clone
 ------------------------------------------------------------------------
@@ -594,7 +594,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-csstype 3.2.3
+csstype 3.2.4
 License: MIT
 Source: https://github.com/frenic/csstype
 ------------------------------------------------------------------------
@@ -790,7 +790,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-hast-util-to-jsx-runtime 2.3.6
+hast-util-to-jsx-runtime 2.3.7
 License: MIT
 Source: https://github.com/syntax-tree/hast-util-to-jsx-runtime
 ------------------------------------------------------------------------
@@ -876,7 +876,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------------------
-inline-style-parser 0.2.7
+inline-style-parser 0.2.11
 License: MIT
 Source: https://github.com/remarkablemark/inline-style-parser
 ------------------------------------------------------------------------
@@ -1261,7 +1261,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-lucide-react 1.94.0
+lucide-react 1.96.0
 License: ISC
 Source: https://github.com/lucide-icons/lucide
 ------------------------------------------------------------------------
@@ -1369,14 +1369,14 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-mdast-util-mdx-jsx 3.2.0
+mdast-util-mdx-jsx 3.2.2
 License: MIT
 Source: https://github.com/syntax-tree/mdast-util-mdx-jsx
 ------------------------------------------------------------------------
 
 (The MIT License)
 
-Copyright (c) 2020 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -1457,14 +1457,14 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-mdast-util-to-hast 13.2.1
+mdast-util-to-hast 13.2.2
 License: MIT
 Source: https://github.com/syntax-tree/mdast-util-to-hast
 ------------------------------------------------------------------------
 
 (The MIT License)
 
-Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -1486,7 +1486,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-mdast-util-to-markdown 2.2.0
+mdast-util-to-markdown 2.2.6
 License: MIT
 Source: https://github.com/syntax-tree/mdast-util-to-markdown
 ------------------------------------------------------------------------
@@ -2466,14 +2466,14 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-stringify-entities 4.0.4
+stringify-entities 4.0.5
 License: MIT
 Source: https://github.com/wooorm/stringify-entities
 ------------------------------------------------------------------------
 
 (The MIT License)
 
-Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
+Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2495,36 +2495,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-style-to-js 1.1.21
-License: MIT
-Source: https://github.com/remarkablemark/style-to-js
-------------------------------------------------------------------------
-
-The MIT License (MIT)
-
-Copyright (c) 2020 Menglin "Mark" Xu <mark@remarkablemark.org>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-------------------------------------------------------------------------
-style-to-object 1.0.14
+style-to-object 2.0.4
 License: MIT
 Source: https://github.com/remarkablemark/style-to-object
 ------------------------------------------------------------------------
@@ -2725,14 +2696,14 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-unist-util-visit 5.1.0
+unist-util-visit 5.2.0
 License: MIT
 Source: https://github.com/syntax-tree/unist-util-visit
 ------------------------------------------------------------------------
 
 (The MIT License)
 
-Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2754,14 +2725,14 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
-unist-util-visit-parents 6.0.2
+unist-util-visit-parents 6.1.0
 License: MIT
 Source: https://github.com/syntax-tree/unist-util-visit-parents
 ------------------------------------------------------------------------
 
 (The MIT License)
 
-Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -2811,7 +2782,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------------------
-vfile-message 4.0.3
+vfile-message 4.0.4
 License: MIT
 Source: https://github.com/vfile/vfile-message
 ------------------------------------------------------------------------

@@ -5,7 +5,8 @@
   "license": "MIT",
   "workspaces": [
     "apps/mobile-web",
-    "services/relay"
+    "services/relay",
+    "scripts/lint"
   ],
   "scripts": {
     "actions:restore": "node scripts/restore-github-actions.mjs",
@@ -96,16 +97,19 @@
     "typescript": "7.1.2"
   },
   "overrides": {
+    "eslint-plugin-react-web-api": {
+      "typescript": "6.0.3"
+    },
     "minimatch": "11.0.10",
     "sharp": "0.35.6"
   },
   "engines": {
-    "node": ">=26.13.1 <27",
+    "node": ">=26.15.1 <27",
     "npm": ">=12.2.3 <12.3"
   },
   "packageManager": "npm@12.2.3",
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "workerd@1.20261216.1": true
+    "workerd@1.20261217.1": true
   }
 }

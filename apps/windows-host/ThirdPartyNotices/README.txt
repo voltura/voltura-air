@@ -12,17 +12,17 @@ behalf of any third-party contributor.
 NATIVE WEBRTC SOURCE AVAILABILITY
 ---------------------------------
 
-The adjacent datachannel.dll was built by Voltura from libdatachannel v0.24.5.
+The adjacent datachannel.dll was built by Voltura from libdatachannel v0.25.0.
 Its SHA-256 is:
 
-  c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638
+  2bb06a68f7e29d48d88a367b6df381b719c844a9ed833ac42ebeb1b76cd69e16
 
 The corresponding MPL 2.0 source, including pinned submodules, is available at:
 
-  https://github.com/paullouisageneau/libdatachannel/tree/v0.24.5
+  https://github.com/paullouisageneau/libdatachannel/tree/v0.25.0
 
-The modified ICE URL parser source is included in libdatachannel/configuration.cpp.txt.
-See libdatachannel/SOURCE.txt for the exact upstream change. The complete
+The upstream ICE URL parser is included in libdatachannel/configuration.cpp.txt.
+See libdatachannel/SOURCE.txt for exact revisions and build details. The complete
 MPL 2.0 license texts for libdatachannel and libjuice, plus the licenses for
 libsrtp, OpenSSL, usrsctp, plog, and nlohmann JSON, are in the libdatachannel
 subdirectory beside this file.

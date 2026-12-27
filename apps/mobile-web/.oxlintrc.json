@@ -341,7 +341,7 @@
       },
       "plugins": ["typescript", "import", "react", "jsx-a11y"],
       "jsPlugins": [
-        "eslint-plugin-react-web-api",
+        "../../scripts/lint/eslint-plugin-react-web-api.mjs",
         "./eslint-rules/eslint-plugin-voltura-architecture.mjs"
       ],
       "env": {

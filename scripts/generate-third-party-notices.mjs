@@ -8,7 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const outputPath = path.join(repoRoot, "apps", "mobile-web", "public", "third-party-notices.txt");
 const checkOnly = process.argv.includes("--check");
 const nativeHashes = {
-  "datachannel.dll": "c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638",
+  "datachannel.dll": "2bb06a68f7e29d48d88a367b6df381b719c844a9ed833ac42ebeb1b76cd69e16",
   "opus.dll": "ba03dbb9dabeb5e944f56b260634e3bd9904c091da1243251b6d8cb8e70059da",
 };
 
@@ -155,10 +155,10 @@ async function verifyMaintainedInventory() {
   );
   const centralPackages = await readFile(path.join(repoRoot, "Directory.Packages.props"), "utf8");
   const requiredInventoryText = [
-    "libdatachannel 0.24.5",
+    "libdatachannel 0.25.0",
     "libopus 1.6.1",
-    "OpenSSL 3.6.3",
-    "Microsoft WebView2 SDK | 1.0.4402.50",
+    "OpenSSL 3.5.10",
+    "Microsoft WebView2 SDK | 1.0.4443.33",
     "Markdig | 1.8.0",
     "QRCoder | 1.10.0",
     "Vortice.Windows | 3.9.0",
@@ -175,7 +175,7 @@ async function verifyMaintainedInventory() {
   }
 
   const directHostPackages = [
-    ["Microsoft.Web.WebView2", "1.0.4402.50"],
+    ["Microsoft.Web.WebView2", "1.0.4443.33"],
     ["Markdig", "1.8.0"],
     ["QRCoder", "1.10.0"],
     ["Vortice.Direct3D11", "3.9.0"],

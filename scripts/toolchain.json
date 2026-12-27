@@ -2,7 +2,7 @@
   "schema": 1,
   "tools": {
     "node": {
-      "minimum": "26.13.1",
+      "minimum": "26.15.1",
       "policy": "major-line",
       "package": "OpenJS.NodeJS.LTS",
       "command": "node.exe",
@@ -25,7 +25,7 @@
       "arguments": ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"]
     },
     "php": {
-      "minimum": "8.5.12",
+      "minimum": "8.5.13",
       "policy": "patch-line",
       "package": "PHP.PHP.8.5",
       "command": "php.exe",
@@ -66,7 +66,7 @@
       "arguments": ["--version"]
     }
   },
-  "relayNodeImageDigest": "sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5",
+  "relayNodeImageDigest": "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
   "visualStudio": {
     "range": "[18.9,19.0)",
     "components": [

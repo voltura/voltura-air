@@ -1,0 +1,8 @@
+{
+  "name": "@voltura-air/lint-plugins",
+  "version": "0.0.0",
+  "private": true,
+  "devDependencies": {
+    "eslint-plugin-react-web-api": "5.30.10"
+  }
+}

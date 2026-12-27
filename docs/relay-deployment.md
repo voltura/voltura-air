@@ -111,7 +111,7 @@ Run `wsl --shutdown`, reopen Ubuntu, then install Docker Engine and the Docker
 Compose plugin from Docker's Ubuntu instructions. Confirm with
 `docker compose version`.
 
-The checked-in composition uses Node 26.13.1 LTS, nginx 1.30.4, and coturn 4.15.0.
+The checked-in composition uses Node 26.15.1 LTS, nginx 1.30.9, and coturn 4.19.2.
 The Relay image installs only the standalone workspace's locked runtime
 dependencies, including `tsx` for its TypeScript entry point.
 Treat those image versions and resolved deployment digests as part of the
@@ -137,7 +137,7 @@ cd /mnt/c/Users/<windows-name>/source/repos/voltura-air/services/relay/self-host
 cp .env.example .env
 chmod 600 .env
 nano .env
-docker compose config
+docker compose config --quiet
 docker compose up -d --build
 docker compose ps
 ```
@@ -147,6 +147,12 @@ DuckDNS token, the certificate paths, and a new random TURN shared secret of at
 least 32 characters. Startup rejects private, reserved, or malformed TURN
 addresses. If the WAN address changes, update it and restart `relay` and
 `coturn`. Never reuse a Cloudflare or website password.
+
+The standalone Relay uses [coturn's shared-secret TURN REST format](https://github.com/coturn/coturn/wiki/turnserver).
+It signs a public expiry and route ID with HMAC-SHA1 for coturn compatibility.
+Credentials last 15 minutes for screen viewing and one hour for file transfers
+and Terminal. The shared secret stays on the server. Keep coturn's default
+restriction on loopback peers.
 
 ### 5. Forward only the required ports
 

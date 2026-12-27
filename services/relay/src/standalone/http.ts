@@ -78,11 +78,10 @@ export function createStandaloneRequestListener(
       (purpose === "file-transfer" || purpose === "terminal" ? 60 : 15) * 60;
     const expirySeconds = Math.floor(now / 1000) + credentialTtlSeconds;
     const expiresAt = new Date(expirySeconds * 1000);
-    const username = `${expirySeconds}:${routeId}`;
-    // Coturn's shared-secret TURN REST credentials require this exact HMAC-SHA1 derivation.
-    // This is protocol interoperability, not a general-purpose hash or signature choice.
-    // codeql[js/weak-cryptographic-algorithm]
-    const credential = createHmac("sha1", turnSharedSecret).update(username).digest("base64");
+    // The coturn TURN REST identity contains a public expiry and route tag.
+    // coturn/src/apps/relay/userdb.c requires Base64(HMAC-SHA1(secret, identity)).
+    const turnIdentity = `${expirySeconds}:${routeId}`;
+    const credential = createHmac("sha1", turnSharedSecret).update(turnIdentity).digest("base64");
     json(response, 200, {
       allowed: true,
       forcedQuality: null,
@@ -91,7 +90,7 @@ export function createStandaloneRequestListener(
       usageWarningBytes: null,
       usageCutoffBytes: null,
       expiresAt: expiresAt.toISOString(),
-      iceServers: [{ urls: turnUrls, username, credential }],
+      iceServers: [{ urls: turnUrls, username: turnIdentity, credential }],
     });
   }
 

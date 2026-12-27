@@ -241,8 +241,8 @@ test("Direct links offer the corresponding video segment and community library",
     diagnostics: 46,
   })) {
     const { document } = loadExplorer(t, "?feature=" + id);
-    const links = [...document.querySelectorAll(".guide-actions a")].map((a) => a.href);
-    assert.ok(links.includes("https://youtu.be/J4OQqpruCrg?t=" + seconds), id);
-    assert.equal(links.includes("https://voltura.se/air/screens/"), id === "custom");
+    const links = new Set([...document.querySelectorAll(".guide-actions a")].map((a) => a.href));
+    assert.ok(links.has("https://youtu.be/J4OQqpruCrg?t=" + seconds), id);
+    assert.equal(links.has("https://voltura.se/air/screens/"), id === "custom");
   }
 });

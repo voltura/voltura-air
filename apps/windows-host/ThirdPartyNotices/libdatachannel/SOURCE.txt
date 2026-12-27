@@ -6,40 +6,38 @@ Distributed binary
 
 File: datachannel.dll
 Target: Windows x64
-SHA-256: c339eba52026b37bd225a53cc7652d0e3706f40d0a801a2d023875a5bfeaf638
+SHA-256: 2bb06a68f7e29d48d88a367b6df381b719c844a9ed833ac42ebeb1b76cd69e16
 
 MPL-covered source
 ------------------
 
-libdatachannel version: 0.24.5
-libdatachannel commit: 443f6934d9007eb7076ab7825ba330f355fcbead
-Source: https://github.com/paullouisageneau/libdatachannel/tree/v0.24.5
+libdatachannel version: 0.25.0
+libdatachannel commit: af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc
+Source: https://github.com/paullouisageneau/libdatachannel/tree/v0.25.0
 License: Mozilla Public License 2.0
 
 Pinned upstream submodules at that tag:
 
-  libjuice:     3c40a3545b6b1b62c7adee7f8f2bd58aa290afd6
-  libsrtp:      24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5
+  libjuice:     9924b454794e00237192c799b7d07d9c7b00af2e
+  libsrtp:      d33b8ffb1491a0b4b58a206889f09800cf7310ab
   plog:         94899e0b926ac1b0f4750bfbd495167b4a6ae9ef
-  usrsctp:      fec583d54493f879d2ae44a743423bf8a04371ab
+  usrsctp:      6a768c4618ca2442cfda21064075f84ff94c1863
   nlohmann JSON: 55f93686c01528224f448c19128836e7df245f72
 
-libjuice is also licensed under the Mozilla Public License 2.0. The only source
-change is the src/configuration.cpp fix from upstream commit
-8331679631c0c48a064805e397f7f68b611eebae. It uses the default regex grammar
-for ICE URLs so long TURN credentials do not exhaust MSVC's match budget.
-The full modified file is included as configuration.cpp.txt under MPL 2.0.
+libjuice is also licensed under the Mozilla Public License 2.0. All upstream
+source is unmodified. The bundled configuration.cpp.txt contains the ICE
+URL parser from this release, including its support for long TURN credentials.
 The tracked rebuild recipe is scripts/build-libdatachannel.ps1.
 
 Build evidence
 --------------
 
-The binary was built by Voltura with Visual Studio 2026 18.12/CMake as a shared
+The binary was built by Voltura with Visual Studio 2026 18.13/CMake as a shared
 libdatachannel DLL with statically linked dependencies and static MSVC runtime.
 WebSocket, examples, and upstream tests were disabled; media remained enabled.
-OpenSSL 3.6.3 port revision 0 was built by vcpkg for x64-windows-static from
-baseline dc597a1a553bf65d2883ac61efa5a42db41cdd51. Embedded source paths
-identify the libdatachannel and bundled libjuice/usrsctp trees.
+OpenSSL 3.5.10 port revision 0 was built by vcpkg for x64-windows-static from
+baseline d7d5eee2611cd25a114e65ac4d148738f206be81. MSVC x64 layouts and DLL exports
+match the host's LibDataChannelNative bindings.
 
 Replacement binaries must not be accepted without running the tracked recipe,
 reviewing the resulting dependency/ABI surface, exercising Screen viewing, and

@@ -66,9 +66,9 @@ const source = readFileSync(
   new URL("../apps/windows-host/ThirdPartyNotices/libdatachannel/SOURCE.txt", import.meta.url),
   "utf8",
 );
-if (!source.includes("OpenSSL 3.6.3") || !source.includes("libdatachannel version: 0.24.5")) {
+if (!source.includes("OpenSSL 3.5.10") || !source.includes("libdatachannel version: 0.25.0")) {
   console.error(
-    "Native dependency provenance must identify libdatachannel 0.24.5 and OpenSSL 3.6.3.",
+    "Native dependency provenance must identify libdatachannel 0.25.0 and OpenSSL 3.5.10.",
   );
   process.exit(1);
 }
@@ -78,15 +78,18 @@ const composition = readFileSync(
   "utf8",
 );
 const requiredImages = [
-  "coturn/coturn:4.15.0-r0@sha256:0feee4fc1f45c7c053c8fee3e1ab941b1a1b9a0429bc01e18126735410770bfd",
-  "nginx:1.30.4-alpine@sha256:97d490c12ba55b4946b01546d1c3ed324e8d41ab1c9fcb2a616aa470620e5b46",
-  "lscr.io/linuxserver/duckdns:af6dcae5-ls86@sha256:ac65c0d1d2cdfd380ab7b450d97b8c80b2a30f2e086bd79b4cce2fc7190d33a6",
+  "coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f",
+  "nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce",
+  "lscr.io/linuxserver/duckdns:5347c8b7-ls103@sha256:9d0559727f19721dbb851ff69a7566bf9f61202ba961d2dc5a52833730bef786",
 ];
 if (
   requiredImages.some((image) => !composition.includes(image)) ||
-  composition.includes(":latest")
+  composition.includes(":latest") ||
+  /--(?:allow|no)-loopback-peers\b/u.test(composition)
 ) {
-  console.error("Self-hosted container images must match the reviewed immutable digest set.");
+  console.error(
+    "Check the self-hosted image digests and leave coturn loopback access disabled by default.",
+  );
   process.exit(1);
 }
 

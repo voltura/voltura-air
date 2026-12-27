@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 
 const source = readFileSync(new URL("../../apps/mobile-web/public/sw.js", import.meta.url), "utf8");
 const origin = "https://example.test";
@@ -27,7 +28,8 @@ function createWorker(caches, fetch = () => Promise.reject(new Error("Offline"))
 }
 
 const index = readFileSync(new URL("../../apps/mobile-web/index.html", import.meta.url), "utf8");
-const bootstrap = index.match(/<script>([\s\S]*?)<\/script>/u)[1];
+const bootstrap = new JSDOM(index).window.document.querySelector("script:not([src])")?.textContent;
+assert.ok(bootstrap, "The appearance bootstrap must be inline");
 
 test("appearance bootstrap tolerates unavailable storage and read-only corrupt state", () => {
   runInNewContext(bootstrap, {

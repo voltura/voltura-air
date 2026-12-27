@@ -113,8 +113,9 @@ test("both language pages expose the same links, artwork and video controls", as
     const urls = [...doc.querySelectorAll("a[href]:not(.language)")].map((a) =>
       a.getAttribute("href"),
     );
-    assert.ok(urls.includes("https://github.com/voltura/voltura-air/releases/latest"));
-    assert.ok(urls.includes("./screens/"));
+    const destinationsSet = new Set(urls);
+    assert.ok(destinationsSet.has("https://github.com/voltura/voltura-air/releases/latest"));
+    assert.ok(destinationsSet.has("./screens/"));
     destinations.push(urls);
   }
   assert.deepEqual(...destinations);

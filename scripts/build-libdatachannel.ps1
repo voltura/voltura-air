@@ -6,14 +6,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$libdatachannelCommit = "443f6934d9007eb7076ab7825ba330f355fcbead"
-$vcpkgCommit = "dc597a1a553bf65d2883ac61efa5a42db41cdd51"
+$libdatachannelCommit = "af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc"
+$vcpkgCommit = "d7d5eee2611cd25a114e65ac4d148738f206be81"
 $expectedSubmodules = @{
     "deps/json" = "55f93686c01528224f448c19128836e7df245f72"
-    "deps/libjuice" = "3c40a3545b6b1b62c7adee7f8f2bd58aa290afd6"
-    "deps/libsrtp" = "24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5"
+    "deps/libjuice" = "9924b454794e00237192c799b7d07d9c7b00af2e"
+    "deps/libsrtp" = "d33b8ffb1491a0b4b58a206889f09800cf7310ab"
     "deps/plog" = "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef"
-    "deps/usrsctp" = "fec583d54493f879d2ae44a743423bf8a04371ab"
+    "deps/usrsctp" = "6a768c4618ca2442cfda21064075f84ff94c1863"
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -56,9 +56,9 @@ if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed." }
 
 $manifest = @{
     name = "voltura-libdatachannel-build"
-    version = "0.24.5"
+    version = "0.25.0"
     dependencies = @("openssl")
-    overrides = @(@{ name = "openssl"; version = "3.6.3"; "port-version" = 0 })
+    overrides = @(@{ name = "openssl"; version = "3.5.10"; "port-version" = 0 })
 } | ConvertTo-Json -Depth 5
 $configuration = @{
     "default-registry" = @{
@@ -90,16 +90,8 @@ foreach ($entry in $expectedSubmodules.GetEnumerator()) {
     }
 }
 
-# Backport only the ICE URL fix from upstream 8331679631c0c48a064805e397f7f68b611eebae.
-# MSVC's extended grammar exhausts its match budget on long TURN credentials.
+# Keep the exact upstream ICE URL matcher available alongside the notices.
 $configurationPath = Join-Path $sourceDirectory 'src\configuration.cpp'
-$source = [IO.File]::ReadAllText($configurationPath)
-$original = 'static const std::regex r(rs, std::regex::extended);'
-if ($source.IndexOf($original, [StringComparison]::Ordinal) -lt 0 -or
-    $source.IndexOf($original, [StringComparison]::Ordinal) -ne $source.LastIndexOf($original, [StringComparison]::Ordinal)) {
-    throw 'Expected exactly one upstream ICE URL matcher.'
-}
-[IO.File]::WriteAllText($configurationPath, $source.Replace($original, 'static const std::regex r(rs);'))
 Copy-Item -LiteralPath $configurationPath -Destination (Join-Path $OutputDirectory 'configuration.cpp.txt') -Force
 
 $prefixPath = Join-Path $vcpkgInstallDirectory "x64-windows-static"
@@ -143,6 +135,12 @@ Write-Host "Review the ABI, dependency list, tests, hash, licenses, and SOURCE.t
 }
 finally {
     if (Test-Path -LiteralPath $buildRoot -PathType Container) {
-        Remove-Item -LiteralPath $buildRoot -Recurse -Force
+        $target = Get-Item -LiteralPath $buildRoot -Force
+        if ($target.Parent.FullName -ne (Resolve-Path -LiteralPath $env:TEMP).Path -or
+            $target.FullName -ne $buildRoot -or $target.LinkType -or
+            $target.Name -cnotmatch '^voltura-libdatachannel-build-[a-f0-9]{32}$') {
+            throw "Unexpected native build cleanup directory."
+        }
+        Remove-Item -LiteralPath $target.FullName -Recurse -Force
     }
 }

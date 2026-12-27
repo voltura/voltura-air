@@ -59,6 +59,9 @@ test("language toolchains retain their intentional compatibility boundaries", ()
   assert.equal(mobile.devDependencies.typescript, "7.1.2");
   assert.equal(json("services/relay/package.json").devDependencies.typescript, "7.1.2");
   assert.equal(json("package.json").devDependencies.typescript, "7.1.2");
+  const packages = json("package-lock.json").packages;
+  assert.equal(packages["node_modules/typescript"].version, "7.1.2");
+  assert.equal(packages["scripts/lint/node_modules/typescript"].version, "6.0.3");
   assert.match(cursorBuild, /\/std:c17 \/analyze \/O2 \/MT \/W4 \/WX/u);
   assert.doesNotMatch(cursorBuild, /\/std:clatest|\/std:c23/u);
   assert.ok(compatibility.windowsPowerShell51.includes("build-cursor-watchdog.ps1"));
@@ -69,10 +72,11 @@ test("language toolchains retain their intentional compatibility boundaries", ()
 
 test("self-hosted images use reviewed version tags", () => {
   const composition = read("services/relay/self-host/compose.yml");
-  assert.match(composition, /coturn\/coturn:4\.15\.0-r0/u);
-  assert.match(composition, /nginx:1\.30\.4-alpine/u);
-  assert.match(composition, /duckdns:af6dcae5-ls86@sha256:[a-f0-9]{64}/u);
+  assert.match(composition, /coturn\/coturn:4\.19\.2-r0/u);
+  assert.match(composition, /nginx:1\.30\.9-alpine/u);
+  assert.match(composition, /duckdns:5347c8b7-ls103@sha256:[a-f0-9]{64}/u);
   assert.equal((composition.match(/@sha256:[a-f0-9]{64}/gu) ?? []).length, 3);
   assert.doesNotMatch(composition, /:latest/u);
+  assert.doesNotMatch(composition, /--(?:allow|no)-loopback-peers\b/u);
   assert.doesNotMatch(composition, /nginx:1\.29|coturn\/coturn:4\.7/u);
 });

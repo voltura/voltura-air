@@ -21,6 +21,28 @@ function definition(id: string, revision: string): CustomScreenDefinition {
 describe("useCustomScreens", () => {
   afterEach(() => vi.useRealTimers());
 
+  describe("Custom input ownership", () => {
+    it("retires the displayed screen when a same-screen refresh cannot be sent", () => {
+      const send = vi.fn();
+      const { result } = renderHook(() => useCustomScreens("paired", 4, "catalog.current", send));
+      act(() => result.current.requestCustomScreen("screen.one"));
+      const { operationId } = send.mock.lastCall![0] as { operationId: string };
+      act(() => {
+        result.current.completeCustomScreenGet({
+          type: "custom.screen.get.result",
+          operationId,
+          succeeded: true,
+          screen: definition("screen.one", "rev"),
+        });
+      });
+      expect(result.current.customScreenDefinition).toBeTruthy();
+      send.mockReturnValueOnce(false);
+      act(() => result.current.requestCustomScreen("screen.one"));
+      expect(result.current.customScreenGetResult?.succeeded).toBe(false);
+      expect(result.current.customScreenDefinition).toBeNull();
+    });
+  });
+
   it("reports a refused definition and button send immediately without starting deadlines", () => {
     vi.useFakeTimers();
     const send = vi.fn(() => false);

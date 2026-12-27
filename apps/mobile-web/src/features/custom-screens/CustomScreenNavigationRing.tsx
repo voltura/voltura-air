@@ -7,6 +7,7 @@ import {
   type TouchEventHandler,
 } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
+import { captureCustomPointer, useCustomPointerRelease } from "./customPointerPress";
 import "./custom-screen-navigation-ring.css";
 
 const repeatDelayMs = 400;
@@ -84,7 +85,7 @@ export function CustomScreenNavigationRing({
     }
     const key = event.currentTarget.dataset.key as NavigationKey;
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    captureCustomPointer(event);
     stopRepeat();
     pointerRef.current = event.pointerId;
     sendSpecialRef.current(key);
@@ -96,11 +97,15 @@ export function CustomScreenNavigationRing({
     }, repeatDelayMs);
   };
 
-  const finishPointer = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerId === pointerRef.current) {
+  const releaseDirection = (pointerId: number) => {
+    if (pointerId === pointerRef.current) {
       stopRepeat();
     }
   };
+
+  useCustomPointerRelease(releaseDirection);
+  const finishPointer = (event: PointerEvent<HTMLButtonElement>) =>
+    releaseDirection(event.pointerId);
 
   const click = (event: MouseEvent<HTMLButtonElement>) => {
     if (enabled && event.detail === 0) {
@@ -215,7 +220,11 @@ export function CustomScreenNavigationRing({
             }
           }}
           onKeyDown={(event) => {
-            if (!enabled || (event.key !== "Enter" && event.key !== " ")) {
+            if (
+              !enabled ||
+              event.nativeEvent.isComposing ||
+              (event.key !== "Enter" && event.key !== " ")
+            ) {
               return;
             }
             event.preventDefault();

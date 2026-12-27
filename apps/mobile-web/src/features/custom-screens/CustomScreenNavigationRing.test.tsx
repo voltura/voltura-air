@@ -14,6 +14,30 @@ describe("CustomScreenNavigationRing", () => {
     vi.useRealTimers();
   });
 
+  describe("Custom input ownership", () => {
+    it("does not convert IME confirmation into a mini trackpad click", () => {
+      const onCenterKey = vi.fn();
+      renderRing({ onCenterKey });
+      fireEvent.keyDown(screen.getByRole("button", { name: "Mini trackpad" }), {
+        key: "Enter",
+        isComposing: true,
+      });
+      expect(onCenterKey).not.toHaveBeenCalled();
+    });
+
+    it("stops a direction after the owning pointer ends outside without capture", () => {
+      vi.useFakeTimers();
+      const sendSpecial = vi.fn();
+      renderRing({ sendSpecial });
+      const up = screen.getByRole("button", { name: "D-pad up" });
+      Object.defineProperty(up, "setPointerCapture", { value: undefined });
+      fireEvent.pointerDown(up, { button: 0, pointerId: 6 });
+      fireEvent.pointerCancel(document.body, { pointerId: 6 });
+      vi.advanceTimersByTime(600);
+      expect(sendSpecial).toHaveBeenCalledOnce();
+    });
+  });
+
   it("ends a direction repeat on pagehide", () => {
     vi.useFakeTimers();
     const sendSpecial = vi.fn();

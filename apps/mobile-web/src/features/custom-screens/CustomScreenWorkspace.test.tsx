@@ -114,6 +114,174 @@ describe("CustomScreenWorkspace", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("Custom input ownership", () => {
+    function touchTap(target: HTMLElement) {
+      const touch = { identifier: 11, clientX: 35, clientY: 41 };
+      fireEvent.touchStart(target, { touches: [touch], targetTouches: [touch] });
+      fireEvent.touchEnd(target, { touches: [], targetTouches: [], changedTouches: [touch] });
+    }
+    const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+    const ring = () => {
+      const layout = gyroTrackpadDefinition();
+      layout.sections[0]!.kind = "navigationRing";
+      return layout;
+    };
+
+    it.each(["Touch", "Gyro"])("does not click through the %s selector", (name) => {
+      const send = vi.fn<(message: ClientMessage) => void>();
+      render(workspace(vi.fn(), { definition: gyroTrackpadDefinition(), send }));
+      touchTap(button(name));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("does not turn a fullscreen right click into a left tap", () => {
+      const send = vi.fn<(message: ClientMessage) => void>();
+      const layout = gyroTrackpadDefinition();
+      layout.sections[0]!.trackpadRightClick = true;
+      render(workspace(vi.fn(), { definition: layout, send }));
+      fireEvent.click(button("Expand Gyro pointer"));
+      const right = button("Right click");
+      fireEvent.pointerDown(right, { button: 0, pointerId: 3 });
+      touchTap(right);
+      fireEvent.pointerUp(right, { pointerId: 3 });
+      expect(
+        send.mock.calls.map(([message]) =>
+          message.type === "pointer.button" ? [message.button, message.action] : message.type,
+        ),
+      ).toEqual([
+        ["right", "down"],
+        ["right", "up"],
+      ]);
+    });
+
+    it("disables mouse and fullscreen controls while disconnected", () => {
+      const layout = gyroTrackpadDefinition();
+      layout.sections[0]!.trackpadLeftClick = true;
+      render(workspace(vi.fn(), { definition: layout, state: "connecting" }));
+      expect(button("Left click").disabled).toBe(true);
+      expect(button("Expand Gyro pointer").disabled).toBe(true);
+    });
+
+    it("retires an old fullscreen surface when its connection is replaced", () => {
+      const layout = gyroTrackpadDefinition();
+      const view = render(workspace(vi.fn(), { definition: layout, connectionEpoch: 1 }));
+      fireEvent.click(button("Expand Gyro pointer"));
+      view.rerender(workspace(vi.fn(), { definition: layout, connectionEpoch: 2 }));
+      expect(button("Expand Gyro pointer")).toBeTruthy();
+    });
+
+    it("does not resurrect fullscreen after a hidden orientation returns", () => {
+      const layout = gyroTrackpadDefinition({ orientationLayoutsEnabled: true });
+      render(workspace(vi.fn(), { definition: layout }));
+      fireEvent.click(button("Expand Gyro pointer"));
+      for (const width of [930, 390]) {
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+        fireEvent(window, new Event("resize"));
+      }
+      expect(button("Expand Gyro pointer")).toBeTruthy();
+    });
+
+    it("cancels a held custom command at a new connection epoch", () => {
+      vi.useFakeTimers();
+      const invoke = vi.fn();
+      const view = render(workspace(invoke, { connectionEpoch: 1 }));
+      fireEvent.pointerDown(button("Volume up"), { button: 0, pointerId: 8 });
+      view.rerender(workspace(invoke, { connectionEpoch: 2 }));
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(invoke).toHaveBeenCalledOnce();
+    });
+
+    it("stops a held ring direction on a replacement screen with matching section IDs", () => {
+      vi.useFakeTimers();
+      const send = vi.fn<(message: ClientMessage) => void>();
+      const layout = ring();
+      const view = render(workspace(vi.fn(), { definition: layout, send }));
+      fireEvent.pointerDown(button("D-pad up"), { button: 0, pointerId: 8 });
+      view.rerender(workspace(vi.fn(), { definition: { ...layout, id: "screen.second" }, send }));
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("drops queued touch deltas when a trackpad panel closes", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+        window.setTimeout(() => fn(16), 16),
+      );
+      vi.stubGlobal("cancelAnimationFrame", window.clearTimeout.bind(window));
+      const send = vi.fn<(message: ClientMessage) => void>();
+      const layout = gyroTrackpadDefinition({ collapsible: true });
+      layout.sections[0]!.trackpadGyroControl = false;
+      render(workspace(vi.fn(), { definition: layout, send }));
+      const surface = screen.getByRole("application", { name: "Gyro pointer" });
+      const start = [{ identifier: 4, clientX: 110, clientY: 120 }];
+      const move = [{ ...start[0], clientX: 180 }];
+      fireEvent.touchStart(surface, { touches: start, targetTouches: start });
+      fireEvent.touchMove(surface, { touches: move, targetTouches: move });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      fireEvent.click(button("Gyro pointer"));
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("does not transfer a confirmation to another screen sharing the same panel", () => {
+      const initial = structuredClone(definition);
+      initial.sections[0]!.buttons[0]!.confirmation = "confirm";
+      const invoke = vi.fn();
+      const view = render(workspace(invoke, { definition: initial }));
+      fireEvent.click(button("Play or pause"));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      view.rerender(workspace(invoke, { definition: { ...initial, id: "screen.two" } }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it("ends a repeat outside the source without browser capture", () => {
+      vi.useFakeTimers();
+      const invoke = vi.fn();
+      render(workspace(invoke));
+      const control = button("Volume up");
+      Object.defineProperty(control, "setPointerCapture", { value: undefined });
+      fireEvent.pointerDown(control, { button: 0, pointerId: 7 });
+      fireEvent.pointerUp(document.body, { pointerId: 7 });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(invoke).toHaveBeenCalledOnce();
+    });
+
+    it("releases the PC mouse button on outside pointerup when capture is refused", () => {
+      const layout = gyroTrackpadDefinition();
+      layout.sections[0]!.trackpadLeftClick = true;
+      const send = vi.fn<(message: ClientMessage) => void>();
+      render(workspace(vi.fn(), { definition: layout, send }));
+      vi.mocked(Element.prototype.setPointerCapture).mockImplementationOnce(() => {
+        throw new DOMException("Capture refused", "NotFoundError");
+      });
+      fireEvent.pointerDown(button("Left click"), { button: 0, pointerId: 7 });
+      fireEvent.pointerUp(document.body, { pointerId: 7 });
+      expect(
+        send.mock.calls.map(([message]) =>
+          message.type === "pointer.button" ? message.action : message.type,
+        ),
+      ).toEqual(["down", "up"]);
+    });
+
+    it("keeps collapsed controls free of dangling accessibility references", () => {
+      const layout = gyroTrackpadDefinition({ collapsible: true });
+      render(workspace(vi.fn(), { definition: layout }));
+      const toggle = button("Gyro pointer");
+      fireEvent.click(toggle);
+      const target = toggle.getAttribute("aria-controls");
+      expect(target === null || document.getElementById(target) !== null).toBe(true);
+    });
+  });
+
   it.each(["disconnect", "revision", "disabled", "orientation", "collapse", "pagehide"])(
     "retires a held custom action on %s",
     (reason) => {

@@ -14,6 +14,35 @@ const server = await createServer({
       name: "tools-layout-probe",
       configureServer(vite) {
         vite.middlewares.use(async (req, res, next) => {
+          if (req.url === "/custom-trackpad-preview") {
+            res.setHeader("Content-Type", "text/html");
+            res.end(
+              await vite.transformIndexHtml(
+                "/custom-trackpad-preview",
+                `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+                <main id="root" class="app-shell"></main><script type="module">
+                import "/src/styles.css";
+                import { createElement as h } from "react";
+                import { createRoot } from "react-dom/client";
+                import { CustomScreenWorkspace } from "/src/features/custom-screens/CustomScreenWorkspace.tsx";
+                import { defaultTrackpadSettings } from "/src/foundation/input/gestures.ts";
+                const section = {
+                  id: "pointer", name: "Pointer", kind: "trackpad", widthColumns: 12, fillWeight: 1,
+                  heightMode: "fill", initiallyExpanded: true, trackpadEnabled: true,
+                  trackpadGyroControl: true, trackpadFullscreenControl: true,
+                  trackpadLeftClick: true, trackpadRightClick: true, trackpadButtonSide: "right", buttons: []
+                };
+                const definition = { id:"example", revision:"demo", name:"Controls", sections:[section] };
+                window.actions = [];
+                createRoot(document.getElementById("root")).render(h(CustomScreenWorkspace, {
+                  definition, state:"paired", pendingButtonIds:new Set(), trackpadSettings:defaultTrackpadSettings,
+                  invoke:()=>{}, onBack:()=>{}, send:({type,button,action})=>window.actions.push([type,button,action]),
+                }));
+                </script>`,
+              ),
+            );
+            return;
+          }
           if (req.url?.startsWith("/remote-preview")) {
             res.setHeader("Content-Type", "text/html");
             res.end(
@@ -91,6 +120,7 @@ try {
         await page.goto(origin + "probe");
         await checkStorage(context, page, origin);
       }
+      await checkCustomTrackpad(await context.newPage(), origin);
       await checkRemote(await context.newPage(), origin);
       await checkLayout(await context.newPage(), origin, engine.name());
       console.log(engine.name(), "passed");
@@ -364,4 +394,30 @@ async function checkRequirement(page, label) {
   assert.equal(await message.innerText(), "Requires a secure connection.");
   assert.ok(await message.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   if (compact) await info.tap({ timeout: 5000 });
+}
+
+async function checkCustomTrackpad(page, origin) {
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + "custom-trackpad-preview");
+    const tap = (name) => page.getByRole("button", { name, exact: true }).tap({ timeout: 5000 });
+    await tap("Touch");
+    await tap("Expand Pointer");
+    await tap("Right click");
+    await tap("Left click");
+    await tap("Restore Pointer");
+    assert.deepEqual(await page.evaluate(() => window.actions), [
+      ["pointer.button", "right", "down"],
+      ["pointer.button", "right", "up"],
+      ["pointer.button", "left", "down"],
+      ["pointer.button", "left", "up"],
+    ]);
+    await page.getByRole("application", { name: "Pointer" }).tap({ timeout: 5000 });
+    assert.deepEqual(await page.evaluate(() => window.actions.slice(4)), [
+      ["pointer.button", "left", "click"],
+    ]);
+    console.log("Custom trackpad touch controls and the underlying surface are independent.");
+  } finally {
+    await page.close();
+  }
 }

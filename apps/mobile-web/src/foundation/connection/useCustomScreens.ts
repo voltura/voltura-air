@@ -102,6 +102,7 @@ export function useCustomScreens(
       setDefinitionState((current) => (current?.value?.id === screenId ? current : null));
       if (send({ type: "custom.screen.get", operationId, screenId }) === false) {
         pendingGetRef.current = null;
+        setDefinitionState(null);
         setGetResultState({
           catalogRevision,
           connectionEpoch,

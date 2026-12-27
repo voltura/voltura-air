@@ -1,4 +1,12 @@
-import { useEffect, useCallback, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type TouchEventHandler,
+} from "react";
 import { ChevronDown, Maximize2, Minimize2 } from "lucide-react";
 import type {
   ClientMessage,
@@ -15,6 +23,7 @@ import { usePointerInput } from "../../foundation/input/usePointerInput";
 import { CustomScreenButtonGrid } from "./CustomScreenButtonGrid";
 import { CustomScreenNavigationRing } from "./CustomScreenNavigationRing";
 import { CustomScreenVolumeSlider } from "./CustomScreenVolumeSlider";
+import { captureCustomPointer, useCustomPointerRelease } from "./customPointerPress";
 import "./custom-screens.css";
 
 const repeatDelayMs = 400;
@@ -23,6 +32,13 @@ const gyroTapMaximumDurationMs = 300;
 const gyroHoldActivationDelayMs = gyroTapMaximumDurationMs + 1;
 const noExpansionOverrides: ReadonlyMap<string, boolean> = new Map();
 const ignoreGyroSelection = () => undefined;
+const stopControlTouch: TouchEventHandler<HTMLElement> = (event) => event.stopPropagation();
+const controlTouchHandlers = {
+  onTouchStart: stopControlTouch,
+  onTouchMove: stopControlTouch,
+  onTouchEnd: stopControlTouch,
+  onTouchCancel: stopControlTouch,
+};
 
 interface CustomScreenWorkspaceProps {
   audioState?: AudioStateMessage | null;
@@ -66,7 +82,9 @@ export function CustomScreenWorkspace({
   const [orientation, setOrientation] = useState<"portrait" | "landscape">(
     window.innerWidth > window.innerHeight ? "landscape" : "portrait",
   );
-  const definitionKey = definition ? `${definition.id}:${definition.revision}` : "";
+  const definitionKey = definition
+    ? JSON.stringify([connectionEpoch, definition.id, definition.revision])
+    : "";
   const laserPointerActive = presentationCapability?.laserPointerActive === true;
   const laserPointerColor =
     presentationCapability?.laserPointerColor ??
@@ -169,14 +187,12 @@ export function CustomScreenWorkspace({
   }, [clearGyroClutchTimer, setGyroEngaged]);
 
   const releasePointerButtons = useCallback(() => {
+    cancel();
     for (const button of pressedPointerButtonsRef.current.keys()) {
       emitRef.current({ type: "pointer.button", button, action: "up" });
     }
     pressedPointerButtonsRef.current.clear();
-    if (gyroScrollActiveRef.current) {
-      gyroScrollActiveRef.current = false;
-      cancel();
-    }
+    gyroScrollActiveRef.current = false;
     cancelGyroClutch();
   }, [cancel, cancelGyroClutch]);
 
@@ -284,6 +300,7 @@ export function CustomScreenWorkspace({
     stopRepeat();
     releasePointerButtons();
   }, [
+    connectionEpoch,
     definition,
     expansionOverrides,
     fullscreenTrackpadId,
@@ -292,19 +309,6 @@ export function CustomScreenWorkspace({
     state,
     stopRepeat,
   ]);
-
-  useEffect(() => {
-    if (state !== "paired") {
-      releasePointerButtons();
-      const clearFullscreen = window.setTimeout(() => {
-        setFullscreenTrackpad(null);
-      }, 0);
-      return () => {
-        window.clearTimeout(clearFullscreen);
-      };
-    }
-    return undefined;
-  }, [releasePointerButtons, state]);
 
   useEffect(() => {
     if (
@@ -353,6 +357,22 @@ export function CustomScreenWorkspace({
       );
   }, [definition, orientation]);
 
+  if (
+    fullscreenTrackpad &&
+    (state !== "paired" ||
+      !sections.some(
+        ({ section }) =>
+          section.id === fullscreenTrackpadId &&
+          section.kind === "trackpad" &&
+          section.trackpadEnabled &&
+          section.trackpadFullscreenControl &&
+          (!section.collapsible ||
+            (expansionOverrides.get(section.id) ?? section.initiallyExpanded)),
+      ))
+  ) {
+    setFullscreenTrackpad(null);
+  }
+
   const sectionRows = useMemo(() => {
     const rows: (typeof sections)[] = [];
     let row: typeof sections = [];
@@ -391,7 +411,7 @@ export function CustomScreenWorkspace({
       return;
     }
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    captureCustomPointer(event);
     stopRepeat();
     repeatPointerRef.current = event.pointerId;
     invokeRef.current(definition.id, definition.revision, button.id);
@@ -402,6 +422,23 @@ export function CustomScreenWorkspace({
       }, repeatMs);
     }, repeatDelayMs);
   };
+  const releasePointer = (pointerId: number) => {
+    if (pointerId === repeatPointerRef.current) {
+      stopRepeat();
+    }
+    for (const [button, owner] of pressedPointerButtonsRef.current) {
+      if (owner !== pointerId) {
+        continue;
+      }
+      pressedPointerButtonsRef.current.delete(button);
+      emit({ type: "pointer.button", button, action: "up" });
+      if (gyro.selected) {
+        updateGyroEngagement();
+      }
+    }
+  };
+  useCustomPointerRelease(releasePointer);
+
   const finishRepeat = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.pointerId === repeatPointerRef.current) {
       stopRepeat();
@@ -439,7 +476,7 @@ export function CustomScreenWorkspace({
         </div>
       )}
       {definition && (
-        <div className="custom-screen-grid">
+        <div className="custom-screen-grid" key={definitionKey}>
           {sectionRows.map((row, rowIndex) => {
             const rowFillWeight = row.reduce((weight, { section }) => {
               const collapsible = section.collapsible;
@@ -456,7 +493,7 @@ export function CustomScreenWorkspace({
               >
                 {row.map(({ section, layout }) => {
                   const widthColumns = layout?.widthColumns ?? section.widthColumns;
-                  const trackpadEnabled = section.trackpadEnabled;
+                  const trackpadEnabled = section.trackpadEnabled && state === "paired";
                   const trackpadButtons =
                     section.trackpadButtonSide === "left"
                       ? (["right", "left"] as const)
@@ -480,7 +517,7 @@ export function CustomScreenWorkspace({
                     >
                       {collapsible ? (
                         <button
-                          aria-controls={contentId}
+                          aria-controls={expanded ? contentId : undefined}
                           aria-expanded={expanded}
                           className="custom-screen-collapsible-toggle"
                           onClick={() => {
@@ -687,12 +724,13 @@ export function CustomScreenWorkspace({
                               {section.trackpadGyroControl && (
                                 <div
                                   className="custom-screen-trackpad-movement-selector"
+                                  {...controlTouchHandlers}
                                   role="group"
                                   aria-label="Trackpad movement"
                                 >
                                   <button
                                     type="button"
-                                    disabled={!trackpadEnabled || state !== "paired"}
+                                    disabled={!trackpadEnabled}
                                     className={!gyro.selected ? "active" : ""}
                                     aria-pressed={!gyro.selected}
                                     onClick={(event) => {
@@ -704,7 +742,7 @@ export function CustomScreenWorkspace({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={!trackpadEnabled || state !== "paired"}
+                                    disabled={!trackpadEnabled}
                                     className={gyro.selected ? "active" : ""}
                                     aria-pressed={gyro.selected}
                                     title={gyroMessage(gyro.availability)}
@@ -725,19 +763,12 @@ export function CustomScreenWorkspace({
                                       : `Expand ${section.name}`
                                   }
                                   className="custom-screen-trackpad-expand"
+                                  disabled={!trackpadEnabled && !fullscreen}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     setFullscreenTrackpadId(fullscreen ? null : section.id);
                                   }}
-                                  onTouchStart={(event) => {
-                                    event.stopPropagation();
-                                  }}
-                                  onTouchMove={(event) => {
-                                    event.stopPropagation();
-                                  }}
-                                  onTouchEnd={(event) => {
-                                    event.stopPropagation();
-                                  }}
+                                  {...controlTouchHandlers}
                                   title={fullscreen ? "Restore trackpad" : "Expand trackpad"}
                                   type="button"
                                 >
@@ -756,6 +787,7 @@ export function CustomScreenWorkspace({
                                   <div
                                     aria-label="Mouse buttons"
                                     className="custom-screen-trackpad-fullscreen-buttons"
+                                    {...controlTouchHandlers}
                                   >
                                     {trackpadButtons
                                       .filter((button) =>
@@ -784,7 +816,7 @@ export function CustomScreenWorkspace({
                           </div>
                         ) : section.kind === "navigationRing" || section.kind === "dpad" ? (
                           <CustomScreenNavigationRing
-                            enabled={trackpadEnabled && state === "paired"}
+                            enabled={trackpadEnabled}
                             name={section.name}
                             reason={section.trackpadUnavailableReason}
                             onCenterKey={() => {
@@ -861,46 +893,16 @@ export function CustomScreenWorkspace({
           if (gyroClutchPointerRef.current !== null) {
             gyroTapRef.current = null;
           }
-          event.currentTarget.setPointerCapture?.(event.pointerId);
+          captureCustomPointer(event);
           pressedPointerButtonsRef.current.set(button, event.pointerId);
           emit({ type: "pointer.button", button, action: "down" });
           if (gyro.selected) {
             updateGyroEngagement();
           }
         }}
-        onPointerUp={(event) => {
-          if (pressedPointerButtonsRef.current.get(button) !== event.pointerId) {
-            return;
-          }
-          if (pressedPointerButtonsRef.current.delete(button)) {
-            emit({ type: "pointer.button", button, action: "up" });
-            if (gyro.selected) {
-              updateGyroEngagement();
-            }
-          }
-        }}
-        onPointerCancel={(event) => {
-          if (pressedPointerButtonsRef.current.get(button) !== event.pointerId) {
-            return;
-          }
-          if (pressedPointerButtonsRef.current.delete(button)) {
-            emit({ type: "pointer.button", button, action: "up" });
-            if (gyro.selected) {
-              updateGyroEngagement();
-            }
-          }
-        }}
-        onLostPointerCapture={(event) => {
-          if (pressedPointerButtonsRef.current.get(button) !== event.pointerId) {
-            return;
-          }
-          if (pressedPointerButtonsRef.current.delete(button)) {
-            emit({ type: "pointer.button", button, action: "up" });
-            if (gyro.selected) {
-              updateGyroEngagement();
-            }
-          }
-        }}
+        onPointerUp={(event) => releasePointer(event.pointerId)}
+        onPointerCancel={(event) => releasePointer(event.pointerId)}
+        onLostPointerCapture={(event) => releasePointer(event.pointerId)}
         onClick={(event) => {
           if (event.detail === 0) {
             emit({ type: "pointer.button", button, action: "click" });

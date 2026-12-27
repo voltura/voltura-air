@@ -1,6 +1,6 @@
 export const SOURCE = {
-  sha: "5e27f65f41d369e69f6c64933315a4f58100f53e",
-  date: "26 December 2026",
+  sha: "10e55d073cb6e9282bb86a38148448d071d38082",
+  date: "28 December 2026",
   base: "https://github.com/voltura/voltura-air",
 };
 export const devices = {
@@ -421,7 +421,7 @@ export const features = [
       "Compare Capture and Encoded on the phone with Received from Windows. Last received marks a stalled picture.",
     ],
     limits: [
-      "Keep the page visible. Hiding it releases the camera. Microphone audio is optional and starts off.",
+      "Keep the page visible. Hiding it releases the camera. Microphone audio starts off. If the PC revokes webcam access, enable audio again after access returns.",
       "Quality depends on your phone and connection. Received needs a compatible PC and describes what Windows decoded. Check the picture in your meeting app too.",
     ],
     steps: [
@@ -468,6 +468,7 @@ export const features = [
     permissions: ["input"],
     capabilities: [
       "Use live typing or send buffered multiline text, plus navigation keys, F1–F12 and common shortcuts.",
+      "Keep a buffered draft while switching tools on the same PC.",
       "A wide landscape layout can place the keyboard and trackpad side by side.",
     ],
     limits: [
@@ -493,6 +494,7 @@ export const features = [
       "Dictation delivers each final phrase to the focused PC app as you speak.",
       "Send text to PC lets you review text and choose the focused app, clipboard, document or email destination.",
       "Keep up to 20 browser-local snippets and reuse them without sending automatically.",
+      "Switch tools without losing your draft. Switching PCs or reloading the page clears it.",
     ],
     limits: [
       "Pause stops delivery. Dictation and AI Assistant share a speech session and the browser may keep listening.",
@@ -514,7 +516,7 @@ export const features = [
     permissions: ["clipboard"],
     optional: { input: "To send edited text back to the PC" },
     capabilities: [
-      "Get PC clipboard text into an editable box after an explicit request.",
+      "Get PC clipboard text into an editable box after an explicit request. Editing the box protects your changes from a late reply.",
       "On a supporting HTTPS controller, copy fresh PC text directly into the device clipboard.",
     ],
     limits: [

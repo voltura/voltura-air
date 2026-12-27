@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32;
 using WpfSaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
@@ -86,7 +85,7 @@ internal static class PresentationReportSharing
             return new(false, "A requested presentation file is no longer available. Relink it or email the statistics without the file.");
         }
 
-        var subject = reports.Count == 1 ? reports[0].Title : "Voltura Air presentation reports";
+        var subject = reports.Count == 1 ? PresentationReportNames.DisplayName(reports[0]) : "Voltura Air presentation reports";
         var html = PresentationReportExports.BuildEmailHtml(reports);
         if (TryCreateOutlookDraft(subject, html, presentationFiles))
         {
@@ -133,7 +132,7 @@ internal static class PresentationReportSharing
             var extension = PresentationReportExports.Extension(format);
             var path = Path.Combine(directory, $"{SuggestedBaseName(reports)}-{Guid.NewGuid():N}{extension}");
             PresentationReportExports.Write(path, reports, format);
-            var subject = reports.Count == 1 ? reports[0].Title : "Voltura Air presentation reports";
+            var subject = reports.Count == 1 ? PresentationReportNames.DisplayName(reports[0]) : "Voltura Air presentation reports";
             var html = PresentationReportExports.BuildEmailHtml(reports);
             var attachments = new List<string> { path };
             attachments.AddRange(presentationFiles);
@@ -252,7 +251,7 @@ internal static class PresentationReportSharing
         {
             var directory = PrepareDraftDirectory(requiredSlots: 1);
             var path = Path.Combine(directory, $"Presentation-email-{Guid.NewGuid():N}.eml");
-            WritePortableEmailDraft(path, subject, htmlBody, attachments);
+            PresentationEmailDraft.Write(path, subject, htmlBody, attachments);
             using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             return process is not null;
         }
@@ -261,73 +260,6 @@ internal static class PresentationReportSharing
             return false;
         }
     }
-
-    internal static void WritePortableEmailDraft(
-        string path,
-        string subject,
-        string htmlBody,
-        IReadOnlyList<string> attachments)
-    {
-        var boundary = $"VolturaAir-{Guid.NewGuid():N}";
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
-        {
-            NewLine = "\r\n"
-        };
-        writer.WriteLine("X-Unsent: 1");
-        writer.WriteLine($"Subject: =?utf-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(subject))}?=");
-        writer.WriteLine("MIME-Version: 1.0");
-        writer.WriteLine($"Content-Type: multipart/mixed; boundary=\"{boundary}\"");
-        writer.WriteLine();
-        writer.WriteLine($"--{boundary}");
-        writer.WriteLine("Content-Type: text/html; charset=utf-8");
-        writer.WriteLine("Content-Transfer-Encoding: base64");
-        writer.WriteLine();
-        WriteBase64(writer, Encoding.UTF8.GetBytes(htmlBody));
-
-        foreach (var attachmentPath in attachments)
-        {
-            var fileName = Path.GetFileName(attachmentPath);
-            var safeFileName = string.Concat(fileName.Select(character =>
-                character is >= ' ' and <= '~' && character is not '"' and not '\\' ? character : '_'));
-            writer.WriteLine($"--{boundary}");
-            writer.WriteLine($"Content-Type: {AttachmentContentType(attachmentPath)}; name=\"{safeFileName}\"");
-            writer.WriteLine("Content-Transfer-Encoding: base64");
-            writer.WriteLine($"Content-Disposition: attachment; filename=\"{safeFileName}\"; filename*=UTF-8''{Uri.EscapeDataString(fileName)}");
-            writer.WriteLine();
-            writer.Flush();
-            using var attachment = new FileStream(attachmentPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var buffer = new byte[57];
-            int bytesRead;
-            while ((bytesRead = attachment.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                writer.WriteLine(Convert.ToBase64String(buffer, 0, bytesRead));
-            }
-        }
-
-        writer.WriteLine($"--{boundary}--");
-    }
-
-    private static void WriteBase64(TextWriter writer, byte[] bytes)
-    {
-        var encoded = Convert.ToBase64String(bytes);
-        for (var index = 0; index < encoded.Length; index += 76)
-        {
-            writer.WriteLine(encoded.AsSpan(index, Math.Min(76, encoded.Length - index)));
-        }
-    }
-
-    private static string AttachmentContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".html" => "text/html",
-        ".csv" => "text/csv",
-        ".txt" => "text/plain",
-        ".pdf" => "application/pdf",
-        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".ppt" => "application/vnd.ms-powerpoint",
-        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        _ => "application/octet-stream"
-    };
 
     private static bool TryOpenDefaultMail(string subject, string body)
     {

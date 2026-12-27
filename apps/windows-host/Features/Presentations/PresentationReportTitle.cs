@@ -7,7 +7,8 @@ internal static class PresentationReportTitle
     {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"
     };
 
     public static bool TryNormalize(string candidate, string currentTitle, out string title, out string? error)
@@ -34,7 +35,7 @@ internal static class PresentationReportTitle
             return false;
         }
 
-        var baseName = Path.GetFileNameWithoutExtension(title);
+        var baseName = title.Split('.', 2)[0].TrimEnd(' ');
         if (ReservedNames.Contains(baseName))
         {
             error = "That name is reserved by Windows. Choose another name.";

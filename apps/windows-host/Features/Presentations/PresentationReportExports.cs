@@ -87,7 +87,7 @@ internal static class PresentationReportExports
         foreach (var report in reports)
         {
             body.Append("<tr><td style=\"padding:16px;border:1px solid #dadce0\">");
-            body.Append(CultureInfo.InvariantCulture, $"<h2 style=\"font-size:18px;margin:0 0 10px\">{Html(report.Title)}</h2>");
+            body.Append(CultureInfo.InvariantCulture, $"<h2 style=\"font-size:18px;margin:0 0 10px\">{Html(PresentationReportNames.DisplayName(report))}</h2>");
             body.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"5\" cellspacing=\"0\">");
             AppendEmailRow(body, "Type", TargetLabel(report.Target));
             AppendEmailRow(body, "Device", report.DeviceName);
@@ -115,7 +115,7 @@ internal static class PresentationReportExports
         text.AppendLine();
         foreach (var report in reports)
         {
-            text.AppendLine(report.Title);
+            text.AppendLine(PresentationReportNames.DisplayName(report));
             text.AppendLine(CultureInfo.CurrentCulture, $"Type: {TargetLabel(report.Target)}");
             text.AppendLine(CultureInfo.CurrentCulture, $"Device: {report.DeviceName}");
             text.AppendLine(CultureInfo.CurrentCulture, $"Started: {report.StartedAt.ToOffset(TimeSpan.FromMinutes(report.UtcOffsetMinutes)):yyyy-MM-dd HH:mm zzz}");
@@ -155,11 +155,11 @@ internal static class PresentationReportExports
             yield return
             [
                 "Presentation",
-                report.Title,
+                PresentationReportNames.DisplayName(report),
                 TargetLabel(report.Target),
                 report.DeviceName,
-                report.StartedAt.ToString("O", CultureInfo.InvariantCulture),
-                report.EndedAt.ToString("O", CultureInfo.InvariantCulture),
+                report.StartedAt.ToOffset(TimeSpan.FromMinutes(report.UtcOffsetMinutes)).ToString("O", CultureInfo.InvariantCulture),
+                report.EndedAt.ToOffset(TimeSpan.FromMinutes(report.UtcOffsetMinutes)).ToString("O", CultureInfo.InvariantCulture),
                 FormatDuration(report.PresentationDurationSeconds),
                 FormatDuration(report.BreakDurationSeconds),
                 report.SessionCount.ToString(CultureInfo.InvariantCulture),
@@ -175,7 +175,7 @@ internal static class PresentationReportExports
                 yield return
                 [
                     entry.Kind,
-                    report.Title,
+                    PresentationReportNames.DisplayName(report),
                     TargetLabel(report.Target),
                     report.DeviceName,
                     string.Empty,
@@ -229,7 +229,7 @@ internal static class PresentationReportExports
         html.Append(CultureInfo.InvariantCulture, $"<p class=\"muted\">Exported from Voltura Air · {reports.Count} presentation{(reports.Count == 1 ? string.Empty : "s")}</p>");
         foreach (var report in reports)
         {
-            html.Append(CultureInfo.InvariantCulture, $"<article><h2>{Html(report.Title)}</h2><p class=\"muted\">{Html(TargetLabel(report.Target))} · {Html(report.DeviceName)} · {report.StartedAt.ToOffset(TimeSpan.FromMinutes(report.UtcOffsetMinutes)):yyyy-MM-dd HH:mm}</p>");
+            html.Append(CultureInfo.InvariantCulture, $"<article><h2>{Html(PresentationReportNames.DisplayName(report))}</h2><p class=\"muted\">{Html(TargetLabel(report.Target))} · {Html(report.DeviceName)} · {report.StartedAt.ToOffset(TimeSpan.FromMinutes(report.UtcOffsetMinutes)):yyyy-MM-dd HH:mm}</p>");
             html.Append("<div class=\"stats\">");
             AppendStat(html, "Presenting time", FormatDuration(report.PresentationDurationSeconds));
             AppendStat(html, "Break time", FormatDuration(report.BreakDurationSeconds));
@@ -284,7 +284,7 @@ internal static class PresentationReportExports
             rows.Add(new(
                 "Session",
                 $"Session {index + 1}",
-                SessionSlides(report, index),
+                PresentationReportNames.SessionSlideDetail(report, index, "-"),
                 Math.Max(0, sessionEnd - previousCheckpoint),
                 index * 2));
             previousCheckpoint = sessionEnd;
@@ -301,26 +301,6 @@ internal static class PresentationReportExports
         }
 
         return rows.OrderByDescending(row => row.Order);
-    }
-
-    private static string SessionSlides(PresentationReport report, int sessionIndex)
-    {
-        int? minimum;
-        int? maximum;
-        if (sessionIndex < report.Breaks.Count)
-        {
-            minimum = report.Breaks[sessionIndex].SessionSlideMinimum;
-            maximum = report.Breaks[sessionIndex].SessionSlideMaximum;
-        }
-        else
-        {
-            minimum = report.Breaks.Count == 0 ? 1 : report.Breaks[^1].SessionSlideMaximum;
-            maximum = report.Slides.Count == 0 ? minimum : report.Slides.Max(slide => slide.SlideNumber);
-        }
-
-        return minimum is null
-            ? "No slide navigation recorded"
-            : minimum == maximum ? $"Slide {minimum}" : $"Slides {minimum}-{maximum}";
     }
 
     private static string CsvCell(string value)

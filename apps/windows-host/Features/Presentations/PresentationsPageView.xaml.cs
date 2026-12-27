@@ -383,30 +383,8 @@ public partial class PresentationsPageView : WpfUserControl
         return [.. rows.OrderBy(row => row.SortOrder)];
     }
 
-    private static string SessionSlideDetail(PresentationReport report, int sessionIndex)
-    {
-        int? minimum;
-        int? maximum;
-        if (sessionIndex < report.Breaks.Count)
-        {
-            minimum = report.Breaks[sessionIndex].SessionSlideMinimum;
-            maximum = report.Breaks[sessionIndex].SessionSlideMaximum;
-        }
-        else
-        {
-            var previousMaximum = report.Breaks.Count == 0
-                ? null
-                : report.Breaks[^1].SessionSlideMaximum;
-            minimum = previousMaximum;
-            maximum = report.Slides.Count == 0 ? previousMaximum : report.Slides.Max(slide => slide.SlideNumber);
-        }
-
-        return minimum is null
-            ? "No slide navigation recorded"
-            : minimum == maximum
-                ? $"Slide {minimum}"
-                : $"Slides {minimum}–{maximum}";
-    }
+    internal static string SessionSlideDetail(PresentationReport report, int sessionIndex) =>
+        PresentationReportNames.SessionSlideDetail(report, sessionIndex, "–");
 
     private static IReadOnlyList<SummaryCard> CreateArchiveSummary(List<PresentationReport> reports)
     {

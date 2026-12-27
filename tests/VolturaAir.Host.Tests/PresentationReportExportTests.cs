@@ -163,7 +163,7 @@ public sealed class PresentationReportExportTests
         var missingPath = System.IO.Path.Combine(directory.Path, "missing.pptx");
 
         Assert.Throws<FileNotFoundException>(() =>
-            PresentationReportSharing.WritePortableEmailDraft(
+            PresentationEmailDraft.Write(
                 draftPath,
                 "Presentation",
                 "<p>Statistics</p>",
@@ -239,6 +239,171 @@ public sealed class PresentationReportExportTests
 
         Assert.Equal(new DateTime(2026, 7, 23, 1, 30, 0), captured.DateTime);
         Assert.Equal(TimeSpan.FromHours(2), captured.Offset);
+    }
+
+
+    [Fact]
+    public void SessionWithoutBreaksUsesTheRecordedSlides()
+    {
+        var report = CreateReport("Sample") with { Breaks = [], Slides = [new(5, 120)] };
+        Assert.Equal("Slide 5", Assert.Single(PresentationReportExports.BuildTimelineRows(report)).Detail);
+    }
+
+    [Fact]
+    public void ArchiveUsesTheRecordedRangeWhenThereIsNoBreak()
+    {
+        var report = CreateReport("Sample") with { Breaks = [], Slides = [new(5, 120)] };
+        Assert.Equal("Slide 5", PresentationsPageView.SessionSlideDetail(report, 0));
+    }
+
+    [Fact]
+    public void AReportWithoutSlidesDoesNotInventNavigation()
+    {
+        var report = CreateReport("Sample") with { Breaks = [], Slides = [] };
+        Assert.Equal("No slide navigation recorded", Assert.Single(PresentationReportExports.BuildTimelineRows(report)).Detail);
+    }
+
+    [Fact]
+    public void PowerPointVisitsBelongToTheirSessionsEvenWhenThePresenterGoesBackwards()
+    {
+        var saved = CreateReport("Sample");
+        var report = saved with
+        {
+            Breaks = [saved.Breaks[0] with { SessionSlideMinimum = null, SessionSlideMaximum = null, SlideNumberAtStart = 11, SlideNumberAtEnd = 11 }],
+            Slides = [new(3, 45), new(7, 40), new(11, 35)],
+            SlideVisits = [
+                new(7, saved.StartedAt, 40, "powerpoint"),
+                new(11, saved.StartedAt.AddSeconds(40), 20, "keyboard"),
+                new(11, saved.StartedAt.AddSeconds(90), 15, "powerpoint"),
+                new(3, saved.StartedAt.AddSeconds(105), 45, "mouse")
+            ]
+        };
+        Assert.True(PresentationStoredReportValidator.IsSafe(report));
+        var sessions = PresentationReportExports.BuildTimelineRows(report).Where(row => row.Kind == "Session").Reverse();
+        Assert.Equal(["Slides 7-11", "Slides 3-11"], sessions.Select(row => row.Detail));
+    }
+
+    [Fact]
+    public void LocalSessionResumesFromTheSlideAtBreakEnd()
+    {
+        var saved = CreateReport("Sample");
+        var report = saved with
+        {
+            Target = "google-slides",
+            Breaks = [saved.Breaks[0] with { SessionSlideMinimum = 2, SessionSlideMaximum = 3, SlideNumberAtStart = 3, SlideNumberAtEnd = 1 }]
+        };
+        var resumed = PresentationReportExports.BuildTimelineRows(report).First();
+        Assert.Equal("Slide 1", resumed.Detail);
+        Assert.Equal("Slides 1-4", PresentationReportExports.BuildTimelineRows(report with
+        {
+            Slides = [.. report.Slides, new(4, 1)]
+        }).First().Detail);
+    }
+
+    [Fact]
+    public void TabularTimestampsRetainTheCapturedOffsetAndDate()
+    {
+        var start = new DateTimeOffset(2026, 8, 1, 23, 58, 0, TimeSpan.Zero);
+        var report = CreateReport("Sample") with { StartedAt = start, EndedAt = start.AddSeconds(150), UtcOffsetMinutes = 120, Breaks = [] };
+        string[] row = PresentationReportExports.BuildTabularRows([report]).ElementAt(1);
+        Assert.Equal("2026-08-02T01:58:00.0000000+02:00", row[4]);
+        Assert.Equal("2026-08-02T02:00:30.0000000+02:00", row[5]);
+    }
+
+    [Fact]
+    public void LegacyGeneratedNamesMatchTheArchiveInExports()
+    {
+        var report = CreateReport("Presentation — 2026-07-23 08:00 — Presenter phone");
+        Assert.Equal("Presentation", PresentationReportNames.DisplayName(report));
+        Assert.DoesNotContain(report.Title, PresentationReportExports.BuildText([report]), StringComparison.Ordinal);
+        Assert.All(PresentationReportExports.BuildTabularRows([report]).Skip(1), row => Assert.Equal("Presentation", row[1]));
+        Assert.DoesNotContain(report.Title, PresentationReportExports.BuildEmailHtml([report]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExcelFilterCoversEveryRow()
+    {
+        var sample = CreateReport("Sample");
+        using var directory = new TemporaryExportDirectory();
+        var path = Path.Combine(directory.Path, "report.xlsx");
+        PresentationReportExports.Write(path, [sample, sample], PresentationExportFormat.Excel);
+        using var archive = ZipFile.OpenRead(path);
+        using var xml = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        var sheet = System.Xml.Linq.XDocument.Load(xml);
+        var range = sheet.Descendants().Single(element => element.Name.LocalName == "autoFilter");
+        Assert.Equal("A1:O9", (string?)range.Attribute("ref"));
+    }
+
+    [Fact]
+    public void WorksheetEscapesControlCharactersAndKeepsLiteralExcelEscapeText()
+    {
+        using var directory = new TemporaryExportDirectory();
+        var path = Path.Combine(directory.Path, "report.xlsx");
+        PresentationReportExports.Write(path, [CreateReport("Literal _x0041_ & <B>\u000b€")], PresentationExportFormat.Excel);
+        using var archive = ZipFile.OpenRead(path);
+        using var xml = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        Assert.Contains("Literal _x005F_x0041_ & <B>_x000B_€", System.Xml.Linq.XDocument.Load(xml).Root!.Value, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("CON.review.pptx")]
+    [InlineData("LPT2 .report")]
+    [InlineData("COM¹.xlsx")]
+    public void ReservedWindowsNamesStayInvalidWhenAnExtensionIsAdded(string name)
+    {
+        Assert.False(PresentationReportTitle.TryNormalize(name, "Existing", out _, out _));
+        Assert.True(PresentationReportTitle.TryNormalize("Connection.1", "Existing", out _, out _));
+    }
+
+    [Fact]
+    public void LongPortableEmailSubjectsRoundTripThroughIndependentlyDecodableWords()
+    {
+        using var directory = new TemporaryExportDirectory();
+        var path = Path.Combine(directory.Path, "report.eml");
+        string subject = string.Concat(Enumerable.Repeat("Möte – 👩🏾‍💻 ", 12));
+        PresentationEmailDraft.Write(path, subject, "<p>Example</p>", []);
+        var lines = File.ReadAllLines(path);
+        var words = lines.SkipWhile(line => !line.StartsWith("Subject:", StringComparison.Ordinal))
+            .TakeWhile(line => line.StartsWith("Subject:", StringComparison.Ordinal) || line.StartsWith(' ')).ToArray();
+        var decoded = new StringBuilder();
+        var strict = new UTF8Encoding(false, true);
+        foreach (var line in words)
+        {
+            Assert.True(line.Length <= 76);
+            var word = line[(line.IndexOf(' ') + 1)..];
+            Assert.StartsWith("=?utf-8?B?", word, StringComparison.Ordinal);
+            Assert.EndsWith("?=", word, StringComparison.Ordinal);
+            decoded.Append(strict.GetString(Convert.FromBase64String(word[10..^2])));
+        }
+        Assert.Equal(subject, decoded.ToString());
+    }
+
+    [Fact]
+    public void PortableEmailFoldsLongUnicodeAttachmentNames()
+    {
+        using var directory = new TemporaryExportDirectory();
+        var path = Path.Combine(directory.Path, "report.eml");
+        string name = new string('旅', 135) + ".pdf";
+        var attachment = Path.Combine(directory.Path, name);
+        File.WriteAllBytes(attachment, [1, 2, 3]);
+        PresentationEmailDraft.Write(path, "Report", "<p>Example</p>", [attachment]);
+        var lines = File.ReadAllLines(path);
+        Assert.All(lines, line => Assert.True(line.Length <= 998));
+        string assembled = string.Concat(lines.Where(line => line.StartsWith(" filename*", StringComparison.Ordinal))
+            .Select(line => line[(line.IndexOf('=') + 1)..].TrimEnd(';')));
+        Assert.Equal("UTF-8''" + Uri.EscapeDataString(name), assembled);
+    }
+
+    [Fact]
+    public void PortablePdfPreservesWesternNamesAndConstrainedHeadings()
+    {
+        using var directory = new TemporaryExportDirectory();
+        var path = Path.Combine(directory.Path, "report.pdf");
+        PresentationReportExports.Write(path, [CreateReport("Möte i Åre — €"), CreateReport(new string('W', 60))], PresentationExportFormat.Pdf);
+        var pdf = File.ReadAllText(path, Encoding.ASCII);
+        Assert.Contains("/WinAnsiEncoding", pdf, StringComparison.Ordinal);
+        Assert.Contains(@"M\366te i \305re \227 \200", pdf, StringComparison.Ordinal);
+        Assert.DoesNotContain("22 Tf 0.06 0.1 0.12 rg 42 742 Td (" + new string('W', 60), pdf, StringComparison.Ordinal);
     }
 
     private static PresentationReport CreateReport(string title)

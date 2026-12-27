@@ -49,8 +49,8 @@ internal static class PresentationReportOfficeExports
         objects[1] = Encoding.ASCII.GetBytes("<< /Type /Catalog /Pages 2 0 R >>");
         objects[2] = Encoding.ASCII.GetBytes(
             $"<< /Type /Pages /Count {pageObjectIds.Count.ToString(CultureInfo.InvariantCulture)} /Kids [{string.Join(" ", pageObjectIds.Select(id => $"{id} 0 R"))}] >>");
-        objects[3] = Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-        objects[4] = Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+        objects[3] = Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+        objects[4] = Encoding.ASCII.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
 
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         WriteAscii(stream, "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
@@ -90,13 +90,13 @@ internal static class PresentationReportOfficeExports
                     continue;
                 }
 
-                sheet.Append(CultureInfo.InvariantCulture, $"<c r=\"{ColumnName(columnIndex + 1)}{rowNumber}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{EscapeXml(row[columnIndex])}</t></is></c>");
+                sheet.Append(CultureInfo.InvariantCulture, $"<c r=\"{ColumnName(columnIndex + 1)}{rowNumber}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{OfficeText.Cell(row[columnIndex])}</t></is></c>");
             }
 
             sheet.Append("</row>");
         }
 
-        sheet.Append("</sheetData><autoFilter ref=\"A1:O1\"/></worksheet>");
+        sheet.Append(CultureInfo.InvariantCulture, $"</sheetData><autoFilter ref=\"A1:O{rowNumber}\"/></worksheet>");
         return sheet.ToString();
     }
 
@@ -146,13 +146,14 @@ internal static class PresentationReportOfficeExports
         const double pageWidth = 528;
         var content = new StringBuilder();
         var name = Truncate(PresentationReportNames.DisplayName(report), 62);
+        var title = continuation ? $"{name} - continued" : name;
         AppendPdfText(
             content,
             "F2",
-            continuation ? 17 : 22,
+            TitleSize(title, continuation ? 17 : 22, pageWidth),
             pageLeft,
             742,
-            continuation ? $"{name} - continued" : name,
+            title,
             0.06,
             0.10,
             0.12);
@@ -272,18 +273,45 @@ internal static class PresentationReportOfficeExports
     private static string Truncate(string value, int maximumLength) =>
         value.Length <= maximumLength ? value : $"{value[..(maximumLength - 3)]}...";
 
+    private static readonly Encoding WinAnsi = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
+    private static double TitleSize(string title, double preferredSize, double availableWidth)
+    {
+        // Helvetica Bold has proportional advances. Allow a full em for wide glyphs
+        // and a conservative upper bound for common narrow characters.
+        double width = title.Sum(character => character switch
+        {
+            ' ' or 'i' or 'l' or 'I' or '.' or ',' or ':' => 0.34,
+            'M' or 'W' or 'm' or 'w' => 1,
+            >= 'a' and <= 'z' or >= '0' and <= '9' => 0.64,
+            >= 'A' and <= 'Z' => 0.82,
+            _ => 1.02
+        });
+        return Math.Min(preferredSize, Math.Floor(availableWidth / Math.Max(1, width) * 100) / 100);
+    }
+
     private static string EscapePdfText(string value)
     {
+        // Octal escapes preserve the stream's byte count and cross-reference offsets.
         var safe = new StringBuilder(value.Length);
-        foreach (var character in value)
+        foreach (byte code in WinAnsi.GetBytes(value))
         {
-            safe.Append(character is >= ' ' and <= '~' ? character : '?');
+            if (code > 126)
+            {
+                safe.Append('\\').Append(Convert.ToString(code, 8).PadLeft(3, '0'));
+            }
+            else if (code >= 32)
+            {
+                char character = (char)code;
+                if (character is '\\' or '(' or ')') safe.Append('\\');
+                safe.Append(character);
+            }
+            else
+            {
+                safe.Append(' ');
+            }
         }
-
-        return safe.ToString()
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("(", "\\(", StringComparison.Ordinal)
-            .Replace(")", "\\)", StringComparison.Ordinal);
+        return safe.ToString();
     }
 
     private static void WriteZipEntry(ZipArchive archive, string name, string content)
@@ -291,13 +319,6 @@ internal static class PresentationReportOfficeExports
         using var writer = new StreamWriter(archive.CreateEntry(name, CompressionLevel.Fastest).Open(), new UTF8Encoding(false));
         writer.Write(content.Trim());
     }
-
-    private static string EscapeXml(string value) => value
-        .Replace("&", "&amp;", StringComparison.Ordinal)
-        .Replace("<", "&lt;", StringComparison.Ordinal)
-        .Replace(">", "&gt;", StringComparison.Ordinal)
-        .Replace("\"", "&quot;", StringComparison.Ordinal)
-        .Replace("'", "&apos;", StringComparison.Ordinal);
 
     private static string ColumnName(int column)
     {

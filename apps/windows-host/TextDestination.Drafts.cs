@@ -40,14 +40,7 @@ internal static class ExcelDraftWorkbook
         writer.Write(contents.Trim());
     }
 
-    private static string EscapeXml(string value) => value
-        .Replace("&", "&amp;", StringComparison.Ordinal)
-        .Replace("<", "&lt;", StringComparison.Ordinal)
-        .Replace(">", "&gt;", StringComparison.Ordinal)
-        .Replace("\"", "&quot;", StringComparison.Ordinal)
-        .Replace("'", "&apos;", StringComparison.Ordinal);
-
-    private static string BuildWorksheet(string text, bool sendEnter, TextDestinationDraft draft)
+    internal static string BuildWorksheet(string text, bool sendEnter, TextDestinationDraft draft)
     {
         if (sendEnter) text += Environment.NewLine;
         var rows = TextDestinationDraftStore.GetNoticeLines(draft)
@@ -62,7 +55,7 @@ internal static class ExcelDraftWorkbook
             for (var columnIndex = 0; columnIndex < cells.Length; columnIndex++)
             {
                 if (cells[columnIndex].Length == 0) continue;
-                sheetData.Append(CultureInfo.InvariantCulture, $"<c r=\"{GetColumnName(columnIndex + 1)}{rowNumber}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{EscapeXml(cells[columnIndex])}</t></is></c>");
+                sheetData.Append(CultureInfo.InvariantCulture, $"<c r=\"{GetColumnName(columnIndex + 1)}{rowNumber}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{OfficeText.Cell(cells[columnIndex])}</t></is></c>");
             }
             sheetData.Append("</row>");
         }
@@ -131,7 +124,7 @@ internal static class WordDraftDocument
         return draft.Path;
     }
 
-    private static string BuildDocument(string text, bool sendEnter, TextDestinationDraft draft)
+    internal static string BuildDocument(string text, bool sendEnter, TextDestinationDraft draft)
     {
         var lines = TextDestinationDraftStore.GetNoticeLines(draft)
             .Append(string.Empty)
@@ -146,19 +139,12 @@ internal static class WordDraftDocument
             for (var index = 0; index < parts.Length; index++)
             {
                 if (index > 0) body.Append("<w:r><w:tab/></w:r>");
-                if (parts[index].Length > 0) body.Append(CultureInfo.InvariantCulture, $"<w:r><w:t xml:space=\"preserve\">{EscapeXml(parts[index])}</w:t></w:r>");
+                if (parts[index].Length > 0) body.Append(CultureInfo.InvariantCulture, $"<w:r><w:t xml:space=\"preserve\">{OfficeText.WordRun(parts[index])}</w:t></w:r>");
             }
             body.Append("</w:p>");
         }
         return $"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr></w:body></w:document>";
     }
-
-    private static string EscapeXml(string value) => value
-        .Replace("&", "&amp;", StringComparison.Ordinal)
-        .Replace("<", "&lt;", StringComparison.Ordinal)
-        .Replace(">", "&gt;", StringComparison.Ordinal)
-        .Replace("\"", "&quot;", StringComparison.Ordinal)
-        .Replace("'", "&apos;", StringComparison.Ordinal);
 }
 
 internal static class OutlookCompose

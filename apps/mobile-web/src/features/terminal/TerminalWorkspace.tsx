@@ -67,7 +67,21 @@ const terminalTouchMovementThreshold = 8;
 
 const encoder = new TextEncoder();
 
-export function TerminalWorkspace({
+export function TerminalWorkspace(props: Props) {
+  const { activePc, clientId } = props;
+  const owner = JSON.stringify([activePc.id, activePc.hostIdentityPublicKey, clientId]);
+  return <TerminalSession key={owner} {...props} />;
+}
+
+function closeTransport(transport: RTCDataChannel | RTCPeerConnection | null) {
+  try {
+    transport?.close();
+  } catch {
+    // Cleanup of the other endpoint must still run if the browser has disposed this one.
+  }
+}
+
+function TerminalSession({
   active,
   activePc,
   capability,
@@ -103,6 +117,7 @@ export function TerminalWorkspace({
   const modifierRef = useRef<TerminalModifier | null>(null);
   const selectionGenerationRef = useRef(0);
   const selectionCopyPendingRef = useRef(false);
+  const inputPausedRef = useRef(false);
   const stateRef = useRef(state);
   const activeRef = useRef(active);
   const [modifier, setModifier] = useState<TerminalModifier | null>(null);
@@ -149,11 +164,12 @@ export function TerminalWorkspace({
       acknowledgeOutputRef.current = null;
       setup?.abort();
       inputQueueRef.current?.disconnect(channel ?? undefined);
-      channel?.close();
+      inputPausedRef.current = false;
+      closeTransport(channel);
       setInputReady(false);
       modifierRef.current = null;
       setModifier(null);
-      peer?.close();
+      closeTransport(peer);
       if (renewalTimerRef.current !== undefined) {
         window.clearTimeout(renewalTimerRef.current);
       }
@@ -181,7 +197,11 @@ export function TerminalWorkspace({
       return;
     }
     if (!inputQueueRef.current?.enqueue(bytes)) {
+      inputPausedRef.current = true;
       setStatus("Terminal input paused because its 256 KiB queue is full.");
+    } else if (inputPausedRef.current && channelRef.current?.readyState === "open") {
+      inputPausedRef.current = false;
+      setStatus("Windows PowerShell is active.");
     }
   }, []);
 
@@ -265,7 +285,15 @@ export function TerminalWorkspace({
     resize?.observe(host);
     const visualViewport = window.visualViewport;
     const paste = (event: ClipboardEvent) => {
-      const text = event.clipboardData?.getData("text");
+      let text: string | undefined;
+      try {
+        text = event.clipboardData?.getData("text");
+      } catch {
+        event.preventDefault();
+        event.stopPropagation();
+        setStatus("Could not read the clipboard. Try pasting again.");
+        return;
+      }
       if (!text) {
         return;
       }
@@ -426,12 +454,16 @@ export function TerminalWorkspace({
       }
     };
     const touchEnd = (event: TouchEvent) => {
-      if (
-        touchIdentifier !== null &&
-        Array.from(event.changedTouches).some((touch) => touch.identifier === touchIdentifier)
-      ) {
+      const released = Array.from(event.changedTouches).find(
+        (touch) => touch.identifier === touchIdentifier,
+      );
+      if (released) {
         cancelSelectionHold();
         if (selectionAnchor) {
+          const cell = cellAt(released.clientX, released.clientY);
+          if (cell) {
+            selectThrough(cell);
+          }
           selectionAnchor = null;
         } else {
           momentum.end();
@@ -492,6 +524,9 @@ export function TerminalWorkspace({
       let secondFrame: number | undefined;
       const firstFrame = window.requestAnimationFrame(() => {
         secondFrame = window.requestAnimationFrame(() => {
+          if (document.visibilityState !== "visible") {
+            return;
+          }
           fitAndResizeRef.current();
           terminalRef.current?.focus();
         });
@@ -697,10 +732,12 @@ export function TerminalWorkspace({
             }
           };
           acknowledgeOutputRef.current = acknowledgeOutput;
-          channel.addEventListener("open", () => {
-            if (peerRef.current !== peer || channelRef.current !== channel) {
+          let opened = false;
+          const onOpen = () => {
+            if (opened || peerRef.current !== peer || channelRef.current !== channel) {
               return;
             }
+            opened = true;
             inputQueueRef.current?.connect(channel);
             if (peerRef.current !== peer || channelRef.current !== channel) {
               return;
@@ -713,12 +750,15 @@ export function TerminalWorkspace({
             if (activeRef.current && document.visibilityState === "visible") {
               terminalRef.current?.focus();
             }
-          });
-          channel.addEventListener("close", () => {
+          };
+          const onFailure = () => {
             if (peerRef.current === peer && channelRef.current === channel) {
               transportFailureRef.current();
             }
-          });
+          };
+          channel.addEventListener("open", onOpen);
+          channel.addEventListener("close", onFailure);
+          channel.addEventListener("error", onFailure);
           channel.addEventListener("message", (event) => {
             if (peerRef.current !== peer || channelRef.current !== channel) {
               return;
@@ -751,6 +791,11 @@ export function TerminalWorkspace({
               }
             });
           });
+          if (channel.readyState === "open") {
+            onOpen();
+          } else if (channel.readyState === "closed" || channel.readyState === "closing") {
+            onFailure();
+          }
         });
         await runWebRtcSetupStep(setup.signal, () =>
           connection.setRemoteDescription({ type: "offer", sdp: message.offerSdp }),
@@ -877,6 +922,36 @@ export function TerminalWorkspace({
     };
   }, [attach, closePeer]);
 
+  const resetSelection = useCallback(() => {
+    stopMomentumRef.current();
+    selectionCopyPendingRef.current = false;
+    setSelectionCopyPending(false);
+    setSelectionCopyFailed(false);
+    terminalRef.current?.clearSelection();
+  }, []);
+
+  const retireTerminal = useCallback(
+    (message: string) => {
+      closePeer();
+      terminalIdRef.current = null;
+      setCurrentTerminalId(null);
+      outputProgressRef.current = { queuedOffset: 0, renderedOffset: 0 };
+      reconnectEpochRef.current = -1;
+      attachOnVisibleRef.current = false;
+      pendingAttachRef.current = null;
+      pendingStartRef.current = null;
+      offerOperationRef.current = null;
+      stopOperationRef.current = null;
+      observedActiveTerminalRef.current = null;
+      inputQueueRef.current?.clear();
+      resetSelection();
+      setRunning(false);
+      setConnecting(false);
+      setStatus(message);
+    },
+    [closePeer, resetSelection],
+  );
+
   useEffect(
     () =>
       subscribeTerminalResults((message) => {
@@ -910,29 +985,16 @@ export function TerminalWorkspace({
           message.type === "terminal.ended" &&
           message.terminalId === terminalIdRef.current
         ) {
-          closePeer();
-          terminalIdRef.current = null;
-          setCurrentTerminalId(null);
-          outputProgressRef.current = { queuedOffset: 0, renderedOffset: 0 };
-          reconnectEpochRef.current = -1;
-          attachOnVisibleRef.current = false;
-          pendingAttachRef.current = null;
-          pendingStartRef.current = null;
-          offerOperationRef.current = null;
-          stopOperationRef.current = null;
-          observedActiveTerminalRef.current = null;
-          inputQueueRef.current?.clear();
-          terminalRef.current?.clearSelection();
-          setRunning(false);
-          setConnecting(false);
-          setStatus(`Terminal ended: ${message.reason}.`);
+          retireTerminal(`Terminal ended: ${message.reason}.`);
         } else if (
           message.type === "terminal.status" &&
-          message.terminalId === terminalIdRef.current
+          message.terminalId === terminalIdRef.current &&
+          message.state === "connecting" &&
+          setupTimerRef.current !== undefined &&
+          channelRef.current?.readyState !== "open"
         ) {
-          setStatus(
-            message.state === "active" ? "Windows PowerShell is active." : "Connecting Terminal…",
-          );
+          // A host-side active report cannot confirm browser input readiness.
+          setStatus("Connecting Terminal…");
         } else if (message.type === "terminal.answer.result") {
           if (message.operationId !== answerOperationRef.current) {
             return;
@@ -949,49 +1011,54 @@ export function TerminalWorkspace({
             return;
           }
           stopOperationRef.current = null;
-          if (expected.terminalId === terminalIdRef.current && !message.succeeded) {
+          if (expected.terminalId !== terminalIdRef.current) {
+            return;
+          }
+          if (message.succeeded) {
+            retireTerminal(message.message);
+          } else {
             setStatus(message.message);
           }
         }
       }),
-    [acceptOffer, closePeer],
+    [acceptOffer, closePeer, retireTerminal],
   );
 
   useEffect(() => {
-    if (capability.active && capability.ownedByClient) {
-      observedActiveTerminalRef.current = capability.terminalId ?? null;
-    } else if (
-      state === "paired" &&
-      !capability.active &&
+    if (state !== "paired") {
+      return;
+    }
+    if (!capability.canUse && (terminalIdRef.current || pendingStartRef.current)) {
+      retireTerminal("Terminal access ended on the PC.");
+      const terminal = terminalRef.current;
+      terminal?.write("", () => {
+        if (terminalRef.current === terminal) {
+          terminal.reset();
+        }
+      });
+      return;
+    }
+    const owned = capability.active && capability.ownedByClient && capability.terminalId;
+    if (
       terminalIdRef.current &&
-      observedActiveTerminalRef.current === terminalIdRef.current
+      observedActiveTerminalRef.current === terminalIdRef.current &&
+      owned !== terminalIdRef.current
     ) {
-      closePeer();
-      terminalIdRef.current = null;
-      setCurrentTerminalId(null);
-      stopOperationRef.current = null;
-      reconnectEpochRef.current = -1;
-      attachOnVisibleRef.current = false;
-      pendingAttachRef.current = null;
-      inputQueueRef.current?.clear();
-      terminalRef.current?.clearSelection();
-      setRunning(false);
-      setConnecting(false);
-      setStatus("Terminal ended on the PC.");
-      observedActiveTerminalRef.current = null;
+      retireTerminal("Terminal ended on the PC.");
+      return;
+    }
+    if (owned && terminalIdRef.current === owned) {
+      observedActiveTerminalRef.current = owned;
     }
     if (
-      state === "paired" &&
-      capability.active &&
-      capability.ownedByClient &&
-      capability.terminalId &&
-      terminalIdRef.current === capability.terminalId &&
+      owned &&
+      terminalIdRef.current === owned &&
       reconnectEpochRef.current !== connectionEpoch &&
       channelRef.current?.readyState !== "open"
     ) {
       attach();
     }
-  }, [attach, capability, closePeer, connectionEpoch, currentTerminalId, state]);
+  }, [attach, capability, connectionEpoch, currentTerminalId, retireTerminal, state]);
 
   const start = () => {
     if (!activePc.hostIdentityPublicKey || state !== "paired" || !capability.canUse || connecting) {
@@ -1010,12 +1077,12 @@ export function TerminalWorkspace({
       return;
     }
     closePeer();
+    resetSelection();
     inputQueueRef.current?.clear();
     const output = { queuedOffset: 0, renderedOffset: 0 };
     outputProgressRef.current = output;
     const terminal = terminalRef.current;
     if (terminal) {
-      terminal.clearSelection();
       terminal.options.disableStdin = true;
       // xterm processes the reset after previously queued bytes and before new output.
       terminal.write("", () => {
@@ -1073,9 +1140,10 @@ export function TerminalWorkspace({
     }
     selectionCopyPendingRef.current = true;
     setSelectionCopyPending(true);
+    const shell = outputProgressRef.current;
     const selectionGeneration = selectionGenerationRef.current;
     const result = await copyTextToClipboard(selectedText).catch(() => "manual" as const);
-    if (terminalRef.current !== terminal) {
+    if (terminalRef.current !== terminal || outputProgressRef.current !== shell) {
       return;
     }
     selectionCopyPendingRef.current = false;

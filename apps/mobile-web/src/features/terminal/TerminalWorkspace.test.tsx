@@ -369,6 +369,272 @@ describe("TerminalWorkspace", () => {
     return { send, peer, channel, offer, view };
   }
 
+  describe("Terminal boundaries", () => {
+    const ended = () =>
+      publishTerminalResult({ type: "terminal.ended", terminalId, reason: "stopped" });
+    const output = () => document.querySelector<HTMLElement>(".terminal-screen")!;
+    const selectText = () => {
+      xtermSelection.text = "test output";
+      act(() => xtermSelection.callback?.());
+    };
+    const holdText = () => {
+      const host = output();
+      vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 480));
+      fireEvent.touchStart(host, { touches: [{ identifier: 11, clientX: 105, clientY: 50 }] });
+      return host;
+    };
+    const enter = () => screen.getByRole<HTMLButtonElement>("button", { name: "Enter" });
+
+    it.each(["pc", "trust", "device"])(
+      "retires the old shell on a change of %s",
+      async (change) => {
+        const { view, send, peer, channel } = await connectTerminal();
+        const previousSurface = output();
+        view.rerender(
+          <TerminalWorkspace
+            {...terminalProps}
+            activePc={{
+              ...terminalProps.activePc,
+              ...(change === "pc" ? { id: "another-pc" } : {}),
+              ...(change === "trust" ? { hostIdentityPublicKey: "replacement-key" } : {}),
+            }}
+            clientId={change === "device" ? "another-device" : terminalProps.clientId}
+            send={send}
+          />,
+        );
+        expect(peer.close).toHaveBeenCalledOnce();
+        expect(channel.readyState).toBe("closed");
+        expect(output()).not.toBe(previousSurface);
+        expect(enter().disabled).toBe(true);
+        expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      },
+    );
+
+    it("retires a peer when the PC withdraws Terminal permission", async () => {
+      const { view, send, peer } = await connectTerminal();
+      view.rerender(
+        <TerminalWorkspace
+          {...terminalProps}
+          send={send}
+          capability={{ ...capability, canUse: false, permissionGranted: false }}
+        />,
+      );
+      expect(peer.close).toHaveBeenCalledOnce();
+      expect(enter().disabled).toBe(true);
+      expect(screen.getByText("Allow Terminal for this device in the PC app.")).toBeTruthy();
+    });
+
+    it("cancels a delayed start when permission is withdrawn", () => {
+      const send = vi.fn<(message: ClientMessage) => void>();
+      const view = renderTerminal(send);
+      fireEvent.click(screen.getByRole("button", { name: "Start Terminal" }));
+      view.rerender(
+        <TerminalWorkspace
+          {...terminalProps}
+          send={send}
+          capability={{ ...capability, canUse: false, permissionGranted: false }}
+        />,
+      );
+      act(() =>
+        publishTerminalResult({
+          type: "terminal.start.result",
+          operationId: startRequestId(send),
+          succeeded: true,
+          terminalId,
+          code: null,
+          message: "Started.",
+        }),
+      );
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    });
+
+    it("retires a previously observed session after a different owner takes over", async () => {
+      const { view, send, peer } = await connectTerminal();
+      view.rerender(
+        <TerminalWorkspace
+          {...terminalProps}
+          send={send}
+          capability={{ ...capability, active: true, ownedByClient: true, terminalId }}
+        />,
+      );
+      view.rerender(
+        <TerminalWorkspace
+          {...terminalProps}
+          send={send}
+          capability={{ ...capability, active: true, ownedByClient: false }}
+        />,
+      );
+      expect(peer.close).toHaveBeenCalledOnce();
+      expect(screen.getByText("Terminal is active on another paired device.")).toBeTruthy();
+    });
+
+    it("honors the matching Stop success even if the old socket missed the ended event", async () => {
+      const { send, peer } = await connectTerminal();
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      const stop = send.mock.calls
+        .map(([message]) => message)
+        .find((message) => message.type === "terminal.stop")!;
+      act(() =>
+        publishTerminalResult({
+          type: "terminal.stop.result",
+          operationId: stop.operationId,
+          succeeded: true,
+          message: "Terminal stopped.",
+        }),
+      );
+      expect(peer.close).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button", { name: "Start Terminal" })).toBeTruthy();
+    });
+
+    it("does not claim the shell is writable from a host status after a setup timeout", async () => {
+      vi.useFakeTimers();
+      await startTerminalNegotiation();
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      act(() =>
+        publishTerminalResult({
+          type: "terminal.status",
+          terminalId,
+          state: "active",
+          acknowledgedOffset: 0,
+        }),
+      );
+      expect(enter().disabled).toBe(true);
+      expect(screen.getByRole("status").textContent).toContain("did not finish");
+    });
+
+    it("uses a channel that is open when delivered without requiring another event", async () => {
+      await startTerminalNegotiation();
+      const channel = new FakeDataChannel();
+      act(() => FakePeerConnection.latest!.emitDataChannel(channel));
+      expect(enter().disabled).toBe(false);
+      act(() => channel.emit("open"));
+      expect(xtermFocus).toHaveBeenCalledOnce();
+    });
+
+    it("reattaches once on a channel error even if close never arrives", async () => {
+      const { send, channel, peer } = await connectTerminal();
+      act(() => channel.emit("error"));
+      expect(peer.close).toHaveBeenCalledOnce();
+      expect(enter().disabled).toBe(true);
+      act(() => channel.emit("close"));
+      expect(
+        send.mock.calls.filter(([message]) => message.type === "terminal.attach"),
+      ).toHaveLength(1);
+    });
+
+    it("still closes the peer when browser channel cleanup throws", async () => {
+      const { channel, peer } = await connectTerminal();
+      vi.spyOn(channel, "close").mockImplementation(() => {
+        throw new Error("already disposed");
+      });
+      act(ended);
+      expect(peer.close).toHaveBeenCalledOnce();
+      expect(enter().disabled).toBe(true);
+    });
+
+    it("clears the full input queue notice after input is accepted again", async () => {
+      const { channel } = await connectTerminal();
+      channel.bufferedAmount = 1024 * 1024;
+      act(() => xtermOnData.callback?.("a".repeat(256 * 1024)));
+      fireEvent.click(enter());
+      expect(screen.getByRole("status").textContent).toContain("queue is full");
+      channel.bufferedAmount = 0;
+      act(() => channel.emit("bufferedamountlow"));
+      fireEvent.click(enter());
+      expect(screen.getByRole("status").textContent).toBe("Windows PowerShell is active.");
+    });
+
+    it("leaves a hidden tab unfocused if visibility changes before the first layout", () => {
+      renderTerminal(vi.fn());
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      act(() => {
+        for (let frame = 0; frame < 2; frame++) {
+          const callbacks = [...animationFrameState.callbacks.values()];
+          animationFrameState.callbacks.clear();
+          for (const callback of callbacks) {
+            callback(frame * 16);
+          }
+        }
+      });
+      expect(xtermFocus).not.toHaveBeenCalled();
+    });
+
+    it("uses the last finger position when a selection ends between move events", () => {
+      vi.useFakeTimers();
+      renderTerminal(vi.fn());
+      const host = holdText();
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      fireEvent.touchEnd(host, { changedTouches: [{ identifier: 11, clientX: 155, clientY: 50 }] });
+      expect(xtermSelect).toHaveBeenLastCalledWith(10, 12, 6);
+    });
+
+    it("cancels a pending long press at shell exit", async () => {
+      vi.useFakeTimers();
+      await connectTerminal();
+      holdText();
+      act(ended);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(xtermSelect).not.toHaveBeenCalled();
+    });
+
+    it("keeps a pending permission prompt from locking Copy in the next shell", async () => {
+      const { send } = await connectTerminal();
+      let finish!: (value: string) => void;
+      copyTextToClipboard.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      selectText();
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      act(ended);
+      fireEvent.click(screen.getByRole("button", { name: "Start Terminal" }));
+      const op = send.mock.calls
+        .map(([m]) => m)
+        .filter((m) => m.type === "terminal.start")
+        .at(-1)!;
+      act(() =>
+        publishTerminalResult({
+          type: "terminal.start.result",
+          operationId: op.operationId,
+          terminalId: "replacement",
+          succeeded: true,
+          message: "Started.",
+          code: null,
+        }),
+      );
+      selectText();
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Copy" }).disabled).toBe(false);
+      await act(async () => {
+        finish("copied");
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+    });
+
+    it("handles denied paste reads without passing the event to xterm", () => {
+      renderTerminal(vi.fn());
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: {
+          getData: () => {
+            throw new DOMException("Denied", "NotAllowedError");
+          },
+        },
+      });
+      fireEvent(output(), event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(xtermPaste).not.toHaveBeenCalled();
+      expect(screen.getByRole("status").textContent).toContain("clipboard");
+    });
+  });
+
   it.each(["start", "attach"])(
     "ignores unsolicited %s results for another operation",
     async (kind) => {

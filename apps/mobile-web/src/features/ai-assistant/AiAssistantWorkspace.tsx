@@ -13,6 +13,7 @@ import {
   assistantResetTranscript,
 } from "../../foundation/ai-assistant/assistantTranscripts";
 import { useSpeechDictation } from "../../foundation/input/useSpeechDictation";
+import { isCompositionKey } from "../../ui/isCompositionKey";
 import "./ai-assistant.css";
 
 interface Props {
@@ -40,11 +41,6 @@ const workingPhrases = [
   "Investigating…",
   "Putting the answer together…",
 ];
-// Some IMEs clear isComposing before the final Enter keydown.
-function isCompositionKey(event: { isComposing: boolean; keyCode?: number }) {
-  return event.isComposing || event.keyCode === 229;
-}
-
 const maximumConversationMessages = 32;
 const maximumQuestionLength = 16 * 1024;
 const truncateQuestion = (value: string) => {

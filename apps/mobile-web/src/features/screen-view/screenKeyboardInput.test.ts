@@ -101,3 +101,26 @@ describe("screen keyboard input", () => {
     expect(screenKeyboardMessage(keyEvent("Shift", { shiftKey: true }))).toBeNull();
   });
 });
+
+it("leaves the IME commit on a browser that clears isComposing early to the editor", () => {
+  expect(screenKeyboardMessage(keyEvent("Enter", { keyCode: 229 }))).toBeNull();
+});
+it.each([
+  ["!", "Digit1", "1"],
+  ["?", "Slash", "/"],
+  [":", "Semicolon", ";"],
+  ["~", "Backquote", "`"],
+])("sends a shifted shortcut using its PC base key for %s", (key, code, base) => {
+  expect(screenKeyboardMessage(keyEvent(key, { code, ctrlKey: true, shiftKey: true }))).toEqual({
+    type: "keyboard.special",
+    key: base,
+    modifiers: ["Control", "Shift"],
+  });
+});
+it.each([
+  ["End", "Numpad1"],
+  ["Delete", "NumpadDecimal"],
+  ["ArrowUp", "Numpad8"],
+])("keeps navigation %s when Num Lock is off", (key, code) => {
+  expect(screenKeyboardMessage(keyEvent(key, { code }))).toEqual({ type: "keyboard.special", key });
+});

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { isCompositionKey } from "../isCompositionKey";
 
 interface ModalDialogProps {
   actionsClassName?: string | undefined;
@@ -260,7 +261,7 @@ export function ModalDialog({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          if (!event.defaultPrevented) {
+          if (!event.defaultPrevented && !isCompositionKey(event.nativeEvent)) {
             event.preventDefault();
             closeDialog();
           }

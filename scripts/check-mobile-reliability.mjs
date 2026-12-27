@@ -14,6 +14,27 @@ const server = await createServer({
       name: "tools-layout-probe",
       configureServer(vite) {
         vite.middlewares.use(async (req, res, next) => {
+          if (req.url === "/accent-preview") {
+            res.setHeader("Content-Type", "text/html");
+            res.end(
+              await vite.transformIndexHtml(
+                "/accent-preview",
+                `
+              <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+              <main id="root"></main><script type="module">
+              import "/src/styles.css";
+              import "/src/features/settings/settings.css";
+              import {createElement as h} from "react";
+              import {createRoot} from "react-dom/client";
+              import {AccentColorSetting} from "/src/features/settings/AccentColorSetting.tsx";
+              createRoot(document.getElementById("root")).render(h(AccentColorSetting, {
+                accentColor:null,accentColorOverridden:false,setHostAccentColor:()=>{window.applied=true}
+              }));
+              </script>`,
+              ),
+            );
+            return;
+          }
           if (req.url === "/custom-trackpad-preview") {
             res.setHeader("Content-Type", "text/html");
             res.end(
@@ -120,6 +141,7 @@ try {
         await page.goto(origin + "probe");
         await checkStorage(context, page, origin);
       }
+      await checkAccent(await context.newPage(), origin);
       await checkCustomTrackpad(await context.newPage(), origin);
       await checkRemote(await context.newPage(), origin);
       await checkLayout(await context.newPage(), origin, engine.name());
@@ -130,6 +152,28 @@ try {
   }
 } finally {
   await server.close();
+}
+
+async function checkAccent(page, origin) {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(origin + "accent-preview");
+  await page.getByRole("button", { name: "Theme default" }).click();
+  const hex = page.getByRole("textbox", { name: "Hex color" });
+  const apply = page.getByRole("button", { name: "Apply" });
+  await hex.selectText();
+  await page.keyboard.insertText("#12345678");
+  await apply.click();
+  assert.equal(
+    await page.evaluate(() => Boolean(window.applied)),
+    false,
+    "An invalid accent must not be silently truncated and applied",
+  );
+  assert.equal(await hex.getAttribute("aria-invalid"), "true");
+  await hex.selectText();
+  await page.keyboard.insertText("#123456");
+  await apply.click();
+  assert.equal(await page.evaluate(() => Boolean(window.applied)), true);
+  await page.close();
 }
 
 async function checkRemote(page, origin) {

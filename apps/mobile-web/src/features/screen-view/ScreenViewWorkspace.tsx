@@ -633,7 +633,7 @@ export default function ScreenViewWorkspace({
       if (
         target instanceof Element &&
         target.closest(
-          "button, a[href], input, select, summary, [contenteditable], [role=dialog], textarea:not(.screen-view-keyboard-input)",
+          "button, a[href], input, select, summary, [contenteditable], dialog, [role=dialog], textarea:not(.screen-view-keyboard-input)",
         )
       ) {
         return;

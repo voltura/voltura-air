@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ModalDialog } from "../../ui/overlays/ModalDialog";
 
 interface AccentColorPickerDialogProps {
@@ -24,6 +24,18 @@ export function AccentColorPickerDialog({
 }: AccentColorPickerDialogProps) {
   const [draft, setDraft] = useState(initialColor);
   const [hsv, setHsv] = useState(() => hexToHsv(initialColor));
+  const dragging = useRef<number | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      dragging.current = null;
+    };
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pagehide", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pagehide", cancel);
+    };
+  }, []);
   const normalizedDraft = normalizeInput(draft);
   const valid = canonicalColorPattern.test(normalizedDraft);
   const hueColor = useMemo(() => hsvToHex({ hue: hsv.hue, saturation: 1, value: 1 }), [hsv.hue]);
@@ -75,7 +87,6 @@ export function AccentColorPickerDialog({
             aria-invalid={!valid}
             autoCapitalize="characters"
             inputMode="text"
-            maxLength={7}
             spellCheck={false}
             value={draft}
             onChange={(event) => {
@@ -116,9 +127,10 @@ export function AccentColorPickerDialog({
           }
         }}
         onPointerDown={(event) => {
-          if (event.button !== 0 || event.isPrimary === false) {
+          if (dragging.current !== null || event.button !== 0 || event.isPrimary === false) {
             return;
           }
+          dragging.current = event.pointerId;
           try {
             event.currentTarget.setPointerCapture?.(event.pointerId);
           } catch {
@@ -127,18 +139,38 @@ export function AccentColorPickerDialog({
           pickSurface(event.currentTarget, event.clientX, event.clientY);
         }}
         onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+          if (dragging.current !== event.pointerId) {
+            return;
+          }
+          if (!(event.buttons & 1)) {
+            dragging.current = null;
+            return;
+          }
+          pickSurface(event.currentTarget, event.clientX, event.clientY);
+        }}
+        onPointerUp={(event) => {
+          if (dragging.current === event.pointerId) {
+            // Browsers release capture automatically after up or cancel.
+            dragging.current = null;
             pickSurface(event.currentTarget, event.clientX, event.clientY);
           }
         }}
-        onPointerUp={(event) => {
-          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
+        onPointerLeave={(event) => {
+          if (
+            dragging.current === event.pointerId &&
+            !event.currentTarget.hasPointerCapture?.(event.pointerId)
+          ) {
+            dragging.current = null;
+          }
+        }}
+        onLostPointerCapture={(event) => {
+          if (dragging.current === event.pointerId) {
+            dragging.current = null;
           }
         }}
         onPointerCancel={(event) => {
-          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
+          if (dragging.current === event.pointerId) {
+            dragging.current = null;
           }
         }}
       >

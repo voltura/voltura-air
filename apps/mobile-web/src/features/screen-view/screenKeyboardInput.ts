@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../../ui/isCompositionKey";
 import type {
   KeyboardSpecialMessage,
   KeyboardTextMessage,
@@ -67,10 +68,10 @@ export function screenKeyboardMessage(
     | "key"
     | "metaKey"
     | "shiftKey"
-  >,
+  > & { keyCode?: number },
 ): ScreenKeyboardMessage | null {
   if (
-    event.isComposing ||
+    isCompositionKey(event) ||
     event.key === "Dead" ||
     event.key === "Process" ||
     event.key === "Unidentified" ||
@@ -85,7 +86,11 @@ export function screenKeyboardMessage(
     return { type: "keyboard.text", text: event.key };
   }
 
-  const key = screenSpecialKey(browserMediaKeyAliases.get(event.key) ?? event.key, event.code);
+  const key = screenSpecialKey(
+    browserMediaKeyAliases.get(event.key) ?? event.key,
+    event.code,
+    event.shiftKey,
+  );
   if (!key) {
     return null;
   }
@@ -101,16 +106,40 @@ function isPrintableText(key: string) {
   return key.length === 1 || Array.from(key).some((character) => character.codePointAt(0)! > 0x7f);
 }
 
-function screenSpecialKey(key: string, code: string) {
+const punctuationCodes = new Map([
+  ["Semicolon", ";"],
+  ["Equal", "="],
+  ["Comma", ","],
+  ["Minus", "-"],
+  ["Period", "."],
+  ["Slash", "/"],
+  ["Backquote", "`"],
+  ["BracketLeft", "["],
+  ["Backslash", "\\"],
+  ["BracketRight", "]"],
+  ["Quote", "'"],
+]);
+
+function screenSpecialKey(key: string, code: string, shifted: boolean) {
   if (key === " ") {
     return "Space";
+  }
+  if (supportedSpecialKeys.has(key)) {
+    return key;
   }
   if (code.startsWith("Numpad") && supportedSpecialKeys.has(code)) {
     return code;
   }
-  return supportedSpecialKeys.has(key) ||
-    /^[A-Za-z0-9]$/.test(key) ||
-    (key.length === 1 && shortcutPunctuation.includes(key))
+  if (shifted && key.length === 1) {
+    if (/^Digit[0-9]$/.test(code)) {
+      return code.slice(-1);
+    }
+    const base = punctuationCodes.get(code);
+    if (base) {
+      return base;
+    }
+  }
+  return /^[A-Za-z0-9]$/.test(key) || (key.length === 1 && shortcutPunctuation.includes(key))
     ? key
     : null;
 }

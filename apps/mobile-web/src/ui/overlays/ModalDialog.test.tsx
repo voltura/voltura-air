@@ -319,3 +319,20 @@ describe("ModalDialog", () => {
     });
   });
 });
+
+it.each([{ isComposing: true }, { keyCode: 229 }])(
+  "leaves composition Escape with the editor %o",
+  (state) => {
+    const close = vi.fn();
+    render(
+      <ModalDialog title="Edit" dismissLabel="Back" isOpen onClose={close}>
+        <input aria-label="Draft" />
+      </ModalDialog>,
+    );
+    const editor = screen.getByRole("textbox");
+    fireEvent.keyDown(editor, { key: "Escape", ...state });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(close).toHaveBeenCalledOnce();
+  },
+);

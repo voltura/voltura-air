@@ -78,3 +78,48 @@ describe("ConnectionSettingsSection", () => {
     expect(screen.getByRole("button", { name: "Take photo of QR code" })).toBeTruthy();
   });
 });
+
+const firstPc = { customName: false, id: "pc", name: "Desktop", url: "http://127.0.0.1" };
+const secondPc = { ...firstPc, id: "pc2", name: "Another" };
+it("clears manual diagnostics from the previous PC even when returning to it", async () => {
+  vi.spyOn(diagnostics, "copyTextToClipboard").mockResolvedValue("manual");
+  const section = (pc: typeof firstPc) => (
+    <ConnectionSettingsSection {...baseProps} activePc={pc} diagnostics={pc.name} />
+  );
+  const view = render(section(firstPc));
+  fireEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Diagnostics text" });
+  expect(box.value).toBe(firstPc.name);
+  for (const pc of [secondPc, firstPc]) {
+    view.rerender(section(pc));
+    expect(screen.queryByRole("textbox", { name: "Diagnostics text" })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  }
+});
+it("allows new diagnostics on another PC while the old copy is unresolved", async () => {
+  let complete!: (value: "manual") => void;
+  const copy = vi
+    .spyOn(diagnostics, "copyTextToClipboard")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    )
+    .mockResolvedValue("copied");
+  const section = (pc: typeof firstPc) => (
+    <ConnectionSettingsSection {...baseProps} activePc={pc} diagnostics={pc.name} />
+  );
+  const view = render(section(firstPc));
+  const button = () => screen.getByRole("button", { name: "Copy diagnostics" });
+  fireEvent.click(button());
+  view.rerender(section(secondPc));
+  fireEvent.click(button());
+  expect(copy).toHaveBeenLastCalledWith(secondPc.name);
+  await screen.findByText("Diagnostics copied.");
+  await act(async () => {
+    complete("manual");
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("textbox", { name: "Diagnostics text" })).toBeNull();
+  expect(screen.getByText("Diagnostics copied.")).toBeTruthy();
+});

@@ -309,3 +309,21 @@ it("does not jump local screen zoom when a pinch finger is replaced", () => {
     send.mock.calls.some(([m]) => m.type === "pointer.button" || m.type === "pointer.wheel"),
   ).toBe(false);
 });
+
+it("does not capture local dialog keys for the remote display", () => {
+  const { send, surface } = setup();
+  send.mockClear();
+  const { getByRole } = render(
+    <dialog open tabIndex={-1} aria-label="Controls">
+      Controls
+    </dialog>,
+  );
+  const dialog = getByRole("dialog", { name: "Controls" });
+  dialog.focus();
+  fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
+  expect(send).not.toHaveBeenCalled();
+  dialog.removeAttribute("open");
+  surface.focus();
+  fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
+  expect(send).toHaveBeenCalledOnce();
+});

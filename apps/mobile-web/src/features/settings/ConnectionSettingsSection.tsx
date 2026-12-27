@@ -49,17 +49,6 @@ export function ConnectionSettingsSection({
   const [manualHost, setManualHost] = useState("");
   const [manualHostError, setManualHostError] = useState("");
   const manualHostErrorId = useId();
-  const [copyDiagnosticsStatus, setCopyDiagnosticsStatus] = useState("");
-  const [manualDiagnostics, setManualDiagnostics] = useState("");
-  const [copyPending, setCopyPending] = useState(false);
-  const copyOwner = useRef({ mounted: true, pending: false });
-  useEffect(() => {
-    const owner = { mounted: true, pending: false };
-    copyOwner.current = owner;
-    return () => {
-      owner.mounted = false;
-    };
-  }, []);
   const [forgetTarget, setForgetTarget] = useState<
     (ConnectionSettingsProps["pairedPcs"][number] & { name: string }) | null
   >(null);
@@ -75,32 +64,6 @@ export function ConnectionSettingsSection({
   if (forgetTarget && !currentForgetTarget) {
     setForgetTarget(null);
   }
-
-  const copyDiagnostics = async () => {
-    const owner = copyOwner.current;
-    if (owner.pending) {
-      return;
-    }
-    owner.pending = true;
-    setCopyPending(true);
-    setCopyDiagnosticsStatus("");
-    setManualDiagnostics("");
-    const result = await copyTextToClipboard(diagnostics).catch(() => "manual" as const);
-    if (!owner.mounted) {
-      return;
-    }
-    owner.pending = false;
-    setCopyPending(false);
-    if (result === "copied") {
-      setCopyDiagnosticsStatus("Diagnostics copied.");
-      return;
-    }
-
-    setManualDiagnostics(diagnostics);
-    setCopyDiagnosticsStatus(
-      "Could not copy automatically. Select the diagnostics below and copy manually.",
-    );
-  };
 
   const submitManualHost = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -245,47 +208,15 @@ export function ConnectionSettingsSection({
         </button>
       </div>
 
-      <div className="install-card">
-        <div className="install-title">
-          <Clipboard aria-hidden="true" />
-          <span className="setting-label-with-info">
-            <span>Diagnostics</span>
-            <InfoButton
-              title="Connection diagnostics"
-              size="detailed"
-              description="Copies redacted connection details for troubleshooting. Pairing tokens, private reconnect keys, challenges, and proofs are not included."
-            />
-          </span>
-        </div>
-        <p>Copy redacted troubleshooting details.</p>
-        <button
-          type="button"
-          disabled={copyPending}
-          onClick={() => {
-            void copyDiagnostics();
-          }}
-        >
-          <Clipboard aria-hidden="true" />
-          <span>Copy diagnostics</span>
-        </button>
-        {copyDiagnosticsStatus && (
-          <p className="pairing-inline-status" role="status">
-            {copyDiagnosticsStatus}
-          </p>
-        )}
-        {manualDiagnostics && (
-          <textarea
-            aria-label="Diagnostics text"
-            className="text-input diagnostics-textarea"
-            onFocus={(event) => {
-              event.currentTarget.select();
-            }}
-            readOnly
-            rows={8}
-            value={manualDiagnostics}
-          />
-        )}
-      </div>
+      <ConnectionDiagnostics
+        key={JSON.stringify([
+          activePc?.id,
+          activePc?.url,
+          activePc?.hostIdentityFingerprint,
+          activePc?.hostIdentityPublicKey,
+        ])}
+        diagnostics={diagnostics}
+      />
 
       <div className="install-card">
         <div className="install-title">
@@ -327,5 +258,89 @@ export function ConnectionSettingsSection({
         </form>
       </div>
     </>
+  );
+}
+
+function ConnectionDiagnostics({ diagnostics }: Pick<ConnectionSettingsProps, "diagnostics">) {
+  const [copyDiagnosticsStatus, setCopyDiagnosticsStatus] = useState("");
+  const [manualDiagnostics, setManualDiagnostics] = useState("");
+  const [copyPending, setCopyPending] = useState(false);
+  const copyOwner = useRef({ mounted: true, pending: false });
+  useEffect(() => {
+    const owner = { mounted: true, pending: false };
+    copyOwner.current = owner;
+    return () => {
+      owner.mounted = false;
+    };
+  }, []);
+
+  const copyDiagnostics = async () => {
+    const owner = copyOwner.current;
+    if (owner.pending) {
+      return;
+    }
+    owner.pending = true;
+    setCopyPending(true);
+    setCopyDiagnosticsStatus("");
+    setManualDiagnostics("");
+    const result = await copyTextToClipboard(diagnostics).catch(() => "manual" as const);
+    if (!owner.mounted) {
+      return;
+    }
+    owner.pending = false;
+    setCopyPending(false);
+    if (result === "copied") {
+      setCopyDiagnosticsStatus("Diagnostics copied.");
+      return;
+    }
+
+    setManualDiagnostics(diagnostics);
+    setCopyDiagnosticsStatus(
+      "Could not copy automatically. Select the diagnostics below and copy manually.",
+    );
+  };
+
+  return (
+    <div className="install-card">
+      <div className="install-title">
+        <Clipboard aria-hidden="true" />
+        <span className="setting-label-with-info">
+          <span>Diagnostics</span>
+          <InfoButton
+            title="Connection diagnostics"
+            size="detailed"
+            description="Copies redacted connection details for troubleshooting. Pairing tokens, private reconnect keys, challenges, and proofs are not included."
+          />
+        </span>
+      </div>
+      <p>Copy redacted troubleshooting details.</p>
+      <button
+        type="button"
+        disabled={copyPending}
+        onClick={() => {
+          void copyDiagnostics();
+        }}
+      >
+        <Clipboard aria-hidden="true" />
+        <span>Copy diagnostics</span>
+      </button>
+      {copyDiagnosticsStatus && (
+        <p className="pairing-inline-status" role="status">
+          {copyDiagnosticsStatus}
+        </p>
+      )}
+      {manualDiagnostics && (
+        <textarea
+          aria-label="Diagnostics text"
+          className="text-input diagnostics-textarea"
+          onFocus={(event) => {
+            event.currentTarget.select();
+          }}
+          readOnly
+          rows={8}
+          value={manualDiagnostics}
+        />
+      )}
+    </div>
   );
 }

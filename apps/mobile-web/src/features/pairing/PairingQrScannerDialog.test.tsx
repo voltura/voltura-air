@@ -81,7 +81,7 @@ describe("PairingQrScannerDialog", () => {
     expect(canUseLivePairingQrScanner("http:")).toBe(false);
   });
 
-  function preview() {
+  function preview(attemptId = 27) {
     vi.useFakeTimers();
     const camera = fakeStream();
     Object.defineProperty(navigator, "mediaDevices", {
@@ -99,7 +99,9 @@ describe("PairingQrScannerDialog", () => {
       dispose = vi.fn(),
       decode = vi.fn().mockResolvedValue("offline");
     vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose });
-    render(<PairingQrScannerDialog attemptId={27} onAccept={accept} onFallback={fallback} />);
+    render(
+      <PairingQrScannerDialog attemptId={attemptId} onAccept={accept} onFallback={fallback} />,
+    );
     const video = screen.getByLabelText<HTMLVideoElement>("Camera view for pairing QR code");
     return { camera, video, accept, fallback, dispose, decode };
   }
@@ -394,24 +396,8 @@ describe("PairingQrScannerDialog", () => {
   });
 
   it("waits for fresh presented frames and cancels an outstanding callback on stall", async () => {
-    vi.useFakeTimers();
-    const owned = fakeStream();
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: { getUserMedia: () => Promise.resolve(owned.stream) },
-    });
-    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
-    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-      getImageData: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
-    const decode = vi.fn().mockResolvedValue(null);
-    const dispose = vi.fn();
-    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose });
-    const fallback = vi.fn();
-    render(<PairingQrScannerDialog attemptId={25} onAccept={vi.fn()} onFallback={fallback} />);
-    const video = screen.getByLabelText<HTMLVideoElement>("Camera view for pairing QR code");
+    const { camera: owned, video, decode, dispose, fallback } = preview(25);
+    decode.mockResolvedValue(null);
     let callback: VideoFrameRequestCallback | undefined;
     let requestId = 0;
     const request = vi.fn((handler: VideoFrameRequestCallback) => {
@@ -443,25 +429,10 @@ describe("PairingQrScannerDialog", () => {
   });
 
   it("discards an in-flight decode across mute and resumes after fresh camera progress", async () => {
-    vi.useFakeTimers();
-    const owned = fakeStream();
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: { getUserMedia: () => Promise.resolve(owned.stream) },
-    });
-    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
-    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(480);
+    const { camera: owned, decode, accept, fallback } = preview(26);
     const time = vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockReturnValue(0);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-      getImageData: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
     const firstFrame = deferred<string>();
-    const decode = vi.fn().mockReturnValueOnce(firstFrame.promise).mockResolvedValue("fresh");
-    vi.mocked(createQrDecoderSession).mockReturnValue({ decode, dispose: vi.fn() });
-    const accept = vi.fn(() => true);
-    const fallback = vi.fn();
-    render(<PairingQrScannerDialog attemptId={26} onAccept={accept} onFallback={fallback} />);
+    decode.mockReturnValueOnce(firstFrame.promise).mockResolvedValue("fresh");
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(decode).toHaveBeenCalledOnce();
     await act(async () => {

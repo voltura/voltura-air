@@ -8,6 +8,8 @@ import { checkLayout } from "./check-mobile-preview-layout.mjs";
 const root = fileURLToPath(new URL("../apps/mobile-web/", import.meta.url));
 const server = await createServer({
   root,
+  // The preview plugin changes Vite’s dependency hash. Keep the dev client’s lazy workers valid.
+  cacheDir: "node_modules/.vite-mobile-reliability",
   logLevel: "error",
   server: { host: "127.0.0.1", port: 0, open: false },
   plugins: [

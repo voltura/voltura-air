@@ -40,8 +40,6 @@ interface AppleStartupDevice {
   dpr: number;
 }
 
-ignoreDevSocketResets();
-
 export default defineConfig({
   base: appBase,
   optimizeDeps: {
@@ -61,6 +59,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    devSocketResets(),
     appleStartupImages(appBase),
     offlineShellWorker(),
     webBuildIdFile(webBuildId, buildOutputDirectory),
@@ -178,20 +177,27 @@ function startupFileName(
   return `${device.name}-${device.width}x${device.height}-${device.dpr}x-${theme}-${orientation}.png`;
 }
 
-function ignoreDevSocketResets(): void {
-  if (process.env.NODE_ENV === "production") {
-    return;
-  }
-
-  process.on("uncaughtException", (error: unknown) => {
-    const socketError = error as { code?: string; syscall?: string; message?: string };
-    if (socketError.code === "ECONNRESET" && socketError.syscall === "read") {
+function devSocketResets(): Plugin {
+  const handleException = (error: unknown) => {
+    const socketError = error as { code?: string; syscall?: string } | null;
+    if (socketError?.code === "ECONNRESET" && socketError.syscall === "read") {
       console.warn("Ignored mobile dev-server socket reset.");
       return;
     }
-
     throw error;
-  });
+  };
+  return {
+    name: "mobile-dev-socket-resets",
+    apply: "serve",
+    configureServer() {
+      if (process.env.NODE_ENV !== "production") {
+        process.on("uncaughtException", handleException);
+      }
+    },
+    closeBundle() {
+      process.off("uncaughtException", handleException);
+    },
+  };
 }
 
 function webBuildIdFile(buildId: string, outputDirectory: string): Plugin {

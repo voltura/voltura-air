@@ -10,6 +10,7 @@ const server = await createServer({
   configFile: path.join(mobileRoot, "vite.config.ts"),
   logLevel: "error",
   root: mobileRoot,
+  cacheDir: "node_modules/.vite-screen-layout",
   server: { host: "127.0.0.1", port: 0 },
 });
 

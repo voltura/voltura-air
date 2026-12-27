@@ -414,6 +414,11 @@
     grid-template-rows: auto auto minmax(300px, 1fr) minmax(144px, 1fr);
     overflow-y: auto;
   }
+
+  .remote-kodi-utility-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
 }
 
 @media (width <= 560px), (height <= 760px) {

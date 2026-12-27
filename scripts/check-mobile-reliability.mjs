@@ -224,7 +224,9 @@ async function checkRemote(page, origin) {
       [320, 568],
       [375, 667],
       [390, 844],
+      [568, 768],
       [768, 1024],
+      [1024, 768],
       [800, 600],
       [844, 390],
     ]) {
@@ -247,6 +249,20 @@ async function checkRemote(page, origin) {
               )
             ) {
               return el.getAttribute("aria-label") || "unreachable navigation control";
+            }
+          }
+          const kodi = root.querySelector(".remote-kodi-utility-grid");
+          if (kodi?.clientWidth && window.innerHeight > 760) {
+            const panel = root.querySelector(".remote-utility-section").getBoundingClientRect();
+            const grid = kodi.getBoundingClientRect();
+            if (
+              grid.top < panel.top - 1 ||
+              grid.bottom > Math.min(panel.bottom, window.innerHeight) + 1
+            ) {
+              return "Kodi tools need scrolling";
+            }
+            for (const title of kodi.querySelectorAll("button span")) {
+              if (title.scrollWidth > title.clientWidth + 1) return "cropped Kodi label";
             }
           }
           const label = root.querySelector('button[aria-label="Open URL"] span');

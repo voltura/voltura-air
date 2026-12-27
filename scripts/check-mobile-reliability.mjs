@@ -14,6 +14,37 @@ const server = await createServer({
       name: "tools-layout-probe",
       configureServer(vite) {
         vite.middlewares.use(async (req, res, next) => {
+          if (req.url?.startsWith("/remote-preview")) {
+            res.setHeader("Content-Type", "text/html");
+            res.end(
+              await vite.transformIndexHtml(
+                "/remote-preview",
+                `
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module">
+            import "/src/styles.css";
+            import {createElement as h, useState} from "react";
+            import {createRoot} from "react-dom/client";
+            import {RemoteMode} from "/src/features/modes/remote/RemoteMode.tsx";
+            import {defaultRemoteSettings} from "/src/foundation/settings/remoteSettings.ts";
+            const noop=()=>{};
+            function Preview(){
+              const [open,setOpen]=useState(false);
+              return h("main",{className:"app-shell remote-active"+(open?" remote-utility-open bottom-mode-navigation-hidden":" has-mode-navigation")},
+                h("header",{style:{height:"44px"}},"Remote"),
+                !open&&h("nav",{className:"tabs top-mode-tabs"},h("button",null,"Remote")),
+                h(RemoteMode,{onUtilityPanelOpenChange:setOpen,
+                  remoteSettings:{...defaultRemoteSettings,mode:location.search.includes("kodi")?"kodi":"standard",navigationRing:!location.search.includes("dpad")},
+                  appLaunchActions:[{id:"sample",label:"Sample",kind:"browser"}], audioState:null, onPointerButtonClick:noop,onPointerMove:noop,onPowerAction:noop,onAppLaunch:noop,onUrlOpen:noop,
+                  pendingUrlOpen:false,pendingAppLaunchId:null,pendingPowerAction:null,powerActionResult:null,
+                  powerCapabilities:{lock:true,shutdown:true},urlOpenCapability:{canOpen:true},urlOpenResult:null,sendSpecial:noop}),
+                !open&&h("nav",{className:"tabs bottom-mode-tabs"},h("button",null,"Remote")));
+            }
+            createRoot(document.getElementById("root")).render(h(Preview));
+            </script>`,
+              ),
+            );
+            return;
+          }
           if (req.url !== "/tools-preview") return next();
           res.setHeader("Content-Type", "text/html");
           res.end(
@@ -60,6 +91,7 @@ try {
         await page.goto(origin + "probe");
         await checkStorage(context, page, origin);
       }
+      await checkRemote(await context.newPage(), origin);
       await checkLayout(await context.newPage(), origin, engine.name());
       console.log(engine.name(), "passed");
     } finally {
@@ -68,6 +100,51 @@ try {
   }
 } finally {
   await server.close();
+}
+
+async function checkRemote(page, origin) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  for (const mode of ["standard", "dpad", "kodi", "kodi-dpad"]) {
+    await page.goto(origin + "remote-preview?" + mode);
+    for (const [width, height] of [
+      [320, 568],
+      [375, 667],
+      [390, 844],
+      [768, 1024],
+      [800, 600],
+      [844, 390],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const action of ["Fn", "Main"]) {
+        await button(action).waitFor({ state: "visible", timeout: 5000 });
+        const issue = await page.locator(".remote-mode").evaluate((root) => {
+          const nav = root.querySelector(".remote-navigation-section");
+          const bounds = (
+            getComputedStyle(nav).display === "contents" ? root : nav
+          ).getBoundingClientRect();
+          for (const el of nav.querySelectorAll("button, [role=button]")) {
+            const box = el.getBoundingClientRect();
+            if (!box.width) continue;
+            if (
+              box.top < bounds.top - 1 ||
+              box.bottom > bounds.bottom + 1 ||
+              !el.contains(
+                document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
+              )
+            ) {
+              return el.getAttribute("aria-label") || "unreachable navigation control";
+            }
+          }
+          const label = root.querySelector('button[aria-label="Open URL"] span');
+          return label.scrollWidth > label.clientWidth + 1 ? "cropped Open URL" : null;
+        });
+        assert.equal(issue, null, `${mode} ${width} × ${height} ${action} — ${issue}`);
+        await button(action).tap({ timeout: 5000 });
+      }
+      await button("Fn").waitFor({ state: "visible", timeout: 5000 });
+    }
+  }
+  await page.close();
 }
 
 async function checkStorage(context, page, origin) {

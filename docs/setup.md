@@ -176,7 +176,8 @@ resource boundaries cover success, expected failure, and cleanup/restoration.
 
 With Playwright Chromium and WebKit installed, run
 `node scripts/check-mobile-reliability.mjs` for tool discovery, favorites,
-Files and Screen layouts in both themes. Chromium also checks a 128 MiB plus
+Files and Screen layouts in both themes, and Remote button reachability across
+phone and tablet sizes. Chromium also checks a 128 MiB plus
 17 byte browser file and cross-tab cleanup. Native iPhone saving needs a device.
 
 Set `VOLTURA_AIR_ENDURANCE=1` for the host tests to exercise 500 reconnects,

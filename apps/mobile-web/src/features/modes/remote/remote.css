@@ -99,6 +99,11 @@
   font-weight: 700;
 }
 
+.remote-utility-grid button > span:not(.remote-app-launch-label) {
+  white-space: normal;
+  line-height: 1.1;
+}
+
 .remote-utility-grid button.remote-switch-app {
   touch-action: none;
 }
@@ -154,6 +159,7 @@
 
 .remote-dpad {
   display: grid;
+  pointer-events: none;
   grid-template-columns: repeat(3, minmax(64px, 86px));
   grid-template-areas:
     ". up ."
@@ -165,6 +171,7 @@
 }
 
 .remote-dpad button {
+  pointer-events: auto;
   min-height: 58px;
   padding: 0;
   font-weight: 800;
@@ -397,7 +404,16 @@
 
 .remote-mode.remote-utility-open .remote-utility-section {
   display: grid;
-  padding-bottom: 56px;
+  align-content: start;
+  padding-bottom: 9px;
+}
+
+@media (width > 560px) and (height > 760px) {
+  /* App shortcuts scroll inside their own row without collapsing navigation. */
+  .remote-mode.remote-utility-open {
+    grid-template-rows: auto auto minmax(300px, 1fr) minmax(144px, 1fr);
+    overflow-y: auto;
+  }
 }
 
 @media (width <= 560px), (height <= 760px) {
@@ -405,23 +421,34 @@
     grid-template-rows: auto auto minmax(0, 1fr);
   }
 
-  .remote-mode.remote-utility-open {
-    grid-template-rows: minmax(0, 1fr);
-  }
-
   .remote-mode.remote-utility-open .remote-media-section,
-  .remote-mode.remote-utility-open .remote-volume-section,
-  .remote-mode.remote-utility-open .remote-navigation-section {
+  .remote-mode.remote-utility-open .remote-volume-section {
     display: none;
   }
 
-  .remote-mode.remote-utility-open .remote-utility-section {
-    display: grid;
-    align-content: start;
+  /* Keep the same Main button when only the helpers fit on screen. */
+  @media (height <= 760px) and ((aspect-ratio < 1/1) or (height > 520px)) {
+    .remote-mode.remote-utility-open {
+      grid-template-rows: minmax(0, 1fr) auto;
+    }
+
+    .remote-mode.remote-utility-open .remote-navigation-section {
+      display: contents;
+    }
+
+    .remote-mode.remote-utility-open .remote-navigation-section > :not(.remote-floating-fn) {
+      display: none;
+    }
+
+    .remote-mode.remote-utility-open .remote-floating-fn {
+      position: static;
+      grid-row: 2;
+      justify-self: end;
+    }
   }
 }
 
-@media (orientation: portrait) and (width <= 560px) and (height >= 760px) {
+@media (orientation: portrait) and (width <= 560px) and (height > 760px) {
   .remote-mode.remote-utility-open {
     grid-template-rows: minmax(200px, 1fr) minmax(280px, 36svh);
   }
@@ -505,6 +532,60 @@
 
   .remote-navigation-section-kodi .remote-navigation-ring {
     width: min(36svh, calc(100% - 106px), 176px);
+  }
+}
+
+@media (height <= 650px) and ((aspect-ratio < 1/1) or (height > 520px)) {
+  .remote-mode:not(.remote-utility-open) {
+    grid-template-rows: auto auto minmax(calc(196px + var(--mode-bottom-safe-area, 0px)), 1fr);
+    overflow-y: auto;
+  }
+
+  .remote-media-section,
+  .remote-volume-section {
+    padding-block: 4px;
+  }
+
+  .remote-primary-grid button {
+    gap: 2px;
+    padding-block: 2px;
+  }
+
+  .remote-primary-grid button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .remote-kodi-action-rail {
+    top: 4px;
+    bottom: calc(54px + var(--mode-bottom-safe-area, 0px));
+    gap: 2px;
+  }
+
+  .remote-navigation-section .remote-navigation-ring {
+    width: min(146px, 56vw);
+  }
+
+  .remote-navigation-section-kodi .remote-navigation-ring {
+    max-width: calc(100% - 96px);
+  }
+
+  .remote-dpad {
+    gap: 4px;
+  }
+
+  .remote-dpad button {
+    min-height: 44px;
+  }
+
+  .remote-navigation-section .remote-section-title,
+  .remote-media-section .remote-section-title,
+  .remote-volume-section .remote-section-title {
+    display: none;
+  }
+
+  .remote-navigation-section {
+    gap: 0;
   }
 }
 

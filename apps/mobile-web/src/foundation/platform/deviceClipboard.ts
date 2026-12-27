@@ -6,20 +6,24 @@ export type DeviceClipboardWriteResult =
   | { status: "copied" }
   | { status: "denied" | "failed" | "unavailable" };
 
+function supportsClipboardMethod(name: "readText" | "writeText" | "write"): boolean {
+  try {
+    return window.isSecureContext === true && typeof navigator.clipboard?.[name] === "function";
+  } catch {
+    return false;
+  }
+}
+
 export function canReadTextFromDeviceClipboard(): boolean {
-  return window.isSecureContext && typeof navigator.clipboard?.readText === "function";
+  return supportsClipboardMethod("readText");
 }
 
 export function canWriteTextToDeviceClipboard(): boolean {
-  return window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
+  return supportsClipboardMethod("writeText");
 }
 
 export function canWriteDeferredTextToDeviceClipboard(): boolean {
-  return (
-    window.isSecureContext &&
-    typeof navigator.clipboard?.write === "function" &&
-    typeof ClipboardItem === "function"
-  );
+  return supportsClipboardMethod("write") && typeof ClipboardItem === "function";
 }
 
 export async function readTextFromDeviceClipboard(): Promise<DeviceClipboardReadResult> {

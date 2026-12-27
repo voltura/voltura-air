@@ -1,4 +1,8 @@
-import { readLocalStorage, writeLocalStorage } from "../platform/browserStorage";
+import {
+  hasVolatileOverride,
+  readLocalStorage,
+  writeLocalStorage,
+} from "../platform/browserStorage";
 
 export const maxSavedSnippets = 20;
 export const maxSnippetLength = 4096;
@@ -50,6 +54,10 @@ export function loadTextSnippets(clientId: string): SavedTextSnippet[] {
   } catch {
     return [];
   }
+}
+
+export function hasUnsavedSnippets(clientId: string): boolean {
+  return hasVolatileOverride(textSnippetsKey(clientId));
 }
 
 export function saveTextSnippets(clientId: string, snippets: SavedTextSnippet[]): void {

@@ -47,7 +47,12 @@ export function GlobalOperationFeedback({
     feedback = { message: clipboardReadResult.message, tone: "success" };
   } else if (!feedback && tab !== "text-transfer" && pendingTextTransfer) {
     feedback = { message: "Waiting for the PC to send text…", tone: "pending" };
-  } else if (!feedback && tab !== "text-transfer" && textTransferResult) {
+  } else if (
+    !feedback &&
+    tab !== "text-transfer" &&
+    textTransferResult &&
+    textTransferResult.code !== "VAIR-TEXT-NOT-SENT"
+  ) {
     feedback = {
       message: textTransferResult.message,
       tone: textTransferResult.succeeded ? "success" : "error",

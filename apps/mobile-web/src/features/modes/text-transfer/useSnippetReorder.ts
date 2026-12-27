@@ -143,6 +143,8 @@ export function useSnippetReorder({ clientId, setSnippets, snippets }: UseSnippe
     if (!touch) {
       return;
     }
+    // A new physical contact is not the synthetic click following the last drag.
+    suppressSnippetClickUntilRef.current = 0;
     const mode = event.currentTarget.closest<HTMLElement>(
       ".text-transfer-mode, .clipboard-read-mode",
     );

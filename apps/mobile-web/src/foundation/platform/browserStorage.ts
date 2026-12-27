@@ -1,5 +1,9 @@
 const volatileOverrides = new Map<string, string | null>();
 
+export function hasVolatileOverride(key: string): boolean {
+  return volatileOverrides.has(key);
+}
+
 export function readLocalStorage(key: string, storage?: Storage): string | null {
   if (!storage && volatileOverrides.has(key)) {
     return volatileOverrides.get(key) ?? null;

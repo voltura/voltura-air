@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createLocalId } from "../identity/localId";
 import type { ClipboardGetResultMessage, ClientMessage } from "../protocol/messages";
 import type { ConnectionState } from "./connectionTypes";
@@ -11,8 +11,9 @@ export function useClipboardRead(
   state: ConnectionState,
   connectionEpoch: number,
   send: (payload: ClientMessage) => boolean | void,
+  allowed = true,
 ) {
-  const [clipboardText, setClipboardText] = useState("");
+  const [clipboardText, setVisibleText] = useState("");
   const [clipboardReadResult, setClipboardReadResult] = useState<ClipboardGetResultMessage | null>(
     null,
   );
@@ -75,15 +76,33 @@ export function useClipboardRead(
     };
   }, [pendingOperationId]);
 
+  const cancelVisibleRead = useCallback(() => {
+    pendingOperationRef.current = null;
+    setPendingOperationId(null);
+    setClipboardReadResult(null);
+  }, []);
+
+  const setClipboardText = useCallback(
+    (text: string) => {
+      cancelVisibleRead();
+      setVisibleText(text);
+    },
+    [cancelVisibleRead],
+  );
+
+  useLayoutEffect(() => {
+    if (!allowed) {
+      cancelVisibleRead();
+      cancelClipboardReadForDevice();
+    }
+  }, [allowed, cancelClipboardReadForDevice, cancelVisibleRead]);
+
   useCommandConnectionLifetime(state, connectionEpoch, () => {
     settlePendingDeviceClipboardRead(
       "VAIR-CLIPBOARD-DISCONNECTED",
       "The PC disconnected before returning clipboard text.",
     );
-    pendingOperationRef.current = null;
     setClipboardText("");
-    setClipboardReadResult(null);
-    setPendingOperationId(null);
   });
 
   useEffect(
@@ -107,12 +126,19 @@ export function useClipboardRead(
   }, [clipboardReadResult]);
 
   const requestClipboardRead = (): string | null => {
-    if (state !== "paired" || pendingOperationRef.current !== null) {
+    if (!allowed || state !== "paired" || pendingOperationRef.current !== null) {
       return null;
     }
 
     const operationId = createLocalId();
     if (send({ type: "clipboard.get", operationId }) === false) {
+      setClipboardReadResult({
+        type: "clipboard.get.result",
+        operationId,
+        succeeded: false,
+        code: "VAIR-CLIPBOARD-READ-FAILED",
+        message: "Could not request PC clipboard text. Reconnect and try again.",
+      });
       return null;
     }
     pendingOperationRef.current = operationId;
@@ -122,7 +148,7 @@ export function useClipboardRead(
   };
 
   const requestClipboardReadForDevice = (): Promise<ClipboardGetResultMessage> | null => {
-    if (state !== "paired") {
+    if (!allowed || state !== "paired") {
       return null;
     }
 
@@ -179,7 +205,7 @@ export function useClipboardRead(
     setPendingOperationId(null);
     setClipboardReadResult(result);
     if (result.succeeded && typeof result.text === "string") {
-      setClipboardText(result.text);
+      setVisibleText(result.text);
     }
     return true;
   };

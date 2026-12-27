@@ -56,7 +56,7 @@ export function useTextTransfer(
   });
 
   useEffect(() => {
-    if (textTransferResult === null) {
+    if (textTransferResult === null || textTransferResult.code === "VAIR-TEXT-NOT-SENT") {
       return;
     }
 
@@ -80,6 +80,13 @@ export function useTextTransfer(
 
     const operationId = createLocalId();
     if (send({ type: "text.send", operationId, text, sendEnter }) === false) {
+      setTextTransferResult({
+        type: "text.send.result",
+        operationId,
+        succeeded: false,
+        code: "VAIR-TEXT-NOT-SENT",
+        message: "Could not send text. Reconnect and try again.",
+      });
       return null;
     }
     pendingOperationRef.current = operationId;

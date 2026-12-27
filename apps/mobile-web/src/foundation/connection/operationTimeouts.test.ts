@@ -226,3 +226,26 @@ describe("authenticated command lifetime", () => {
     },
   );
 });
+
+it("replaces old success feedback when the next text transfer is refused", () => {
+  const send = vi
+    .fn<(message: ClientMessage) => boolean>()
+    .mockReturnValueOnce(true)
+    .mockReturnValueOnce(false);
+  const { result } = renderHook(() => useTextCase(send));
+  act(() => {
+    result.current.request();
+  });
+  const request = send.mock.calls[0]![0];
+  if (request.type !== "text.send") {
+    throw new Error("Missing text transfer");
+  }
+  act(() => {
+    result.current.complete(request.operationId);
+  });
+  expect(result.current.feedback?.succeeded).toBe(true);
+  act(() => {
+    expect(result.current.request()).toBeNull();
+  });
+  expect(result.current.feedback?.succeeded).toBe(false);
+});

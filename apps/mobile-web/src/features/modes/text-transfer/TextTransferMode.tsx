@@ -65,6 +65,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
   if (clipboardContext.clientId !== props.clientId || clipboardContext.isEditing !== isEditing) {
     setClipboardContext({ clientId: props.clientId, isEditing });
     setPhoneClipboardPending(false);
+    setPhoneClipboardFeedback(null);
   }
   const [keyboardInputMode, setKeyboardInputMode] = useState<KeyboardInputMode>("text");
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -170,6 +171,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
       props.draft === pendingClear.submittedText &&
       draftRevision.current === pendingClear.draftRevision
     ) {
+      setPhoneClipboardFeedback(null);
       onDraftChange("");
     }
   }, [onDraftChange, props.draft, result]);
@@ -210,6 +212,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
   };
 
   const loadSnippet = (snippet: SavedTextSnippet) => {
+    setPhoneClipboardFeedback(null);
     props.onDraftChange(snippet.text);
     setSnippetCopyFeedback({ name: snippet.name });
   };
@@ -220,6 +223,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
       return;
     }
 
+    const previousFocus = document.activeElement;
     const sourceText = props.draft;
     const sourceRevision = draftRevision.current;
     const selectionStart = editor.selectionStart;
@@ -284,6 +288,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
       const nextEditor = editorRef.current;
       if (
         !nextEditor ||
+        (document.activeElement !== previousFocus && document.activeElement !== document.body) ||
         !mountedRef.current ||
         !editingRef.current ||
         generation !== clipboardGenerationRef.current ||
@@ -311,6 +316,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
       const currentEditor = editorRef.current;
       if (
         currentEditor !== editor ||
+        document.activeElement !== editor ||
         !editingRef.current ||
         currentEditor.inputMode !== inputMode
       ) {
@@ -337,17 +343,23 @@ export function TextTransferMode(props: TextTransferModeProps) {
         <div>
           <h1>Send text to PC</h1>
           <p>
-            {target.mode === "focused"
-              ? "Text will be sent to the currently focused application."
-              : target.mode === "clipboard"
-                ? "Text will be copied to the Windows clipboard."
-                : `Text will be sent to ${target.displayName}.`}
+            {!target.available && props.supported
+              ? "Check the text destination on your PC."
+              : target.mode === "focused"
+                ? "Text will be sent to the currently focused application."
+                : target.mode === "clipboard"
+                  ? "Text will be copied to the Windows clipboard."
+                  : `Text will be sent to ${target.displayName}.`}
           </p>
         </div>
       </header>
 
       <div className="text-transfer-warning text-transfer-warning-with-info">
-        <span>{destinationGuidance.summary}</span>
+        {!target.available && props.supported ? (
+          <span role="alert">{target.displayName} is unavailable.</span>
+        ) : (
+          <span>{destinationGuidance.summary}</span>
+        )}
         <InfoButton
           title={destinationGuidance.title}
           description={destinationGuidance.description}
@@ -451,6 +463,7 @@ export function TextTransferMode(props: TextTransferModeProps) {
             readOnly={!isEditing}
             value={props.draft}
             onChange={(event) => {
+              setPhoneClipboardFeedback(null);
               props.onDraftChange(event.target.value);
             }}
             tabIndex={isEditing ? 0 : -1}

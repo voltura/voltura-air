@@ -426,6 +426,50 @@ describe("TextTransferMode", () => {
     expect(onDraftChange).toHaveBeenCalledTimes(1);
   });
 
+  it("does not steal another control's focus while finishing a paste or keyboard request", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => frames.push(callback));
+    try {
+      render(<TextTransferHarness initialDraft="draft" />);
+      const other = screen.getByRole("button", { name: "Send text" });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Paste from this device's clipboard" }));
+        await Promise.resolve();
+      });
+      other.focus();
+      act(() => {
+        frames.splice(0).forEach((callback) => callback(0));
+      });
+      expect(document.activeElement).toBe(other);
+      fireEvent.click(screen.getByRole("button", { name: "Use device keyboard" }));
+      other.focus();
+      act(() => {
+        frames.splice(0).forEach((callback) => callback(0));
+      });
+      expect(document.activeElement).toBe(other);
+    } finally {
+      frame.mockRestore();
+    }
+  });
+
+  it("retires clipboard status when the displayed draft is replaced", async () => {
+    render(<TextTransferHarness initialDraft="draft" />);
+    fireEvent.click(screen.getByRole("button", { name: "Paste from this device's clipboard" }));
+    expect(await screen.findByText(/clipboard pasted/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Text to send"), { target: { value: "changed" } });
+    expect(screen.queryByText(/clipboard pasted/)).toBeNull();
+  });
+
+  it("explains an unavailable managed text target while Send is disabled", () => {
+    render(
+      <TextTransferMode {...props} draft="draft" target={{ ...props.target, available: false }} />,
+    );
+    expect(screen.getByRole("button", { name: "Send text" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("alert").textContent).toMatch(/unavailable/i);
+  });
+
   it("reads the device clipboard only on activation and inserts at the retained selection", async () => {
     render(<TextTransferHarness initialDraft="Hello world" />);
     const editor = screen.getByLabelText("Text to send") as HTMLTextAreaElement;

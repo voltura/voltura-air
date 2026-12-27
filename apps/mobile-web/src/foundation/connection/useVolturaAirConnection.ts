@@ -203,7 +203,7 @@ export function useVolturaAirConnection() {
     requestClipboardRead,
     requestClipboardReadForDevice,
     setClipboardText,
-  } = useClipboardRead(state, connectionEpoch, send);
+  } = useClipboardRead(state, connectionEpoch, send, clipboardReadPermission === true);
   const {
     completeDiagnostics: completeDiagnosticsState,
     failure: diagnosticsFailure,

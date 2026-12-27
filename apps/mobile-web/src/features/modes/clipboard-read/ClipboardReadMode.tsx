@@ -81,12 +81,17 @@ export function ClipboardReadMode({
 
   useLayoutEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+    const retire = () => {
       deviceCopyGenerationRef.current += 1;
       selectionGenerationRef.current += 1;
       pendingCutRef.current = null;
       cancelDeviceCopyRef.current();
+    };
+    window.addEventListener("pagehide", retire);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener("pagehide", retire);
+      retire();
     };
   }, [clientId, isAllowed]);
 
@@ -165,6 +170,7 @@ export function ClipboardReadMode({
     const selectionStart = textSelection.start;
     const selectionEnd = textSelection.end;
     const generation = ++selectionGenerationRef.current;
+    const previousFocus = document.activeElement;
     const result = await copyTextToClipboard(text.slice(selectionStart, selectionEnd));
     if (!mountedRef.current || selectionGenerationRef.current !== generation) {
       return;
@@ -180,7 +186,7 @@ export function ClipboardReadMode({
     onCopyFeedback({ message: "Selected text copied.", tone: "success" });
 
     const textArea = textAreaRef.current;
-    if (!textArea) {
+    if (!textArea || document.activeElement !== previousFocus) {
       return;
     }
 

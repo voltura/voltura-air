@@ -2,6 +2,7 @@ import { ChevronDown, GripVertical, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { createLocalId } from "../../../foundation/identity/localId";
 import {
+  hasUnsavedSnippets,
   loadTextSnippets,
   maxSavedSnippets,
   maxSnippetLength,
@@ -34,7 +35,12 @@ export function SavedTextSnippets({
 }: SavedTextSnippetsProps) {
   const [snippets, setSnippets] = useState(() => loadTextSnippets(clientId));
   const [snippetName, setSnippetName] = useState("");
-  const [snippetAction, setSnippetAction] = useState<SnippetAction | null>(null);
+  const [snippetAction, setSnippetAction] = useState<(SnippetAction & { draft?: string }) | null>(
+    null,
+  );
+  if (snippetAction?.kind === "update" && snippetAction.draft !== draft) {
+    setSnippetAction(null);
+  }
   const [snippetsOpen, setSnippetsOpen] = useState(initiallyOpen ?? false);
   const normalizedSnippetName = normalizeSnippetName(snippetName);
   const snippetNameTaken =
@@ -133,6 +139,12 @@ export function SavedTextSnippets({
           </span>
         </summary>
         <div className="saved-snippets-content">
+          {hasUnsavedSnippets(clientId) && (
+            <p className="snippet-name-error" role="alert">
+              This browser could not save your changes. They will be lost if you reload or close
+              this tab.
+            </p>
+          )}
           <div className="snippet-save-row">
             <div className="snippet-name-field">
               <input
@@ -219,7 +231,7 @@ export function SavedTextSnippets({
                       type="button"
                       disabled={!draft}
                       onClick={() => {
-                        setSnippetAction({ kind: "update", snippet });
+                        setSnippetAction({ kind: "update", snippet, draft });
                       }}
                     >
                       Update

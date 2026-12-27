@@ -176,3 +176,71 @@ describe("useClipboardRead", () => {
     });
   });
 });
+
+it("keeps local edits when an earlier PC read finally returns", () => {
+  const { result } = renderHook(() => useClipboardRead("paired", 1, vi.fn()));
+  let id: string | null = null;
+  act(() => {
+    id = result.current.requestClipboardRead();
+  });
+  act(() => {
+    result.current.setClipboardText("Local edit");
+  });
+  expect(result.current.pendingClipboardRead).toBe(false);
+  act(() => {
+    expect(
+      result.current.completeClipboardRead({
+        type: "clipboard.get.result",
+        operationId: id!,
+        succeeded: true,
+        message: "Read",
+        text: "Older reply",
+      }),
+    ).toBe(false);
+  });
+  expect(result.current.clipboardText).toBe("Local edit");
+});
+
+it("retires both pending PC reads on permission loss without clearing existing local text", async () => {
+  const send = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ allowed }) => useClipboardRead("paired", 1, send, allowed),
+    { initialProps: { allowed: true } },
+  );
+  let id: string | null = null;
+  let device: Promise<ClipboardGetResultMessage> | null = null;
+  act(() => {
+    result.current.setClipboardText("Keep");
+    id = result.current.requestClipboardRead();
+    device = result.current.requestClipboardReadForDevice();
+  });
+  rerender({ allowed: false });
+  expect(result.current.pendingClipboardRead).toBe(false);
+  await expect(device).resolves.toMatchObject({ succeeded: false });
+  expect(result.current.requestClipboardRead()).toBeNull();
+  expect(result.current.requestClipboardReadForDevice()).toBeNull();
+  rerender({ allowed: true });
+  expect(
+    result.current.completeClipboardRead({
+      type: "clipboard.get.result",
+      operationId: id!,
+      succeeded: true,
+      message: "Read",
+      text: "Old",
+    }),
+  ).toBe(false);
+  expect(result.current.clipboardText).toBe("Keep");
+});
+
+it("reports a refused PC clipboard read and clears the error on a retry", () => {
+  const send = vi.fn().mockReturnValueOnce(false);
+  const { result } = renderHook(() => useClipboardRead("paired", 1, send));
+  act(() => {
+    expect(result.current.requestClipboardRead()).toBeNull();
+  });
+  expect(result.current.clipboardReadResult?.succeeded).toBe(false);
+  act(() => {
+    result.current.requestClipboardRead();
+  });
+  expect(result.current.clipboardReadResult).toBeNull();
+});

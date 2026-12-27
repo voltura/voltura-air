@@ -230,3 +230,81 @@ it("cancels a snippet long press when the user collapses its list", () => {
     localStorage.removeItem(textSnippetsKey(clientId));
   }
 });
+
+it("lets a fresh tap load a snippet immediately after scrolling", () => {
+  vi.useFakeTimers();
+  const onLoad = vi.fn();
+  render(<Harness onLoad={onLoad} />);
+  const button = screen.getByRole("button", { name: "Alpha" });
+  fireEvent.touchStart(button, { touches: [touch()] });
+  fireEvent.touchMove(button, { touches: [{ ...touch(), clientY: 70 }] });
+  fireEvent.touchEnd(button, { changedTouches: [touch()] });
+  fireEvent.touchStart(button, { touches: [touch(2)] });
+  fireEvent.touchEnd(button, { changedTouches: [touch(2)] });
+  fireEvent.click(button, { detail: 1 });
+  expect(onLoad).toHaveBeenCalledOnce();
+});
+
+it("warns when a snippet can only be kept in this tab and clears the warning after a successful save", () => {
+  const clientId = "quota-snippets";
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    const view = render(
+      <SavedTextSnippets
+        clientId={clientId}
+        draft="content"
+        initiallyOpen
+        onLoadSnippet={vi.fn()}
+      />,
+    );
+    const save = (name: string) => {
+      fireEvent.change(screen.getByLabelText("Snippet name"), { target: { value: name } });
+      fireEvent.click(screen.getByRole("button", { name: "Save current text" }));
+    };
+    save("One");
+    expect(screen.getByRole("alert").textContent).toMatch(/reload/);
+    view.unmount();
+    render(
+      <SavedTextSnippets
+        clientId={clientId}
+        draft="second"
+        initiallyOpen
+        onLoadSnippet={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("alert")).toBeTruthy();
+    save("Two");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(localStorage.getItem(textSnippetsKey(clientId))).toContain("One");
+  } finally {
+    setItem.mockRestore();
+    saveTextSnippets(clientId, []);
+    localStorage.removeItem(textSnippetsKey(clientId));
+  }
+});
+
+it("cancels snippet replacement when the source changes during confirmation", () => {
+  const clientId = "update-snippets";
+  saveTextSnippets(clientId, initial);
+  try {
+    const view = render(
+      <SavedTextSnippets clientId={clientId} draft="Draft" initiallyOpen onLoadSnippet={vi.fn()} />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Update" })[0]!);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    view.rerender(
+      <SavedTextSnippets
+        clientId={clientId}
+        draft="New PC read"
+        initiallyOpen
+        onLoadSnippet={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(textSnippetsKey(clientId))).toBe(JSON.stringify(initial));
+  } finally {
+    localStorage.removeItem(textSnippetsKey(clientId));
+  }
+});

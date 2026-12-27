@@ -131,3 +131,18 @@ describe("deviceClipboard", () => {
     });
   });
 });
+
+it("keeps manual actions usable when the browser denies access to the clipboard object", async () => {
+  setSecureContext(true);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    get() {
+      throw new DOMException("Blocked", "SecurityError");
+    },
+  });
+  expect(canReadTextFromDeviceClipboard()).toBe(false);
+  expect(canWriteTextToDeviceClipboard()).toBe(false);
+  expect(canWriteDeferredTextToDeviceClipboard()).toBe(false);
+  await expect(readTextFromDeviceClipboard()).resolves.toMatchObject({ status: "unavailable" });
+  await expect(writeTextToDeviceClipboard("x")).resolves.toMatchObject({ status: "unavailable" });
+});

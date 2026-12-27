@@ -260,3 +260,70 @@ it("restores focus when the error closes without stealing a later focus change",
   await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   expect(document.activeElement).toBe(next);
 });
+
+it("retires an outstanding direct device copy on pagehide", async () => {
+  let resolve!: (value: ClipboardGetResultMessage) => void;
+  const promise = new Promise<ClipboardGetResultMessage>((done) => {
+    resolve = done;
+  });
+  const onCopyFeedback = vi.fn();
+  const cancel = vi.fn();
+  render(
+    <ClipboardReadMode
+      clientId="owner"
+      permission
+      pending={false}
+      result={null}
+      text=""
+      onCancelGetTextForDevice={cancel}
+      onCopyFeedback={onCopyFeedback}
+      onGetText={vi.fn()}
+      onGetTextForDevice={() => promise}
+      onLoadSnippet={vi.fn()}
+      onTextChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Get PC clipboard text into this device's clipboard" }),
+  );
+  window.dispatchEvent(new Event("pagehide"));
+  await act(async () => {
+    resolve(await successfulDeviceRead());
+    await promise;
+  });
+  expect(deviceClipboardWrite).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(onCopyFeedback).not.toHaveBeenCalled();
+});
+
+it("does not steal focus from another control after copying selected text", async () => {
+  let resolve!: (value: "copied") => void;
+  const promise = new Promise<"copied">((done) => {
+    resolve = done;
+  });
+  vi.mocked(copyTextToClipboard).mockReturnValueOnce(promise);
+  render(
+    <ClipboardReadMode
+      clientId="owner"
+      permission
+      pending={false}
+      result={null}
+      text="Text"
+      onCancelGetTextForDevice={vi.fn()}
+      onCopyFeedback={vi.fn()}
+      onGetText={vi.fn()}
+      onGetTextForDevice={successfulDeviceRead}
+      onLoadSnippet={vi.fn()}
+      onTextChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Select All" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy selected text" }));
+  const other = screen.getByRole("button", { name: "Show snippets" });
+  other.focus();
+  await act(async () => {
+    resolve("copied");
+    await promise;
+  });
+  expect(document.activeElement).toBe(other);
+});

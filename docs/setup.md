@@ -144,7 +144,9 @@ without clearing catalog data. It never reaches the hosted one.com database.
 Automated tests, screenshot capture, `dev:ui`, and temporary hosts use loopback,
 disposable pairing/settings, and `--isolated-test-mode`; they never access
 production settings or run beside the normal host. `npm run test:ui` is the
-isolated real-pairing smoke flow.
+isolated real-pairing smoke flow. It uses the workspace's locked browser and
+QR dependencies. The isolated host builds before the startup timeout begins.
+Run `npm run test:ui -- --accent-smoke-test` to check the accent picker.
 
 ## Validation by change
 

@@ -1,4 +1,5 @@
-import { createRequire } from "node:module";
+import { chromium } from "@playwright/test";
+import qrCode from "qrcode";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -17,7 +18,6 @@ import {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tempDir = path.join(tmpdir(), "voltura-air-dev-ui");
-const tempNodeDir = path.join(tempDir, "node");
 const tempAppDataDir = path.join(tempDir, "appdata");
 const tempArtifactsDir = path.join(tempDir, "artifacts");
 const browserProfileDir = path.join(tempDir, "chrome-profile");
@@ -46,7 +46,7 @@ main().catch((error) => {
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => shutdown(signal));
+  process.once(signal, () => shutdown(signal, smokeTest ? 1 : 0));
 }
 
 async function main() {
@@ -56,15 +56,14 @@ async function main() {
     );
   }
 
-  await fs.mkdir(tempNodeDir, { recursive: true });
   await fs.mkdir(tempAppDataDir, { recursive: true });
   await fs.rm(path.join(tempAppDataDir, "Voltura Air"), { recursive: true, force: true });
   await fs.rm(tempArtifactsDir, { recursive: true, force: true });
   await fs.rm(browserProfileDir, { recursive: true, force: true });
   await fs.rm(pairingUrlFile, { force: true });
+  await fs.rm(path.join(tempDir, "pairing-qr.png"), { force: true });
   await seedBrowserProfile(debugDevice);
 
-  await ensureDebugDependencies();
   assertVitePortAvailable(clientPort);
   stopExistingHost();
 
@@ -90,14 +89,24 @@ async function main() {
   );
 
   await waitForHttp(clientUrl, 30000);
+  if (shuttingDown) return;
 
+  const hostEnv = { ...childEnv, APPDATA: tempAppDataDir };
+  const hostProject = "apps/windows-host/VolturaAir.Host.csproj";
+  const buildOptions = ["--artifacts-path", tempArtifactsDir, "--disable-build-servers"];
+  // A clean native and WPF build can take longer than the host startup deadline.
+  await run(
+    "dotnet",
+    ["build", hostProject, ...buildOptions, "-p:RestoreLockedMode=true"],
+    hostEnv,
+  );
+  if (shuttingDown) return;
   const hostArguments = [
     "run",
-    "--artifacts-path",
-    tempArtifactsDir,
-    "--disable-build-servers",
+    "--no-build",
+    ...buildOptions,
     "--project",
-    "apps/windows-host/VolturaAir.Host.csproj",
+    hostProject,
     "--",
     "--client-url",
     clientUrl,
@@ -111,23 +120,12 @@ async function main() {
     hostArguments.push("--minimized");
   }
 
-  children.push(
-    spawnCommand(
-      "dotnet",
-      hostArguments,
-      {
-        ...childEnv,
-        APPDATA: tempAppDataDir,
-      },
-      { cwd: repoRoot },
-    ),
-  );
+  children.push(spawnCommand("dotnet", hostArguments, hostEnv, { cwd: repoRoot }));
 
   const pairingUrl = await waitForTextFile(pairingUrlFile, hostStartupTimeoutMs);
-  const requireFromTemp = createRequire(path.join(tempNodeDir, "package.json"));
-  const { chromium } = requireFromTemp("playwright");
-  const qrCode = requireFromTemp("qrcode");
-  const page = await launchBrowser(chromium, qrCode, pairingUrl);
+  await fs.rm(pairingUrlFile, { force: true });
+  if (shuttingDown) return;
+  const page = await launchBrowser(pairingUrl);
 
   if (accentSmokeTest) {
     await verifyAccentColorPicker(page);
@@ -164,28 +162,10 @@ async function main() {
   page.context().once("close", () => shutdown("SIGTERM", 0));
 }
 
-async function ensureDebugDependencies() {
-  const packageJson = path.join(tempNodeDir, "package.json");
-  if (!existsSync(packageJson)) {
-    await fs.writeFile(packageJson, JSON.stringify({ private: true, type: "commonjs" }, null, 2));
-  }
-
-  if (
-    existsSync(path.join(tempNodeDir, "node_modules", "playwright")) &&
-    existsSync(path.join(tempNodeDir, "node_modules", "qrcode"))
-  ) {
-    return;
-  }
-
-  await run("npm", ["install", "--no-audit", "--no-fund", "--no-save", "playwright", "qrcode"], {
-    cwd: tempNodeDir,
-  });
-}
-
-async function launchBrowser(chromium, qrCode, pairingUrl) {
+async function launchBrowser(pairingUrl) {
   const url = new URL(pairingUrl);
 
-  browserContext = await launchPersistentContext(chromium);
+  browserContext = await launchPersistentContext();
   if (smokeTest) {
     await browserContext.addInitScript(() => {
       localStorage.setItem(
@@ -201,8 +181,7 @@ async function launchBrowser(chromium, qrCode, pairingUrl) {
     await page
       .getByRole("button", { name: "Pair", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
-    const qrImageFile = path.join(tempDir, "pairing-qr.png");
-    await qrCode.toFile(qrImageFile, pairingUrl, {
+    const qrImage = await qrCode.toBuffer(pairingUrl, {
       errorCorrectionLevel: "H",
       margin: 4,
       width: 1024,
@@ -210,7 +189,11 @@ async function launchBrowser(chromium, qrCode, pairingUrl) {
     const ordinaryUrl = new URL(clientUrl);
     ordinaryUrl.searchParams.set("debug", "1");
     await page.goto(ordinaryUrl.href, { waitUntil: "networkidle" });
-    await page.locator('input[type="file"][accept="image/*"]').first().setInputFiles(qrImageFile);
+    await page.locator('input[type="file"][accept="image/*"]').first().setInputFiles({
+      name: "pairing-qr.png",
+      mimeType: "image/png",
+      buffer: qrImage,
+    });
     await page
       .getByRole("button", { name: "Pair", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
@@ -1759,7 +1742,7 @@ async function verifyDisconnectedSavedPcReconnect(page) {
   await waitForConnected(page);
 }
 
-async function launchPersistentContext(chromium) {
+async function launchPersistentContext() {
   const options = {
     channel: "chrome",
     headless: smokeTest,
@@ -1776,7 +1759,7 @@ async function launchPersistentContext(chromium) {
     return await chromium.launchPersistentContext(browserProfileDir, options);
   } catch {
     console.log("Chrome channel was not available; installing Playwright Chromium.");
-    await run("npx", ["playwright", "install", "chromium"], { cwd: tempNodeDir });
+    await run("npx", ["--no-install", "playwright", "install", "chromium"]);
     const { channel, ...fallbackOptions } = options;
     return chromium.launchPersistentContext(browserProfileDir, fallbackOptions);
   }
@@ -1892,15 +1875,7 @@ async function waitForHttp(url, timeoutMs) {
 
 function spawnCommand(command, args, env, options = {}) {
   const commandLine = [command, ...args].join(" ");
-  const child =
-    process.platform === "win32"
-      ? spawn("cmd.exe", ["/d", "/s", "/c", commandLine], {
-          stdio: "inherit",
-          env,
-          windowsHide: false,
-          ...options,
-        })
-      : spawn(command, args, { stdio: "inherit", env, ...options });
+  const child = spawn(command, args, { stdio: "inherit", env, windowsHide: true, ...options });
 
   child.commandLine = commandLine;
   child.on("error", (error) => {
@@ -1918,25 +1893,27 @@ function spawnCommand(command, args, env, options = {}) {
       return;
     }
 
-    shutdown("SIGTERM", code ?? 0);
+    shutdown("SIGTERM", smokeTest ? 1 : (code ?? 0));
   });
 
   return child;
 }
 
-async function run(command, args, options = {}) {
+async function run(command, args, env = process.env) {
   const executable = resolveCommand(command);
   console.log(`> ${command} ${args.join(" ")}`);
   await new Promise((resolve, reject) => {
     const [spawnFile, spawnArgs] =
-      process.platform === "win32"
+      process.platform === "win32" && executable.endsWith(".cmd")
         ? ["cmd.exe", ["/d", "/s", "/c", [executable, ...args].join(" ")]]
         : [executable, args];
     const child = spawn(spawnFile, spawnArgs, {
-      cwd: options.cwd ?? repoRoot,
+      cwd: repoRoot,
+      env,
       stdio: "inherit",
       windowsHide: true,
     });
+    children.push(child);
     child.once("exit", (code) => {
       if (code === 0) {
         resolve();
@@ -1960,16 +1937,13 @@ function shutdown(signal, exitCode = 0) {
         await browserContext.close().catch(() => {});
       }
 
-      try {
-        stopExistingHost();
-      } catch (error) {
-        console.error(error);
-        exitCode = 1;
-      }
-
+      // Only terminate trees launched by this run, including an interrupted build.
       for (const child of children) {
         stopChild(child, signal);
       }
+      await fs.rm(pairingUrlFile, { force: true }).catch(() => {
+        exitCode = 1;
+      });
     })
     .finally(() => setTimeout(() => process.exit(exitCode), 500));
 }

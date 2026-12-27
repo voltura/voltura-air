@@ -296,12 +296,18 @@ export function usePresentationControl(
       pendingSessionRef.current = pending;
       setPendingPresentationSession(pending);
       setPresentationSessionResult(null);
-      send({
-        type: "presentation.session",
-        operationId: pending.operationId,
-        action,
-        ...options,
-      });
+      if (send({ type: "presentation.session", ...pending, ...options }) === false) {
+        pendingSessionRef.current = null;
+        setPendingPresentationSession(null);
+        setPresentationSessionResult({
+          type: "presentation.session.result",
+          ...pending,
+          succeeded: false,
+          code: "VAIR-PRESENTATION-SESSION-NOT-SENT",
+          message: "Could not send the session change. Reconnect and try again.",
+        });
+        return null;
+      }
       return pending.operationId;
     },
     [send, state],
@@ -329,7 +335,20 @@ export function usePresentationControl(
     pendingRefreshRef.current = pending;
     setPendingPowerPointRefresh(pending);
     setPowerPointRefreshResult(null);
-    send({ type: "presentation.powerpoint.refresh", operationId });
+    if (send({ type: "presentation.powerpoint.refresh", operationId }) === false) {
+      pendingRefreshRef.current = null;
+      setPendingPowerPointRefresh(null);
+      setPowerPointRefreshResult({
+        type: "presentation.powerpoint.refresh.result",
+        operationId,
+        succeeded: false,
+        code: "VAIR-POWERPOINT-REFRESH-NOT-SENT",
+        state: "unavailable",
+        presentations: [],
+        message: "Could not request the PowerPoint list. Reconnect and try again.",
+      });
+      return null;
+    }
     return operationId;
   }, [send, state]);
 
@@ -357,7 +376,18 @@ export function usePresentationControl(
       pendingLaunchRef.current = pending;
       setPendingPowerPointLaunch(pending);
       setPowerPointLaunchResult(null);
-      send({ type: "presentation.powerpoint.launch", ...pending });
+      if (send({ type: "presentation.powerpoint.launch", ...pending }) === false) {
+        pendingLaunchRef.current = null;
+        setPendingPowerPointLaunch(null);
+        setPowerPointLaunchResult({
+          type: "presentation.powerpoint.launch.result",
+          ...pending,
+          succeeded: false,
+          code: "VAIR-POWERPOINT-LAUNCH-NOT-SENT",
+          message: "Could not request the presentation launch. Reconnect and try again.",
+        });
+        return null;
+      }
       return pending.operationId;
     },
     [send, state],

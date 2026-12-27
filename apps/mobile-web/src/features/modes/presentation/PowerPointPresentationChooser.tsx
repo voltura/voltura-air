@@ -54,6 +54,9 @@ export function PowerPointPresentationChooser({
     selection?.kind === "saved"
       ? saved.find((item) => item.presentationId === selection.id)
       : undefined;
+  const selectedLaunchFailed =
+    launchResult?.succeeded === false &&
+    launchResult.presentationId === selectedSaved?.presentationId;
   const commitDisabled =
     !enabled || launchPending || appLaunchPending || (!selectedOpen && !selectedSaved);
   const replacesCurrentSession =
@@ -73,7 +76,7 @@ export function PowerPointPresentationChooser({
         <button
           type="button"
           className="presentation-chooser-refresh"
-          disabled={!enabled || refreshPending || launchPending}
+          disabled={!enabled || refreshPending || launchPending || !onRefresh}
           onClick={onRefresh}
         >
           <RefreshCw aria-hidden="true" />
@@ -130,7 +133,7 @@ export function PowerPointPresentationChooser({
           {replacesCurrentSession && (
             <p>Starting another deck saves the current presentation automatically.</p>
           )}
-          {launchResult?.succeeded === false && (
+          {selectedLaunchFailed && (
             <p className="presentation-permission-message" role="alert">
               {launchResult.message}
             </p>
@@ -141,7 +144,10 @@ export function PowerPointPresentationChooser({
                 {appLaunchResult.message}
               </p>
             )}
-          {!launchResult && capability.state !== "ready" && (
+          {!selectedLaunchFailed && capability.state === "busy" && (
+            <p>PowerPoint is busy. Wait a moment and refresh the list.</p>
+          )}
+          {!selectedLaunchFailed && capability.state === "unavailable" && (
             <p>
               PowerPoint is not running. Choose a saved deck to start it, or start PowerPoint
               without opening a file.
@@ -149,7 +155,7 @@ export function PowerPointPresentationChooser({
           )}
         </div>
         <div className="presentation-chooser-actions">
-          {capability.state !== "ready" && appLaunchAction && onLaunchApp && (
+          {capability.state === "unavailable" && appLaunchAction && onLaunchApp && (
             <button
               type="button"
               disabled={!enabled || appLaunchPending || launchPending}

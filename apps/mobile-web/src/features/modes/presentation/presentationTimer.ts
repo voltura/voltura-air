@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PresentationTarget } from "../../../foundation/protocol/messages";
+import { supportsHapticFeedback, tryVibrate } from "../../../foundation/input/hapticFeedback";
 import { createLocalId } from "../../../foundation/identity/localId";
 
 const timerRefreshMs = 250;
 const fiveMinutesSeconds = 5 * 60;
 const acceleratedTimerMultiplier = 10;
 export const maximumPresentationBreaks = 100;
+const maximumReportSlideNumber = 1000;
 
 export interface PresentationBreak {
   breakNumber: number;
@@ -55,7 +57,7 @@ export function usePresentationTimer() {
   const [breaks, setBreaks] = useState<PresentationBreak[]>([]);
   const [durationMinutes, setDurationMinutes] = useState(15);
   const [vibrationEnabled, setVibrationEnabled] = useState(false);
-  const [milestoneMessage, setMilestoneMessage] = useState("");
+
   const [sessionStartedAt, setSessionStartedAt] = useState<string | null>(null);
   const [sessionTarget, setSessionTarget] = useState<PresentationTarget | null>(null);
   const [sessionReportId, setSessionReportId] = useState<string | null>(null);
@@ -77,14 +79,14 @@ export function usePresentationTimer() {
   const sessionSlideMinimumRef = useRef<number | null>(null);
   const sessionSlideMaximumRef = useRef<number | null>(null);
   const slideshowStartedRef = useRef(false);
+  const overflowSlidesRef = useRef(0);
   const slideSecondsRef = useRef(new Map<number, number | null>());
   const accumulatedSecondsRef = useRef(0);
   const breakAccumulatedSecondsRef = useRef(0);
   const previousElapsedRef = useRef(0);
-  const fiveMinuteMilestoneRef = useRef(false);
-  const elapsedMilestoneRef = useRef(false);
+
   const resetResumeStateRef = useRef<ResetResumeState | null>(null);
-  const supportsVibration = typeof navigator.vibrate === "function";
+  const supportsVibration = supportsHapticFeedback();
 
   useEffect(() => {
     if (!isRunning || isResetPending || startedAtRef.current === null) {
@@ -143,35 +145,29 @@ export function usePresentationTimer() {
     };
   }, [isPaused, isResetPending, speedMultiplier]);
 
+  const durationSeconds = durationMinutes * 60;
+  const secondsRemaining = durationSeconds - elapsedSeconds;
+  const minutesRemaining = Math.ceil(secondsRemaining / 60);
+  const milestoneMessage =
+    secondsRemaining <= 0
+      ? "Planned time elapsed."
+      : secondsRemaining <= fiveMinutesSeconds
+        ? `${minutesRemaining} ${minutesRemaining === 1 ? "minute" : "minutes"} remaining.`
+        : "";
+
   useEffect(() => {
-    const durationSeconds = durationMinutes * 60;
-    const fiveMinuteThreshold = durationSeconds - fiveMinutesSeconds;
-    if (
-      !fiveMinuteMilestoneRef.current &&
-      previousElapsedRef.current < fiveMinuteThreshold &&
-      elapsedSeconds >= fiveMinuteThreshold
-    ) {
-      fiveMinuteMilestoneRef.current = true;
-      setMilestoneMessage("5 minutes remaining.");
-      if (vibrationEnabled && supportsVibration) {
-        navigator.vibrate([160, 100, 160]);
-      }
-    }
-
-    if (
-      !elapsedMilestoneRef.current &&
-      previousElapsedRef.current < durationSeconds &&
-      elapsedSeconds >= durationSeconds
-    ) {
-      elapsedMilestoneRef.current = true;
-      setMilestoneMessage("Planned time elapsed.");
-      if (vibrationEnabled && supportsVibration) {
-        navigator.vibrate([300, 150, 300]);
-      }
-    }
-
+    const previous = previousElapsedRef.current;
     previousElapsedRef.current = elapsedSeconds;
-  }, [durationMinutes, elapsedSeconds, supportsVibration, vibrationEnabled]);
+    if (!vibrationEnabled || !supportsVibration) {
+      return;
+    }
+    const fiveMinuteThreshold = durationSeconds - fiveMinutesSeconds;
+    if (previous < durationSeconds && elapsedSeconds >= durationSeconds) {
+      tryVibrate([300, 150, 300]);
+    } else if (previous < fiveMinuteThreshold && elapsedSeconds >= fiveMinuteThreshold) {
+      tryVibrate([160, 100, 160]);
+    }
+  }, [durationSeconds, elapsedSeconds, supportsVibration, vibrationEnabled]);
 
   const readPresentationElapsed = (now: number) =>
     accumulatedSecondsRef.current +
@@ -239,7 +235,11 @@ export function usePresentationTimer() {
     setIsRunning(true);
     setIsPaused(false);
 
-    if (currentSlideNumberRef.current !== null && activeSlideStartedAtRef.current === null) {
+    if (currentSlideNumberRef.current === null) {
+      sessionSlideMinimumRef.current = null;
+      sessionSlideMaximumRef.current = null;
+      setCurrentSessionSlideRange({ maximum: null, minimum: null });
+    } else if (activeSlideStartedAtRef.current === null) {
       activeSlideStartedAtRef.current = now;
       sessionSlideMinimumRef.current = currentSlideNumberRef.current;
       sessionSlideMaximumRef.current = currentSlideNumberRef.current;
@@ -301,7 +301,10 @@ export function usePresentationTimer() {
       return;
     }
 
-    const currentSlide = currentSlideNumberRef.current;
+    const currentSlide =
+      overflowSlidesRef.current > 0
+        ? maximumReportSlideNumber + overflowSlidesRef.current
+        : currentSlideNumberRef.current;
     if (!slideshowStartedRef.current || currentSlide === null || isResetPending) {
       return;
     }
@@ -313,6 +316,14 @@ export function usePresentationTimer() {
 
     const now = performance.now();
     closeActiveSlide(now);
+    // Keep counting navigation beyond the report limit so Previous returns to
+    // the right slide, without inventing time on slide 1000 or invalid wire IDs.
+    overflowSlidesRef.current = Math.max(0, nextSlide - maximumReportSlideNumber);
+    if (overflowSlidesRef.current > 0) {
+      currentSlideNumberRef.current = null;
+      setCurrentSlideNumber(null);
+      return;
+    }
     currentSlideNumberRef.current = nextSlide;
     if (isRunning) {
       sessionSlideMinimumRef.current = Math.min(
@@ -405,6 +416,9 @@ export function usePresentationTimer() {
 
     const now = performance.now();
     setIsResetPending(false);
+    // A resumed session is no longer the frozen report. Retrying the same
+    // frozen report keeps its original identity until timing resumes.
+    setSessionReportId(createLocalId());
     setCompletionEndedAt(null);
     setCompletionIntent(null);
     if (resumeState.mode === "break") {
@@ -427,14 +441,13 @@ export function usePresentationTimer() {
     accumulatedSecondsRef.current = 0;
     breakAccumulatedSecondsRef.current = 0;
     previousElapsedRef.current = 0;
-    fiveMinuteMilestoneRef.current = false;
-    elapsedMilestoneRef.current = false;
     resetResumeStateRef.current = null;
     activeSlideStartedAtRef.current = null;
     currentSlideNumberRef.current = null;
     sessionSlideMinimumRef.current = null;
     sessionSlideMaximumRef.current = null;
     slideshowStartedRef.current = false;
+    overflowSlidesRef.current = 0;
     slideSecondsRef.current.clear();
     setElapsedSeconds(0);
     setBreakElapsedSeconds(0);
@@ -443,7 +456,6 @@ export function usePresentationTimer() {
     setIsPaused(false);
     setIsResetPending(false);
     setCompletionIntent(null);
-    setMilestoneMessage("");
     setSessionStartedAt(null);
     setSessionTarget(null);
     setSessionReportId(null);
@@ -455,10 +467,7 @@ export function usePresentationTimer() {
 
   const changeDuration = (minutes: number) => {
     setDurationMinutes(minutes);
-    fiveMinuteMilestoneRef.current = false;
-    elapsedMilestoneRef.current = false;
     previousElapsedRef.current = elapsedSeconds;
-    setMilestoneMessage("");
   };
 
   const displayedBreaks = useMemo(() => {

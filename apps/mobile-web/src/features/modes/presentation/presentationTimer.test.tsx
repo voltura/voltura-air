@@ -227,6 +227,55 @@ describe("usePresentationTimer", () => {
     expect(result.current.breaks).toHaveLength(maximumPresentationBreaks);
   });
 
+  it("updates milestones when the plan is shortened below the elapsed time", () => {
+    const { result } = renderHook(() => usePresentationTimer());
+    act(() => {
+      result.current.start("pdf");
+    });
+    act(() => {
+      vi.advanceTimersByTime(11 * 60 * 1000);
+    });
+    act(() => {
+      result.current.changeDuration(10);
+    });
+    expect(result.current.milestoneMessage).toBe("Planned time elapsed.");
+    act(() => {
+      result.current.changeDuration(30);
+    });
+    expect(result.current.milestoneMessage).toBe("");
+  });
+
+  it("does not export out-of-range slide numbers when advancing beyond 1000", () => {
+    const { result } = renderHook(() => usePresentationTimer());
+    act(() => {
+      result.current.startSlideshow("pdf");
+    });
+    act(() => {
+      for (let i = 1; i <= 1000; i += 1) {
+        result.current.changeSlide("next", "pdf");
+      }
+    });
+    expect(result.current.slides.length).toBe(1000);
+    expect(result.current.currentSlideNumber).toBeNull();
+    act(() => result.current.changeSlide("previous", "pdf"));
+    expect(result.current.currentSlideNumber).toBe(1000);
+  });
+
+  it("does not claim five minutes remain in the final minute", () => {
+    const { result } = renderHook(() => usePresentationTimer());
+    act(() => {
+      result.current.start("pdf");
+    });
+    act(() => {
+      vi.advanceTimersByTime(600000);
+    });
+    expect(result.current.milestoneMessage).toBe("5 minutes remaining.");
+    act(() => {
+      vi.advanceTimersByTime(241000);
+    });
+    expect(result.current.milestoneMessage).toBe("1 minute remaining.");
+  });
+
   it("clears every report and slide field on reset", () => {
     const { result } = renderHook(() => usePresentationTimer());
 

@@ -36,3 +36,41 @@ it("disables a saved deck commit when its connection becomes unavailable", () =>
   fireEvent.click(screen.getByRole("button", { name: "Open and present" }));
   expect(launch).not.toHaveBeenCalled();
 });
+
+it("explains busy automation without reporting that PowerPoint is not running", () => {
+  setup({ capability: { state: "busy", presentations: [] } });
+  expect(screen.queryByText(/PowerPoint is not running/u)).toBeNull();
+  expect(screen.getByText(/PowerPoint is busy/u)).toBeTruthy();
+});
+
+it("removes a launch failure belonging to a different deck", () => {
+  setup({
+    launchResult: {
+      type: "presentation.powerpoint.launch.result",
+      presentationId: "unrelated",
+      operationId: "one",
+      succeeded: false,
+      message: "Previous deck unavailable.",
+    },
+  });
+  expect(screen.queryByText("Previous deck unavailable.")).toBeNull();
+  expect(screen.getByText(/PowerPoint is not running/u)).toBeTruthy();
+});
+
+it("shows a launch failure for the selected deck", () => {
+  setup({
+    launchResult: {
+      type: "presentation.powerpoint.launch.result",
+      presentationId: "saved",
+      operationId: "one",
+      succeeded: false,
+      message: "This deck unavailable.",
+    },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("This deck unavailable.");
+});
+
+it("disables Refresh when the host does not provide discovery", () => {
+  setup({});
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Refresh" }).disabled).toBe(true);
+});

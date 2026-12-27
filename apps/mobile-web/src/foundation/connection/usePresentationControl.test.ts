@@ -347,3 +347,40 @@ describe("usePresentationControl", () => {
     expect(result.current.powerPointLaunchResult?.runtimePresentationId).toBe("runtime-1");
   });
 });
+
+it("unlocks session commands immediately on a refused presentation session send", () => {
+  const send = vi.fn().mockReturnValueOnce(false);
+  const { result } = renderHook(() => usePresentationControl("paired", 1, send));
+  act(() => {
+    expect(result.current.requestPresentationSession("break", { enabled: true })).toBeNull();
+  });
+  expect(result.current.pendingPresentationSession).toBeNull();
+  expect(result.current.presentationSessionResult?.succeeded).toBe(false);
+  act(() => {
+    expect(result.current.requestPresentationSession("break", { enabled: true })).toBeTruthy();
+  });
+});
+it("unlocks deck discovery immediately on a refused PowerPoint refresh send", () => {
+  const send = vi.fn().mockReturnValueOnce(false);
+  const { result } = renderHook(() => usePresentationControl("paired", 1, send));
+  act(() => {
+    expect(result.current.requestPowerPointRefresh()).toBeNull();
+  });
+  expect(result.current.pendingPowerPointRefresh).toBeNull();
+  expect(result.current.powerPointRefreshResult?.succeeded).toBe(false);
+  act(() => {
+    expect(result.current.requestPowerPointRefresh()).toBeTruthy();
+  });
+});
+it("unlocks saved presentations immediately on a refused PowerPoint launch send", () => {
+  const send = vi.fn().mockReturnValueOnce(false);
+  const { result } = renderHook(() => usePresentationControl("paired", 1, send));
+  act(() => {
+    expect(result.current.requestPowerPointLaunch("deck")).toBeNull();
+  });
+  expect(result.current.pendingPowerPointLaunch).toBeNull();
+  expect(result.current.powerPointLaunchResult?.succeeded).toBe(false);
+  act(() => {
+    expect(result.current.requestPowerPointLaunch("deck")).toBeTruthy();
+  });
+});

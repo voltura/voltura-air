@@ -141,7 +141,7 @@ export function PresentationMode({
     };
   }, [isTrackpadExpanded, onTrackpadOpenChange]);
   const [isStatisticsExpanded, setIsStatisticsExpanded] = useState(false);
-  const [isNavigationOpen, setIsNavigationOpen] = useState(false);
+  const [navigationDeckId, setNavigationDeckId] = useState<string | null>(null);
   const [gotoSlideNumber, setGotoSlideNumber] = useState("");
   const [runtimePresentationId, setRuntimePresentationId] = useState<string | null>(null);
   const [savedPresentationId, setSavedPresentationId] = useState<string | null>(null);
@@ -207,9 +207,20 @@ export function PresentationMode({
       : { runtimePresentationId: effectiveRuntimePresentationId };
   const powerPointRunning = selectedPowerPoint?.state === "presenting";
   const powerPointSession = capability?.powerPoint?.session;
+  const exceedsNumberedRange = (selectedPowerPoint?.slideCount ?? 0) > maximumDirectSlideNumber;
   const hasPowerPointAutomation =
     capability?.powerPoint !== undefined && capability.powerPoint !== null;
   const verifiedPowerPoint = capability?.powerPoint?.state === "ready";
+  const isNavigationOpen =
+    navigationDeckId !== null &&
+    target === "powerpoint" &&
+    verifiedPowerPoint &&
+    navigationDeckId === effectiveRuntimePresentationId;
+  if (navigationDeckId !== null && !isNavigationOpen) {
+    setNavigationDeckId(null);
+  }
+  const sessionControlDisabled =
+    controlsDisabled || sessionPending || onSessionCommand === undefined;
   const powerPointBlank =
     selectedPowerPoint?.slideShowState === "black" ||
     selectedPowerPoint?.slideShowState === "white";
@@ -230,13 +241,20 @@ export function PresentationMode({
   const endControlDisabled =
     target === "powerpoint" ? powerPointRunningControlDisabled : controlsDisabled;
   const laserControlDisabled =
-    target === "powerpoint" ? powerPointRunningControlDisabled : controlsDisabled;
+    target === "powerpoint" && !laserPointerActive
+      ? powerPointRunningControlDisabled
+      : controlsDisabled;
   const usesAuthoritativePowerPointSession = target === "powerpoint" && verifiedPowerPoint;
+  const trackpadTitle =
+    target === "powerpoint"
+      ? (selectedPowerPoint?.name ?? selectedSavedPowerPoint?.title ?? targetLabel)
+      : targetLabel;
   const reportedSessionActive = sessionActive || powerPointSession?.state === "tracking";
   const savedPowerPointStartDisabled =
     controlsDisabled ||
     selectedSavedPowerPoint === null ||
     pendingPowerPointLaunch !== null ||
+    pendingPowerPointAppLaunch ||
     onPowerPointLaunch === undefined;
 
   useEffect(() => {
@@ -436,7 +454,7 @@ export function PresentationMode({
     }
   };
   const goToSlide = (requestedSlideNumber?: number) => {
-    if (commandControlsDisabled) {
+    if (!isNavigationOpen || commandControlsDisabled) {
       return;
     }
     const slideNumber = requestedSlideNumber ?? Number(gotoSlideNumber);
@@ -450,17 +468,12 @@ export function PresentationMode({
     }
 
     if (request("goto", { slideNumber })) {
-      setIsNavigationOpen(false);
+      setNavigationDeckId(null);
     }
   };
   const toggleNavigation = () => {
-    setIsNavigationOpen((current) => {
-      const next = !current;
-      if (next) {
-        setGotoSlideNumber(String(selectedPowerPoint?.currentSlideIndex ?? 1));
-      }
-      return next;
-    });
+    setNavigationDeckId(isNavigationOpen ? null : effectiveRuntimePresentationId);
+    setGotoSlideNumber(String(selectedPowerPoint?.currentSlideIndex ?? 1));
   };
   const resetWithoutSaving = () => {
     setIsStatisticsExpanded(false);
@@ -488,7 +501,8 @@ export function PresentationMode({
       presentationDurationSeconds: timer.elapsedSeconds,
       endedDuringBreak: timer.isPaused,
       breaks: timer.breaks.map((entry) => {
-        const slideNumberAtEnd = entry.slideNumberAtEnd ?? timer.currentSlideNumber;
+        const slideNumberAtEnd =
+          entry.endedAt === null ? timer.currentSlideNumber : entry.slideNumberAtEnd;
         return {
           breakNumber: entry.breakNumber,
           presentationElapsedSeconds: entry.presentationElapsedSeconds,
@@ -571,7 +585,7 @@ export function PresentationMode({
               <h1 id="presentation-title">Presentation</h1>
               <InfoButton
                 description={
-                  verifiedPowerPoint
+                  usesAuthoritativePowerPointSession
                     ? "Choose an open PowerPoint presentation. Voltura Air verifies and controls that slideshow directly."
                     : "Choose the active presentation app, then keep that app focused on the PC."
                 }
@@ -631,13 +645,11 @@ export function PresentationMode({
         {isTrackpadExpanded && (
           <div className="presentation-trackpad-summary" aria-label="Current presentation">
             <div className="presentation-trackpad-summary-details">
-              <strong title={selectedPowerPoint?.name ?? targetLabel}>
-                {selectedPowerPoint?.name ?? targetLabel}
-              </strong>
+              <strong title={trackpadTitle}>{trackpadTitle}</strong>
               <span>
-                {selectedPowerPoint?.state === "presenting"
+                {target === "powerpoint" && selectedPowerPoint?.state === "presenting"
                   ? `Slide ${selectedPowerPoint.currentSlideIndex ?? "–"} of ${selectedPowerPoint.slideCount}`
-                  : powerPointSession?.state === "tracking"
+                  : target === "powerpoint" && powerPointSession?.state === "tracking"
                     ? formatPresentationTime(powerPointSession.elapsedSeconds)
                     : "Trackpad active"}
               </span>
@@ -759,9 +771,7 @@ export function PresentationMode({
                           <button
                             type="button"
                             className="primary"
-                            disabled={
-                              !connected || sessionPending || onSessionCommand === undefined
-                            }
+                            disabled={sessionControlDisabled}
                             onClick={() => {
                               onSessionCommand?.("break", {
                                 enabled: !powerPointSession.breakActive,
@@ -774,7 +784,7 @@ export function PresentationMode({
                             selectedPowerPoint && (
                               <button
                                 type="button"
-                                disabled={!connected || commandPending}
+                                disabled={commandControlsDisabled}
                                 title="Bring PowerPoint to the front"
                                 onClick={() => {
                                   request("activate");
@@ -787,9 +797,7 @@ export function PresentationMode({
                         <div className="presentation-session-actions">
                           <button
                             type="button"
-                            disabled={
-                              !connected || sessionPending || onSessionCommand === undefined
-                            }
+                            disabled={sessionControlDisabled}
                             onClick={() => {
                               onSessionCommand?.("save");
                             }}
@@ -798,9 +806,7 @@ export function PresentationMode({
                           </button>
                           <button
                             type="button"
-                            disabled={
-                              !connected || sessionPending || onSessionCommand === undefined
-                            }
+                            disabled={sessionControlDisabled}
                             onClick={() => {
                               onSessionCommand?.("discard");
                             }}
@@ -816,8 +822,8 @@ export function PresentationMode({
                           type="button"
                           className="primary"
                           disabled={
-                            !connected ||
-                            commandPending ||
+                            commandControlsDisabled ||
+                            sessionPending ||
                             selectedPowerPoint?.currentSlideIndex === null ||
                             selectedPowerPoint?.currentSlideIndex === undefined ||
                             selectedPowerPoint.runtimePresentationId !==
@@ -829,7 +835,7 @@ export function PresentationMode({
                         </button>
                         <button
                           type="button"
-                          disabled={!connected || sessionPending || onSessionCommand === undefined}
+                          disabled={sessionControlDisabled}
                           onClick={() => {
                             onSessionCommand?.("save");
                           }}
@@ -838,7 +844,7 @@ export function PresentationMode({
                         </button>
                         <button
                           type="button"
-                          disabled={!connected || sessionPending || onSessionCommand === undefined}
+                          disabled={sessionControlDisabled}
                           onClick={() => {
                             onSessionCommand?.("discard");
                           }}
@@ -853,7 +859,7 @@ export function PresentationMode({
                   powerPointSession?.state === "inactive" && (
                     <button
                       type="button"
-                      disabled={controlsDisabled}
+                      disabled={sessionControlDisabled}
                       onClick={() => {
                         onSessionCommand?.("start", {
                           runtimePresentationId: selectedPowerPoint.runtimePresentationId,
@@ -1223,7 +1229,7 @@ export function PresentationMode({
                       }}
                     >
                       <Play aria-hidden="true" />
-                      <span>{timer.elapsedSeconds > 0 ? "Resume" : "Start"}</span>
+                      <span>{timer.isPaused ? "Resume" : "Start"}</span>
                     </button>
                   )}
                   {timer.isRunning && (
@@ -1331,9 +1337,15 @@ export function PresentationMode({
             <button
               type="button"
               data-pending-visual={pendingVisualState()}
-              disabled={commandControlsDisabled}
+              disabled={commandControlsDisabled || (exceedsNumberedRange && !powerPointRunning)}
               onClick={() => {
-                goToSlide(directSlideMaximum);
+                if (exceedsNumberedRange) {
+                  if (request("last")) {
+                    setNavigationDeckId(null);
+                  }
+                } else {
+                  goToSlide(directSlideMaximum);
+                }
               }}
             >
               Last
@@ -1343,16 +1355,20 @@ export function PresentationMode({
         actionsClassName="presentation-navigation-dialog-actions"
         className="presentation-navigation-dialog"
         dismissLabel="Close"
-        isOpen={target === "powerpoint" && isNavigationOpen}
+        isOpen={isNavigationOpen}
         onClose={() => {
-          setIsNavigationOpen(false);
+          setNavigationDeckId(null);
         }}
         title="Go to slide"
       >
-        <p>Drag and release to navigate.</p>
+        <p>
+          Drag and release to navigate.
+          {exceedsNumberedRange && " Numbered jumps stop at slide 1,000."}
+        </p>
         <label className="presentation-slide-range">
           <output htmlFor="presentation-slide-range">
-            Slide <strong>{directSlideValue}</strong> of {directSlideMaximum}
+            Slide <strong>{directSlideValue}</strong> of{" "}
+            {selectedPowerPoint?.slideCount ?? directSlideMaximum}
           </output>
           <div className="range-row">
             <input

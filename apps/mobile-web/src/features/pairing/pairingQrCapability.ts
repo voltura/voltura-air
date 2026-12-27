@@ -1,3 +1,5 @@
+import { getMediaDevices } from "../../foundation/platform/clientEnvironment";
+
 export function canUseLivePairingQrScanner(
   protocol = window.location.protocol,
   mediaDevices?: MediaDevices,
@@ -5,10 +7,9 @@ export function canUseLivePairingQrScanner(
   try {
     return (
       protocol === "https:" &&
-      typeof (mediaDevices ?? navigator.mediaDevices)?.getUserMedia === "function"
+      typeof (mediaDevices ?? getMediaDevices())?.getUserMedia === "function"
     );
   } catch {
-    // A restricted browser can deny access even to the capability getter.
     return false;
   }
 }

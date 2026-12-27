@@ -71,6 +71,161 @@ afterEach(() => {
 });
 
 describe("PhoneWebcamWorkspace", () => {
+  async function readyForPreview() {
+    const capture = vi.fn().mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)));
+    const camera = createTrack("front", 1280, 720);
+    stubMediaDevices(capture);
+    const send = vi.fn<(message: ClientMessage) => void>();
+    const allowed = { ...capability, microphoneAvailable: true };
+    const view = renderWorkspace(send, undefined, "secure-direct", "paired", 1, allowed);
+    fireEvent.click(screen.getByRole("button", { name: "Allow camera access" }));
+    await screen.findByLabelText("Camera");
+    const enableMic = async () => {
+      capture.mockResolvedValueOnce(createAudioStream(createAudioTrack()));
+      fireEvent.click(screen.getByLabelText("Use microphone"));
+      await waitFor(() =>
+        expect(screen.getByLabelText<HTMLInputElement>("Use microphone").checked).toBe(true),
+      );
+    };
+    const preview = async () => {
+      capture.mockResolvedValueOnce(createStream(camera));
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      await screen.findByText("Private preview. Only you can see this.");
+    };
+    const changeAccess = (granted: boolean) =>
+      view.rerender(
+        workspace(send, undefined, "secure-direct", "paired", 1, {
+          ...allowed,
+          canUse: granted,
+          permissionGranted: granted,
+        }),
+      );
+    return { capture, send, camera, enableMic, preview, changeAccess };
+  }
+
+  it("keeps a blocked camera getter from taking down the webcam workspace", () => {
+    vi.stubGlobal("navigator", {
+      get mediaDevices() {
+        throw new DOMException("Restricted", "SecurityError");
+      },
+    });
+    renderWorkspace(vi.fn());
+    fireEvent.click(screen.getByRole("button", { name: "Allow camera access" }));
+    expect(screen.getByText("This browser does not provide camera capture.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+
+  it("restores truthful guidance on a newly allowed webcam", async () => {
+    const { changeAccess } = await readyForPreview();
+    changeAccess(false);
+    expect(screen.getByRole("status").textContent).toContain("not allowed");
+    changeAccess(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start" }).disabled).toBe(false);
+    expect(screen.getByRole("status").textContent).toContain("Choose a camera");
+  });
+
+  it("retires microphone opt-in when the host revokes webcam permission", async () => {
+    const { changeAccess, enableMic, capture, camera } = await readyForPreview();
+    await enableMic();
+    changeAccess(false);
+    changeAccess(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Use microphone").checked).toBe(false);
+    capture.mockResolvedValueOnce(createStream(camera));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(capture.mock.calls[2]?.[0]).toMatchObject({ audio: false }));
+  });
+
+  it.each(["idle", "preview"])(
+    "clears the ready notice after switching off microphone in %s",
+    async (mode) => {
+      const { enableMic, preview } = await readyForPreview();
+      if (mode === "preview") {
+        await preview();
+      }
+      await enableMic();
+      expect(screen.getByRole("status").textContent).toContain("microphone is ready");
+      fireEvent.click(screen.getByLabelText("Use microphone"));
+      expect(screen.getByRole("status").textContent).toContain(
+        mode === "preview" ? "Private preview." : "Choose a camera",
+      );
+    },
+  );
+
+  it("leaves the microphone opt-out visible in private preview during temporary camera discovery loss", async () => {
+    const { enableMic, preview, send } = await readyForPreview();
+    await enableMic();
+    await preview();
+    vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValueOnce([]);
+    await act(async () => {
+      navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByLabelText("Camera")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start" }).disabled).toBe(false);
+    const microphone = screen.getByLabelText<HTMLInputElement>("Use microphone");
+    expect(microphone.checked).toBe(true);
+    fireEvent.click(microphone);
+    expect(microphone.checked).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("retires local preview when a camera grant is reset to prompt", async () => {
+    const camera = createTrack("front", 1280, 720);
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createStream(camera));
+    stubMediaDevices(capture);
+    const permission = Object.assign(new EventTarget(), { state: "granted" });
+    Object.assign(navigator, { permissions: { query: () => Promise.resolve(permission) } });
+    const send = vi.fn();
+    renderWorkspace(send);
+    fireEvent.click(screen.getByRole("button", { name: "Allow camera access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    await screen.findByText("Private preview. Only you can see this.");
+    act(() => {
+      permission.state = "prompt";
+      permission.dispatchEvent(new Event("change"));
+    });
+    expect(camera.stop).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Allow camera access" })).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps private preview running through rotation without readable camera settings", async () => {
+    const { camera, preview, send } = await readyForPreview();
+    await preview();
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("1280×720");
+    camera.getSettings = () => {
+      throw new DOMException("Settings unavailable", "NotReadableError");
+    };
+    const video = screen.getByLabelText("Selected phone camera view");
+    fireEvent(video, new Event("resize"));
+    expect(status.textContent).not.toContain("1280×720");
+    expect(status.textContent).toContain("Private preview.");
+    expect(camera.stop).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("clears the disconnected status after probe interruption and successful reconnect", async () => {
+    const pending = createDeferred<MediaStream>();
+    stubMediaDevices(vi.fn().mockReturnValueOnce(pending.promise));
+    const send = vi.fn();
+    const view = renderWorkspace(send);
+    fireEvent.click(screen.getByRole("button", { name: "Allow camera access" }));
+    view.rerender(workspace(send, undefined, "secure-direct", "connecting", 1));
+    expect(screen.getByRole("status").textContent).toContain("Waiting for the PC");
+    view.rerender(workspace(send, undefined, "secure-direct", "paired", 2));
+    const late = createTrack("probe", 640, 480);
+    await act(async () => {
+      pending.resolve(createStream(late));
+      await pending.promise;
+    });
+    expect(late.stop).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status").textContent).toContain("Allow camera access");
+  });
+
   it("directs a device with a missing PC identity pin to pair again", () => {
     renderWorkspace(vi.fn(), undefined, "secure-direct", "paired", 1, {
       ...capability,

@@ -1,6 +1,17 @@
 import { webRtcSetupAbortError } from "../../foundation/webrtc/peerSetup";
 import type { CameraLimit } from "./webcamQuality";
 
+function exceedsCameraLimit(
+  width: number | undefined,
+  height: number | undefined,
+  limit: CameraLimit,
+) {
+  const longSide = limit === 720 ? 1280 : 1920;
+  const w = width ?? 0,
+    h = height ?? 0;
+  return w > longSide || h > longSide || (w > limit && h > limit);
+}
+
 export function selectedCameraSettings(
   track: MediaStreamTrack,
   deviceId: string,
@@ -11,11 +22,7 @@ export function selectedCameraSettings(
     throw new Error("The browser opened a different camera.");
   }
   const { width, height } = settings;
-  if (
-    width &&
-    height &&
-    (Math.max(width, height) > (limit === 720 ? 1280 : 1920) || Math.min(width, height) > limit)
-  ) {
+  if (exceedsCameraLimit(width, height, limit)) {
     throw new Error("The browser exceeded the video quality limit.");
   }
   return settings;
@@ -56,6 +63,10 @@ export async function verifyCameraFrames(
         if (track.muted || !Number.isFinite(time) || time < 0 || !(width > 0 && height > 0)) {
           previous = undefined;
           return false;
+        }
+        if (exceedsCameraLimit(width, height, limit)) {
+          reject(new Error("The browser exceeded the video quality limit."));
+          return true;
         }
         if (previous !== undefined && time > previous) {
           resolve();

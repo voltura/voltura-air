@@ -16,6 +16,15 @@ export function isScreenshotMode(source: string): boolean {
   return readLocalStorage(screenshotModeKey) === "true";
 }
 
+export function getMediaDevices(): MediaDevices | undefined {
+  try {
+    return navigator.mediaDevices;
+  } catch {
+    // Restricted browsers can deny even the capability getter.
+    return undefined;
+  }
+}
+
 export function getDefaultDeviceName(): string {
   if (navigator.userAgent.includes("iPad")) {
     return "iPad";

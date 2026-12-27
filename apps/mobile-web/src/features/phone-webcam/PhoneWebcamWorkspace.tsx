@@ -42,6 +42,7 @@ import {
   type MediaPath,
 } from "../../foundation/webrtc/cloudMedia";
 import { mediaAnswer } from "../../foundation/webrtc/relayIceCandidates";
+import { getMediaDevices } from "../../foundation/platform/clientEnvironment";
 import { selectedCameraSettings, verifyCameraFrames } from "./cameraFrames";
 import { PreviewGrid } from "./PreviewGrid";
 import { useWebcamFeedback } from "./useWebcamFeedback";
@@ -276,6 +277,13 @@ export default function PhoneWebcamWorkspace({
   const [permissionLoading, setPermissionLoading] = useState(false);
   const [useMicrophone, setUseMicrophone] = useState(false);
   const [microphonePermissionGranted, setMicrophonePermissionGranted] = useState(false);
+  if (
+    (!capability.canUse || state === "needs-pairing" || state === "rejected") &&
+    (useMicrophone || microphonePermissionGranted)
+  ) {
+    setUseMicrophone(false);
+    setMicrophonePermissionGranted(false);
+  }
   const [microphonePermissionLoading, setMicrophonePermissionLoading] = useState(false);
   const [microphoneActive, setMicrophoneActive] = useState(false);
   const [microphoneMuted, setMicrophoneMuted] = useState(false);
@@ -285,7 +293,7 @@ export default function PhoneWebcamWorkspace({
     phase === "idle" && !preferredCameraAvailable ? preferredCameraId(cameras) : cameraPreferenceId;
   const [isCameraViewExpanded, setIsCameraViewExpanded] = useState(false);
   const [cameraPaused, setCameraPaused] = useState(false);
-  const [status, setStatus] = useState(initialStatus(capability));
+  const [status, setStatus] = useState("");
   const [mediaPath, setMediaPath] = useState<MediaPath | null>(null);
   const directSampleRef = useRef(-Infinity);
   const mixedPeerRef = useRef<RTCPeerConnection | null>(null);
@@ -727,7 +735,8 @@ export default function PhoneWebcamWorkspace({
     ) {
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia || !navigator.mediaDevices.enumerateDevices) {
+    const mediaDevices = getMediaDevices();
+    if (!mediaDevices?.getUserMedia || !mediaDevices.enumerateDevices) {
       setStatus("This browser does not provide camera capture.");
       return;
     }
@@ -754,7 +763,7 @@ export default function PhoneWebcamWorkspace({
         return;
       }
       const devices = await runWebRtcSetupStep(capture.signal, () =>
-        navigator.mediaDevices.enumerateDevices(),
+        mediaDevices.enumerateDevices(),
       );
       if (
         permissionGenerationRef.current !== generation ||
@@ -803,7 +812,7 @@ export default function PhoneWebcamWorkspace({
   }, []);
 
   useLayoutEffect(() => {
-    const devices = navigator.mediaDevices;
+    const devices = getMediaDevices();
     if (!permissionGranted || !devices?.enumerateDevices) {
       return;
     }
@@ -872,25 +881,33 @@ export default function PhoneWebcamWorkspace({
   }, [permissionGranted]);
 
   useEffect(() => {
-    if (!permissionGranted || !navigator.permissions?.query) {
+    if (!permissionGranted) {
       return;
     }
     const watch = new AbortController();
     void (async () => {
       try {
+        if (!navigator.permissions?.query) {
+          return;
+        }
         const permission = await navigator.permissions.query({ name: "camera" });
         if (watch.signal.aborted) {
           return;
         }
+        // A one-time grant can initially be reported as prompt. A transition
+        // away from an observed grant retires the capture just like denial.
+        let wasGranted = permission.state === "granted";
         const revoked = () => {
-          if (permission.state !== "denied") {
+          const reset = wasGranted && permission.state === "prompt";
+          wasGranted = permission.state === "granted";
+          if (!reset && permission.state !== "denied") {
             return;
           }
           setPermissionGranted(false);
           setCameras([]);
           setUseMicrophone(false);
           setMicrophonePermissionGranted(false);
-          releaseRef.current(true, "Camera access was not allowed.");
+          releaseRef.current(true, reset ? "" : "Camera access was not allowed.");
         };
         permission.addEventListener("change", revoked, { signal: watch.signal });
         revoked();
@@ -937,7 +954,7 @@ export default function PhoneWebcamWorkspace({
       }
       setMicrophonePermissionGranted(true);
       setUseMicrophone(true);
-      setStatus("Phone microphone is ready. Start when you are ready.");
+      setStatus("");
     } catch {
       if (microphoneRequestGenerationRef.current !== requestGeneration) {
         return;
@@ -1286,6 +1303,8 @@ export default function PhoneWebcamWorkspace({
           if (denied) {
             setPermissionGranted(false);
             setCameras([]);
+            setUseMicrophone(false);
+            setMicrophonePermissionGranted(false);
           }
           if (recovering && !denied && cameraFailure !== "TimeoutError") {
             recoverSession(true, message);
@@ -2391,7 +2410,7 @@ export default function PhoneWebcamWorkspace({
     ) {
       setUseMicrophone(false);
       setMicrophonePermissionGranted(false);
-      releaseLocal(false, initialStatus(capability));
+      releaseLocal(false, "");
       return;
     }
     if (state === "needs-pairing" || state === "rejected") {
@@ -2403,8 +2422,6 @@ export default function PhoneWebcamWorkspace({
         permissionCaptureRef.current ||
         microphoneCaptureRef.current
       ) {
-        setUseMicrophone(false);
-        setMicrophonePermissionGranted(false);
         releaseLocal(false, "Pair with the PC to use Phone webcam.");
       }
       return;
@@ -2424,7 +2441,7 @@ export default function PhoneWebcamWorkspace({
           : "Waiting for the PC connection…",
       );
     } else if (permissionLoadingRef.current || microphoneCaptureRef.current) {
-      releaseLocal(false, "Waiting for the PC connection…");
+      releaseLocal(false, "");
     }
     if (state === "paired") {
       scheduleResume();
@@ -2480,9 +2497,9 @@ export default function PhoneWebcamWorkspace({
       pendingRef.current ||
       peerRef.current
     ) {
-      releaseLocal(false, initialStatus(capability));
+      releaseLocal(false, "");
     } else {
-      setStatus(initialStatus(capability));
+      setStatus("");
     }
   }, [capability, releaseLocal]);
 
@@ -2520,11 +2537,26 @@ export default function PhoneWebcamWorkspace({
     selectedCameraId &&
     (phase === "idle" || (phase === "preview" && previewReady && !cameraPaused));
   const cameraAccessReady = permissionGranted && cameras.length > 0;
-  const visibleStatus = cameraPaused
-    ? "Camera paused by the browser."
-    : received?.stalled
-      ? "Windows video stalled."
-      : status;
+  const canChooseMicrophone =
+    (cameraAccessReady || phase === "preview") && capability.microphoneAvailable;
+  const readyStatus = !canConfigureCapture
+    ? "Waiting for the PC connection…"
+    : !permissionGranted
+      ? initialStatus(capability)
+      : !cameraAccessReady && phase === "idle"
+        ? noCameraStatus
+        : canChooseMicrophone && useMicrophone
+          ? "Phone microphone is ready. Start when you are ready."
+          : phase === "preview"
+            ? previewStatus
+            : chooseCameraStatus;
+  const visibleStatus = !capability.canUse
+    ? initialStatus(capability)
+    : cameraPaused
+      ? "Camera paused by the browser."
+      : received?.stalled
+        ? "Windows video stalled."
+        : status || readyStatus;
   const selectedCameraMissing = !preferredCameraAvailable && phase !== "idle" && selectedCameraId;
   const expandedStatus = phase !== "streaming" || cameraPaused || received?.stalled;
   useLayoutEffect(() => {
@@ -2600,7 +2632,12 @@ export default function PhoneWebcamWorkspace({
           onResize={() => {
             const track = streamRef.current?.getVideoTracks()[0];
             if (track && !isEndedTrack(track) && activeVideoLossRef.current === null) {
-              setCapture(readCaptureQuality(track.getSettings()));
+              try {
+                setCapture(readCaptureQuality(track.getSettings()));
+              } catch {
+                // Capture metadata can be briefly unavailable during rotation.
+                setCapture({});
+              }
             }
           }}
         />
@@ -2759,9 +2796,9 @@ export default function PhoneWebcamWorkspace({
             </label>
           </div>
         )}
-        {((cameraAccessReady && capability.microphoneAvailable) || microphoneActive) && (
+        {(canChooseMicrophone || microphoneActive) && (
           <div className="phone-webcam-microphone">
-            {cameraAccessReady && capability.microphoneAvailable && (
+            {canChooseMicrophone && (
               <label>
                 <input
                   type="checkbox"

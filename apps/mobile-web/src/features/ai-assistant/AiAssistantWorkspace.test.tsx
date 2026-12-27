@@ -85,28 +85,6 @@ function workspace(send: (message: ClientMessage) => void) {
   );
 }
 
-function workspaceWithCapability(
-  send: (message: ClientMessage) => void,
-  overrides: Partial<typeof capability>,
-) {
-  return (
-    <AiAssistantWorkspace
-      activePc={{
-        customName: false,
-        hostIdentityPublicKey: "host-key",
-        id: "pc-1",
-        name: "PC",
-        url: "https://pc.test",
-      }}
-      capability={{ ...capability, ...overrides }}
-      clientId="client-1"
-      onBack={vi.fn()}
-      send={send}
-      state="paired"
-    />
-  );
-}
-
 describe("AiAssistantWorkspace", () => {
   it("uses static transcript scrolling when reduced motion is requested", () => {
     const scrollIntoView = vi.fn();
@@ -205,34 +183,6 @@ describe("AiAssistantWorkspace", () => {
       }),
     );
     expect(input.disabled).toBe(false);
-  });
-
-  it("does not inherit another device's working state when its open is rejected", async () => {
-    const send = vi.fn<(message: ClientMessage) => void>();
-    render(
-      workspaceWithCapability(send, {
-        active: true,
-        ownedByClient: false,
-        working: true,
-      }),
-    );
-    await waitFor(() =>
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "ai.assistant.open" })),
-    );
-
-    expect(screen.queryByRole("status")).toBeNull();
-    act(() =>
-      publishAiAssistantResult({
-        type: "ai.assistant.open.result",
-        operationId: sentOperationId(send, "ai.assistant.open"),
-        succeeded: false,
-        code: "busy",
-        message: "The AI Assistant is already open on another device.",
-      }),
-    );
-
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByText("The AI Assistant is already open on another device.")).toBeTruthy();
   });
 
   it("adds phone speech recognition to the editable question before sending", async () => {

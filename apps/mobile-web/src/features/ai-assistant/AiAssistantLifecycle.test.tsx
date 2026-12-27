@@ -32,10 +32,13 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function setup(send = vi.fn<(message: ClientMessage) => boolean | void>()) {
+function setup(
+  send = vi.fn<(message: ClientMessage) => boolean | void>(),
+  overrides: Partial<typeof capability> = {},
+) {
   const props = {
     activePc,
-    capability,
+    capability: { ...capability, ...overrides },
     clientId: "client",
     onBack: vi.fn(),
     send,
@@ -357,4 +360,22 @@ it("does not undo a host close when the open callback changes", async () => {
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(next).not.toHaveBeenCalled();
   expect(screen.getByText(/The Assistant connection closed/u)).toBeTruthy();
+});
+
+it("does not inherit another device's working state when its open is rejected", async () => {
+  const { send } = setup(undefined, { active: true, ownedByClient: false, working: true });
+  const request = await open(send);
+  expect(screen.queryByRole("status")).toBeNull();
+  act(() =>
+    publishAiAssistantResult({
+      type: "ai.assistant.open.result",
+      operationId: request.operationId,
+      succeeded: false,
+      code: "busy",
+      message: "The AI Assistant is already open on another device.",
+    }),
+  );
+
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("The AI Assistant is already open on another device.")).toBeTruthy();
 });

@@ -183,6 +183,25 @@ export function useAppsPreviews({
     [],
   );
 
+  const markUnavailable = useCallback(
+    (ids: string[]) => {
+      let removed = false;
+      for (const id of ids) {
+        const url = previewUrlsRef.current.get(id);
+        if (url) {
+          previewUrlsRef.current.delete(id);
+          URL.revokeObjectURL(url);
+          removed = true;
+        }
+      }
+      if (removed) {
+        setPreviewUrls(new Map(previewUrlsRef.current));
+      }
+      updatePreviewState(ids, "unavailable");
+    },
+    [updatePreviewState],
+  );
+
   const releasePreview = useCallback(
     (notifyHost = true) => {
       const previewId = previewIdRef.current;
@@ -197,8 +216,13 @@ export function useAppsPreviews({
       peerRef.current = null;
       peerSetupRef.current = null;
       setup?.abort();
-      channel?.close();
-      peer?.close();
+      for (const resource of [channel, peer]) {
+        try {
+          resource?.close();
+        } catch {
+          // A retired native handle must not block the rest of the teardown.
+        }
+      }
       window.clearTimeout(previewRequestTimeoutRef.current);
       updatePreviewState(requestedWindowIdsRef.current, "unavailable");
       assemblerRef.current.clear();
@@ -245,10 +269,10 @@ export function useAppsPreviews({
       previewRequestTimeoutRef.current = window.setTimeout(() => {
         // A later window in the sequential batch can still start with a valid header.
         assemblerRef.current.discardAll();
-        updatePreviewState(pending, "unavailable");
+        markUnavailable(pending);
       }, previewRequestTimeoutMs);
     }
-  }, [updatePreviewState]);
+  }, [markUnavailable]);
 
   const requestVisiblePreviews = useCallback(() => {
     const previewChannel = channelRef.current;
@@ -407,6 +431,11 @@ export function useAppsPreviews({
           } else {
             channel.addEventListener("open", onOpen, { once: true });
           }
+          channel.addEventListener("error", () => {
+            if (channelRef.current === channel) {
+              closePreview();
+            }
+          });
           channel.addEventListener("close", () => {
             if (channelRef.current === channel) {
               closePreview(false);
@@ -443,18 +472,20 @@ export function useAppsPreviews({
             refreshWindowIdsRef.current.delete(assembled.windowId);
             const previousUrl = previewUrlsRef.current.get(assembled.windowId);
             if (assembled.kind === "unavailable") {
-              if (previousUrl) {
-                previewUrlsRef.current.delete(assembled.windowId);
-                URL.revokeObjectURL(previousUrl);
-                setPreviewUrls(new Map(previewUrlsRef.current));
-              }
-              updatePreviewState([assembled.windowId], "unavailable");
+              markUnavailable([assembled.windowId]);
+              watchPreviewProgress();
+              return;
+            }
+            let nextUrl: string;
+            try {
+              nextUrl = URL.createObjectURL(assembled.blob);
+            } catch {
+              markUnavailable([assembled.windowId]);
               watchPreviewProgress();
               return;
             }
             updatePreviewState([assembled.windowId], null);
             watchPreviewProgress();
-            const nextUrl = URL.createObjectURL(assembled.blob);
             previewUrlsRef.current.set(assembled.windowId, nextUrl);
             if (previousUrl) {
               retirePreviewUrl(previousUrl);
@@ -577,6 +608,7 @@ export function useAppsPreviews({
       send,
       setMessage,
       retirePreviewUrl,
+      markUnavailable,
       releasePreview,
       updatePreviewState,
       watchPreviewProgress,

@@ -1,6 +1,6 @@
 import { mediaDiagnostics } from "../../foundation/diagnostics/mediaDiagnostics";
 import { AppWindow, LoaderCircle, Maximize2, Minus, X } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { AppsWindowSummary } from "../../foundation/protocol/messages";
 import type { AppsPreviewState } from "./useAppsPreviews";
 
@@ -156,12 +156,20 @@ export function AppsWindowCard({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // A close swipe must belong to one continuously selected, idle card.
+    if (gestureRef.current) {
+      gestureRef.current = null;
+      suppressClickRef.current = true;
+      if (cardRef.current) {
+        showCloseProgress(cardRef.current, 0);
+      }
+    }
     if (wasBusyRef.current && !busy && cardRef.current) {
       showCloseProgress(cardRef.current, 0);
     }
     wasBusyRef.current = busy;
-  }, [busy]);
+  }, [busy, selected, appWindow.windowId]);
 
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current || busy) {

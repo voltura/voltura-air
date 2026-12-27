@@ -54,6 +54,200 @@ describe("Apps workspace", () => {
     vi.useRealTimers();
   });
 
+  function openDeck(overrides: Partial<ComponentProps<typeof AppsWorkspace>> = {}) {
+    vi.useFakeTimers();
+    const send = vi.fn<(message: ClientMessage) => boolean | void>();
+    const view = renderWorkspace(send, overrides);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    const list = send.mock.calls[0]?.[0];
+    if (list?.type !== "apps.list") {
+      throw new Error("Missing list");
+    }
+    act(() => publishAppsResult(listResult(list.operationId)));
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    return { ...view, send };
+  }
+
+  it("abandons the old window list while Apps access is revoked and restored", () => {
+    const { rerender, send } = openDeck();
+    rerender(
+      workspace(send, {
+        capability: {
+          enabled: true,
+          permissionGranted: false,
+          canUse: false,
+          previewAvailable: false,
+        },
+      }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    rerender(workspace(send));
+    expect(screen.queryByRole("button", { name: "Activate Browser" })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(send.mock.calls.filter(([m]) => m.type === "apps.list")).toHaveLength(2);
+  });
+
+  it("returns to the launcher card after the deck refreshes under the launcher", () => {
+    const { send } = openDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Open application launcher" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh applications" }));
+    const refresh = send.mock.lastCall?.[0];
+    if (refresh?.type !== "apps.list") {
+      throw new Error("Missing refresh");
+    }
+    act(() => publishAppsResult(listResult(refresh.operationId)));
+    fireEvent.click(screen.getByRole("button", { name: "Close application launcher" }));
+    expect(
+      screen
+        .getByRole("button", { name: "Open application launcher" })
+        .closest("article")
+        ?.classList.contains("is-selected"),
+    ).toBe(true);
+  });
+
+  it("still refreshes a confirmed launch if another shortcut clears the launch result", () => {
+    const options = {
+      appLaunchActions: [{ id: "custom.notes", label: "Notes", kind: "custom" as const }],
+      supportsRemoteLaunch: true,
+    };
+    const { send, rerender } = openDeck(options);
+    fireEvent.click(screen.getByRole("button", { name: "Open application launcher" }));
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    rerender(
+      workspace(send, {
+        ...options,
+        appLaunchResult: {
+          type: "app.launch.result",
+          operationId: "one",
+          actionId: "custom.notes",
+          succeeded: true,
+          message: "Opened",
+        },
+      }),
+    );
+    rerender(workspace(send, { ...options, pendingAppLaunchId: "another" }));
+    act(() => {
+      vi.advanceTimersByTime(801);
+    });
+    expect(send.mock.calls.filter(([m]) => m.type === "apps.list")).toHaveLength(2);
+  });
+
+  it("does not refresh twice if Apps returns to the foreground before a scheduled launcher refresh", () => {
+    const options = {
+      appLaunchActions: [{ id: "custom.notes", label: "Notes", kind: "custom" as const }],
+      supportsRemoteLaunch: true,
+    };
+    const { send, rerender } = openDeck(options);
+    fireEvent.click(screen.getByRole("button", { name: "Open application launcher" }));
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    rerender(
+      workspace(send, {
+        ...options,
+        appLaunchResult: {
+          type: "app.launch.result",
+          operationId: "one",
+          actionId: "custom.notes",
+          succeeded: true,
+          message: "Opened",
+        },
+      }),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    const refresh = send.mock.lastCall?.[0];
+    if (refresh?.type !== "apps.list") {
+      throw new Error("Missing refresh");
+    }
+    act(() => publishAppsResult(listResult(refresh.operationId)));
+    act(() => {
+      vi.advanceTimersByTime(801);
+    });
+    expect(send.mock.calls.filter(([m]) => m.type === "apps.list")).toHaveLength(2);
+  });
+
+  it("does not send window or launcher actions after the page is hidden", () => {
+    const launch = vi.fn();
+    const { send } = openDeck({
+      onAppLaunch: launch,
+      appLaunchActions: [{ id: "custom.notes", label: "Notes", kind: "custom" }],
+      supportsRemoteLaunch: true,
+    });
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open application launcher" }));
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    expect(launch).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([m]) => m.type)).toEqual(["apps.list"]);
+  });
+
+  it("keeps a pending window action through a failed independent list refresh", () => {
+    const feedback = vi.fn();
+    const { send } = openDeck({ onFeedback: feedback });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Browser" }));
+    const action = send.mock.lastCall?.[0];
+    if (action?.type !== "apps.activate") {
+      throw new Error("Missing activation");
+    }
+    send.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh applications" }));
+    act(() =>
+      publishAppsResult({
+        type: "apps.activate.result",
+        operationId: action.operationId,
+        windowId: secondId,
+        succeeded: false,
+        message: "Window is blocked.",
+      }),
+    );
+    expect(feedback).toHaveBeenCalledWith("Window is blocked.", "error");
+  });
+
+  it("clears the obsolete action timeout when a manual list supersedes activation", () => {
+    const { send } = openDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Activate Browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh applications" }));
+    const refresh = send.mock.lastCall?.[0];
+    if (refresh?.type !== "apps.list") {
+      throw new Error("Missing refresh");
+    }
+    act(() => publishAppsResult(listResult(refresh.operationId)));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("releases the preview connection if an authoritative list failure removes the deck", async () => {
+    const { send, channel } = await openPreviewWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh applications" }));
+    const refresh = send.mock.lastCall?.[0];
+    if (refresh?.type !== "apps.list") {
+      throw new Error("Missing refresh");
+    }
+    act(() =>
+      publishAppsResult({
+        ...listResult(refresh.operationId),
+        succeeded: false,
+        windows: [],
+        message: "Apps unavailable",
+      }),
+    );
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(previewPeer?.close).toHaveBeenCalledOnce();
+  });
+
   it("allows Refresh after a missing initial list reply instead of loading forever", () => {
     vi.useFakeTimers();
     const send = vi.fn<(message: ClientMessage) => void>();
@@ -1118,7 +1312,14 @@ function renderWorkspace(
   send: (message: ClientMessage) => void,
   overrides: Partial<ComponentProps<typeof AppsWorkspace>> = {},
 ) {
-  return render(
+  return render(workspace(send, overrides));
+}
+
+function workspace(
+  send: (message: ClientMessage) => void,
+  overrides: Partial<ComponentProps<typeof AppsWorkspace>> = {},
+) {
+  return (
     <AppsWorkspace
       activePc={{
         customName: false,
@@ -1140,7 +1341,7 @@ function renderWorkspace(
       state="paired"
       supportsRemoteLaunch={false}
       {...overrides}
-    />,
+    />
   );
 }
 

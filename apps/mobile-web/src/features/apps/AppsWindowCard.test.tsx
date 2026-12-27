@@ -87,6 +87,36 @@ describe("Apps window card", () => {
       expect(close).toHaveBeenCalledOnce();
     },
   );
+  it.each(["passive", "reselected", "busy"] as const)(
+    "never closes a window when a swipe crosses a %s card state",
+    (condition) => {
+      const onClose = vi.fn();
+      const viewFor = (selected: boolean, busy: boolean) => (
+        <AppsWindowCard
+          busy={busy}
+          selected={selected}
+          window={appWindow}
+          previewState="unavailable"
+          previewUrl={undefined}
+          onClose={onClose}
+          onSelect={vi.fn()}
+          onActivate={vi.fn()}
+        />
+      );
+      const view = render(viewFor(condition !== "passive", false));
+      const article = screen.getByRole("article");
+      fireEvent.pointerDown(article, { button: 0, pointerId: 1, clientX: 60, clientY: 180 });
+      fireEvent.pointerMove(article, { pointerId: 1, clientX: 60, clientY: 90 });
+      if (condition !== "passive") {
+        view.rerender(viewFor(condition === "busy", condition === "busy"));
+      }
+      view.rerender(viewFor(true, false));
+      fireEvent.pointerUp(article, { pointerId: 1, clientX: 60, clientY: 80 });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(article.classList.contains("is-close-committed")).toBe(false);
+    },
+  );
+
   it("recognizes a swipe whose final position arrives only on release", () => {
     const close = vi.fn();
     renderCard(close);

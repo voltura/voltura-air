@@ -325,6 +325,103 @@ describe("Apps preview lifetime", () => {
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:old");
   });
 
+  it("retires the preview transport on channel error without a close event", async () => {
+    const { result } = setup(true);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    act(() => {
+      channel.dispatchEvent(new Event("error"));
+    });
+    expect(peers[0]!.close).toHaveBeenCalledOnce();
+    expect(result.current.previewConnectionUnavailable).toBe(true);
+    act(() => {
+      channel.dispatchEvent(new Event("close"));
+    });
+    expect(peers[0]!.close).toHaveBeenCalledOnce();
+  });
+
+  it("continues cleanup when native preview channel close throws", async () => {
+    vi.useFakeTimers();
+    const { result, send } = setup(true);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    channel.close.mockImplementation(() => {
+      throw new DOMException("Retired", "InvalidStateError");
+    });
+    act(() => result.current.closePreview());
+    expect(peers[0]!.close).toHaveBeenCalledOnce();
+    expect(send.mock.calls.at(-1)?.[0].type).toBe("apps.preview.stop");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("releases a stale painted image when the requested replacement times out", async () => {
+    vi.useFakeTimers();
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:retired"), revokeObjectURL });
+    const { result } = setup(true);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    const source = previewWindowId(0);
+    act(() => {
+      channel.deliverImageHeader(source);
+      channel.deliverImageData(source);
+    });
+    act(() => result.current.refreshPreview(source));
+    expect(result.current.previewUrls.get(source)).toBe("blob:retired");
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(result.current.previewStates.get(source)).toBe("unavailable");
+    expect(result.current.previewUrls.has(source)).toBe(false);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:retired");
+  });
+
+  it("isolates object URL allocation failure to one preview and accepts its neighbor", async () => {
+    const createObjectURL = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("Cannot allocate");
+      })
+      .mockReturnValue("blob:next");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const { result } = setup(true, 2);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    const source = previewWindowId(0),
+      next = previewWindowId(1);
+    act(() => {
+      channel.deliverImageHeader(source);
+      channel.deliverImageData(source);
+      channel.deliverImageHeader(next);
+      channel.deliverImageData(next);
+    });
+    expect(result.current.previewStates.get(source)).toBe("unavailable");
+    expect(result.current.previewUrls.get(next)).toBe("blob:next");
+    expect(channel.close).not.toHaveBeenCalled();
+  });
+
+  it("ignores the retired channel error after accepting a replacement", async () => {
+    const { result } = setup(true);
+    await act(() => result.current.acceptPreviewOffer(offer));
+    const channel = new PreviewChannel();
+    act(() => peers[0]!.deliver(channel));
+    await act(() =>
+      result.current.acceptPreviewOffer({
+        ...offer,
+        previewId: "22222222222222222222222222222222",
+      }),
+    );
+    act(() => {
+      channel.dispatchEvent(new Event("error"));
+    });
+    expect(peers[1]!.close).not.toHaveBeenCalled();
+    expect(result.current.previewConnectionUnavailable).toBe(false);
+  });
+
   it("ignores an answer failure from a replaced preview", async () => {
     const { result, send } = setup();
     await act(() => result.current.acceptPreviewOffer(offer));

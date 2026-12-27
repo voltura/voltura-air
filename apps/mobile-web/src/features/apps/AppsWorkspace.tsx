@@ -113,7 +113,13 @@ function findWindowAfterRefresh(windows: AppsWindowSummary[], target: AppsWindow
       );
 }
 
-export function AppsWorkspace({
+export function AppsWorkspace(props: Props) {
+  // A fresh grant needs a fresh list before a window can be controlled.
+  const available = props.state === "paired" && props.capability.canUse;
+  return <AppsSession key={available ? "available" : "unavailable"} {...props} />;
+}
+
+function AppsSession({
   activePc,
   appLaunchActions,
   appLaunchResult,
@@ -159,13 +165,13 @@ export function AppsWorkspace({
     awaitingResult: boolean;
   } | null>(null);
   const launchedActionRef = useRef<string | null>(null);
+  const launchRefreshRef = useRef<number | undefined>(undefined);
   const isListOperationPending = useCallback(
     (operationId: string) => listOperationRef.current?.operationId === operationId,
     [],
   );
   const {
     acceptPreviewOffer,
-    clearPreviewUrls,
     closePreview,
     completePreviewAnswer,
     ownsPreview,
@@ -251,6 +257,7 @@ export function AppsWorkspace({
       ) {
         return;
       }
+      window.clearTimeout(launchRefreshRef.current);
       const operationId = createLocalId();
       const isManualRefresh = !quiet && hasCompletedInitialListRef.current;
       listOperationRef.current = { operationId, manualRefresh: isManualRefresh };
@@ -261,13 +268,15 @@ export function AppsWorkspace({
         }
         window.clearTimeout(listTimeoutRef.current);
         listOperationRef.current = null;
-        actionOperationRef.current = null;
         hasCompletedInitialListRef.current = true;
         setHasCompletedInitialList(true);
         setLoading(false);
         setRefreshing(false);
-        setClosing(false);
-        setPendingWindowId(null);
+        if (!actionOperationRef.current?.awaitingResult) {
+          actionOperationRef.current = null;
+          setClosing(false);
+          setPendingWindowId(null);
+        }
         setMessage(message);
       };
       listTimeoutRef.current = window.setTimeout(
@@ -300,15 +309,18 @@ export function AppsWorkspace({
       hasCompletedInitialListRef.current = true;
       setHasCompletedInitialList(true);
       if (!result.succeeded || !result.revision) {
-        actionOperationRef.current = null;
-        setPendingWindowId(null);
+        if (!actionOperationRef.current?.awaitingResult) {
+          actionOperationRef.current = null;
+          setPendingWindowId(null);
+        }
         setRevision(null);
         setWindows([]);
         setMessage(result.message);
-        clearPreviewUrls();
+        closePreview();
         return;
       }
 
+      window.clearTimeout(actionTimeoutRef.current);
       const nextWindows = preserveWindowOrder(windows, result.windows);
       const selectedWindow = windows[selectedIndex];
       const pendingAction = actionOperationRef.current;
@@ -316,8 +328,11 @@ export function AppsWorkspace({
         ? findWindowAfterRefresh(nextWindows, selectedWindow)
         : -1;
       const activeIndex = nextWindows.findIndex((window) => window.active);
-      const resolvedSelectedIndex =
-        nextSelectedIndex >= 0 ? nextSelectedIndex : Math.max(0, activeIndex);
+      const resolvedSelectedIndex = launcherExpanded
+        ? nextWindows.length
+        : nextSelectedIndex >= 0
+          ? nextSelectedIndex
+          : Math.max(0, activeIndex);
       setWindows(nextWindows);
       setRevision(result.revision);
       setPendingWindowId(null);
@@ -353,7 +368,7 @@ export function AppsWorkspace({
       }
       actionOperationRef.current = null;
     },
-    [clearPreviewUrls, reconcilePreviewUrls, refreshPreview, selectedIndex, windows],
+    [closePreview, launcherExpanded, reconcilePreviewUrls, refreshPreview, selectedIndex, windows],
   );
 
   useEffect(() => {
@@ -364,6 +379,7 @@ export function AppsWorkspace({
   useEffect(
     () => () => {
       window.clearTimeout(listTimeoutRef.current);
+      window.clearTimeout(launchRefreshRef.current);
       window.clearTimeout(actionTimeoutRef.current);
     },
     [],
@@ -371,7 +387,9 @@ export function AppsWorkspace({
 
   useEffect(() => {
     const retirePendingOperations = () => {
+      launchedActionRef.current = null;
       window.clearTimeout(listTimeoutRef.current);
+      window.clearTimeout(launchRefreshRef.current);
       window.clearTimeout(actionTimeoutRef.current);
       listOperationRef.current = null;
       actionOperationRef.current = null;
@@ -490,8 +508,8 @@ export function AppsWorkspace({
     if (!appLaunchResult.succeeded) {
       return;
     }
-    const timeout = window.setTimeout(() => requestList(true), 800);
-    return () => window.clearTimeout(timeout);
+    window.clearTimeout(launchRefreshRef.current);
+    launchRefreshRef.current = window.setTimeout(() => requestList(true), 800);
   }, [appLaunchResult, requestList]);
 
   const scrollToIndex = useCallback((index: number, smooth = true) => {
@@ -657,7 +675,14 @@ export function AppsWorkspace({
   };
 
   const runWindowAction = (type: "activate" | "close", targetWindow: AppsWindowSummary) => {
-    if (!revision || actionOperationRef.current || listOperationRef.current || state !== "paired") {
+    if (
+      !revision ||
+      actionOperationRef.current ||
+      listOperationRef.current ||
+      unavailableMessage !== null ||
+      pageHiddenRef.current ||
+      document.visibilityState === "hidden"
+    ) {
       return false;
     }
     const operationId = createLocalId();
@@ -720,6 +745,13 @@ export function AppsWorkspace({
   }
 
   const launchApp = (actionId: string) => {
+    if (
+      unavailableMessage !== null ||
+      pageHiddenRef.current ||
+      document.visibilityState === "hidden"
+    ) {
+      return;
+    }
     launchedActionRef.current = actionId;
     onAppLaunch(actionId);
   };
@@ -827,7 +859,6 @@ export function AppsWorkspace({
                 aria-label="Close application launcher"
                 onClick={() => {
                   setLauncherExpanded(false);
-                  requestAnimationFrame(recenterSelectedCard);
                 }}
               >
                 <X aria-hidden="true" />

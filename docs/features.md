@@ -463,7 +463,9 @@ precedence over the WPF palette.
   select one before **Start**. **Preview** opens that camera privately. The framing
   grid stays on the phone. Preview sends nothing to Windows, runs without
   microphone capture, and stops when the PWA is hidden. **Start** can use the
-  previewed camera or open the selected camera directly.
+  previewed camera or open the selected camera directly. Losing a previously
+  granted camera permission releases capture, including when the browser
+  resets the permission to ask again.
   Before opening the camera, choose **Auto** up to 1080p or a **720p cap**.
   Both request up to 30 fps. Auto can reduce the capture limit on the same
   connection after six seconds of poor Windows delivery compared with fresh
@@ -481,7 +483,8 @@ precedence over the WPF palette.
   **Use microphone** is off by default and appears only when the PC has a ready
   base VB-CABLE endpoint. Selecting it requests microphone permission from that
   gesture. Mute appears in the workspace and expanded camera view once permission
-  and an audio track are available.
+  and an audio track are available. Revoking webcam access on Windows also
+  clears the phone's microphone selection.
   While that audio track is actively streaming, the Windows page exposes an
   explicit **Test audio** monitor that reads the same `CABLE Output` capture endpoint
   used by receiving apps and plays it through the default Windows speakers. The
@@ -982,7 +985,7 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
   End, black/white screen, and explicit automatic-playback pause/resume. While
   already presenting, Start from beginning returns to slide 1 and Start from
   current foregrounds the existing slideshow.
-  the selected presentation is Ready, Voltura Air reports the current editor
+  When the selected presentation is Ready, Voltura Air reports the current editor
   slide when PowerPoint exposes it. Start and numbered navigation start its
   slideshow; Previous and Next start from that known editor slide and then
   navigate once. They remain unavailable rather than guessing when the editor
@@ -1000,7 +1003,9 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 - Google Slides and PDF/browser retain their reviewed shortcut controls and
   local timer/report path. Browser-local presenting, slide, and break durations
   use a monotonic clock, so changing the device clock does not alter elapsed
-  time; report dates retain wall-clock timestamps.
+  time. Report dates retain wall-clock timestamps. Retrying an unchanged report
+  reuses its save ID. Continuing the presentation retires that ID so a late
+  response cannot clear the new timing.
 - The laser is Voltura Air's custom cursor, not PowerPoint's native laser.
   PowerPoint's arrow visibility is adjusted on a best-effort basis and restored
   to automatic on disable or mandatory cleanup; a native pointer-option failure
@@ -1159,10 +1164,15 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
 
 ### Dictation and text transfer
 
+- Buffered Keyboard, Dictation and **Send text to PC** retain their drafts in
+  memory when you change tools or reconnect to the same PC. Switching PCs or
+  changing the controller identity clears them. An unsent draft defers an
+  automatic hosted-app refresh. Reloading or closing the page loses the draft.
 - Dictation uses browser speech recognition when available. Each new final
   result is sent through the normal Windows text path and remains visible in
-  the editable field; devices without browser speech recognition can use their
-  keyboard's dictation in the field instead.
+  the editable field. If sending fails, delivery pauses so you can check the
+  draft before resuming. Devices without browser speech recognition can use
+  their keyboard's dictation in the field instead.
 - Dictation and the Assistant share a continuous speech session after the first
   explicit microphone start. **Pause** stops text delivery, not microphone capture.
   Leaving either screen or hiding the app also pauses delivery. Replacing the
@@ -1186,9 +1196,11 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
   destination. Denial, failure, empty text, or an oversized result preserves
   the current draft.
 - Multiline input preserves line breaks. **Send text + Enter** adds Enter only
-  after complete delivery. Sending 2,000+ characters requires confirmation.
+  after complete delivery and is unavailable for clipboard-only delivery.
+  Sending 2,000+ characters requires confirmation.
 - Pending, success, timeout, and delivery failure are explicit. Drafts remain
-  after failure or when clear-after-send is off.
+  after failure or when clear-after-send is off. A successful response clears
+  only the unchanged submitted draft, even if another tool is open.
 - Up to 20 browser-local snippets of 4,096 characters have unique
   case-insensitive names and can be loaded, reordered, renamed, updated, or
   deleted. Loading never sends automatically.
@@ -1200,9 +1212,10 @@ Diagnostics copies redact tokens, private keys, challenges, and proofs.
   requests fresh Windows clipboard text on every press and writes it directly
   to the current phone, tablet, or computer clipboard without changing the
   visible field. Both actions remain independently reusable, and failed reads
-  or copies keep existing visible text. Replacing the authenticated connection
-  clears the visible text and pending requests. Voltura Air never monitors or
-  synchronizes either clipboard.
+  or copies keep existing visible text. Editing the field, loading a snippet or
+  losing access prevents a pending read from replacing the text. Replacing the
+  authenticated connection clears the visible text and pending requests.
+  Voltura Air never monitors or synchronizes either clipboard.
 - Managed destinations never expose executable paths, process/window IDs,
   matching rules, or clipboard content to mobile. When an explicitly configured
   executable is unavailable, Windows delivery falls back to the clipboard and

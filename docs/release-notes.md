@@ -6,6 +6,22 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.8.2
+
+- Switch tools without losing unsent text in Keyboard, Dictation or Send
+  text to PC. A late clipboard reply can no longer overwrite a newer edit.
+- Pair more reliably from saved QR images and recover from camera permission
+  changes in Phone Webcam. The microphone stays off after access is revoked
+  and restored.
+- Reach Remote controls on smaller screens and use Custom screens, Apps and
+  Terminal without carrying gestures or pending actions into a new session.
+- Resume a presentation after a break and retry a report save without losing
+  newer timing. Windows reports show more accurate slide ranges, and exports
+  handle long names, Swedish text and spreadsheet data more reliably.
+- Read tables, links and formatting in Windows AI Assistant answers. On the
+  phone, accepting a character with an input method no longer sends the
+  question early.
+
 ## v1.8.1
 
 - On Voltura Cloud Relay, compatible devices now try direct connections

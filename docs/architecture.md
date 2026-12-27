@@ -84,6 +84,12 @@ rollback and shutdown release composition-owned resources in reverse order.
 | Mobile pairing QR capture                   | The pairing feature owns one temporary camera stream and one lazy decoder worker per active scan. Live input is a centered capacity-one frame at a bounded cadence; cancellation, success, hiding, track loss, replacement, or unmount stops every track, timer, listener, and worker. Photo capture uses the same worker and pairing-link parser without retaining frames.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Cursor recovery                             | The build packs the source cursor templates into one embedded archive. The host opens it once per scheme change and decodes each bounded template in a reusable buffer. Cursor overrides require an independent recovery process. Host exit cannot terminate it. If either process exits, the remaining process restores the Windows cursor scheme.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
+The mobile app owns the in-memory buffered Keyboard, Dictation and Send text
+drafts through `useModeDrafts`. A tool can unmount without dropping its draft or
+the refresh hold. Changing the active PC or client clears all three drafts.
+Send text tracks the submitted operation while its editor is hidden. Editing
+the draft or replacing the connection cancels the pending clear.
+
 The explicitly started browser dictation session is document-owned by the input
 foundation, shared by Dictation and Assistant. Feature hooks own only a detachable
 text destination and one active-input inactivity timer. Pausing or unmounting a

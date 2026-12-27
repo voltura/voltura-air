@@ -12,6 +12,7 @@ export function getKeyboardDeltaMessages(
   previous: string,
   next: string,
   caretAtEnd = true,
+  inputType?: string,
 ): KeyboardInputMessage[] {
   if (previous === next) {
     return [];
@@ -46,7 +47,10 @@ export function getKeyboardDeltaMessages(
   const messages: KeyboardInputMessage[] = [];
 
   for (let index = 0; index < removedCount; index += 1) {
-    messages.push({ type: "keyboard.special", key: "Backspace" });
+    messages.push({
+      type: "keyboard.special",
+      key: inputType === "deleteContentForward" ? "Delete" : "Backspace",
+    });
   }
 
   messages.push(...textToMessages(insertedText, insertedText.length === 1));

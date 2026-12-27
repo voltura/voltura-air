@@ -465,3 +465,22 @@ describe("normalizeTrackpadSettings", () => {
     });
   });
 });
+
+it("ignores an unrelated release without clicking or retiring the tracked finger", () => {
+  const recognizer = new GestureRecognizer();
+  const first = { id: 1, x: 10, y: 15 };
+  recognizer.start([first], 0);
+  expect(recognizer.end(20, defaultTrackpadSettings, [{ ...first, id: 2 }])).toEqual([]);
+  expect(recognizer.end(40, defaultTrackpadSettings, [first])).toEqual([
+    { type: "pointer.button", button: "left", action: "click" },
+  ]);
+});
+it("does not turn a drag into a right click when a second finger joins just before release", () => {
+  const recognizer = new GestureRecognizer();
+  const first = { id: 1, x: 10, y: 15 };
+  const moved = { ...first, x: 60 };
+  recognizer.start([first], 0);
+  recognizer.move([moved], 80);
+  recognizer.start([moved, { ...first, id: 2 }], 100);
+  expect(recognizer.end(120)).toEqual([]);
+});

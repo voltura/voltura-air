@@ -1290,6 +1290,7 @@ export function App() {
             connectionEpoch={connectionEpoch}
             gyroActivationRequest={gyroActivationRequest}
             onGyroActivationConsumed={handleGyroActivationConsumed}
+            onOpenGyro={openGyroMouse}
             keyboardSettings={keyboardSettings}
             onClearAfterSendingChange={(value) => {
               updateAppSetting("clearTextAfterSending", value);

@@ -153,12 +153,24 @@ export class GestureRecognizer {
   private zoomSpan = 0;
 
   start(points: TouchPoint[], time: number): void {
+    const joiningDrag =
+      this.mode === "pointer" &&
+      points.length === 2 &&
+      this.startPoints.some((start) =>
+        points.some(
+          (point) =>
+            start.id === point.id &&
+            (this.maxDistance > tapDistance ||
+              distance(start, point) > tapDistance ||
+              time - this.startTime > tapMs),
+        ),
+      );
     this.startTime = time;
     this.startPoints = clonePoints(points);
     this.lastPoints = clonePoints(points);
     this.maxDistance = 0;
     this.maxTwoFingerSpanChange = 0;
-    this.twoFingerGestureActive = false;
+    this.twoFingerGestureActive = joiningDrag;
     this.smoothedPointerDelta = null;
     this.mode = points.length === 1 ? "pointer" : points.length === 2 ? "twoFinger" : "cancelled";
     this.startSpan = points.length === 2 ? span(points) : 0;
@@ -284,6 +296,13 @@ export class GestureRecognizer {
     releasedPoints: TouchPoint[] = [],
   ): GestureOutput[] {
     if (releasedPoints.length > 0 && (this.mode === "pointer" || this.mode === "twoFinger")) {
+      if (
+        !releasedPoints.some((released) =>
+          this.lastPoints.some((point) => point.id === released.id),
+        )
+      ) {
+        return [];
+      }
       const finalPoints = this.lastPoints.map(
         (point) => releasedPoints.find((released) => released.id === point.id) ?? point,
       );

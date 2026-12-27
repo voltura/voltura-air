@@ -9,7 +9,7 @@ import {
 import type { KeyboardSpecialMessage, KeyboardTextMessage } from "../protocol/messages";
 
 export function useKeyboardInput(
-  emit: (payload: KeyboardTextMessage | KeyboardSpecialMessage) => void,
+  emit: (payload: KeyboardTextMessage | KeyboardSpecialMessage) => boolean | void,
   sessionLive = false,
 ) {
   const [keyboardText, setKeyboardText] = useState("");
@@ -64,7 +64,7 @@ export function useKeyboardInput(
     committedKeyboardTextRef.current = keyboardText;
   };
 
-  const onKeyboardTextChange = (next: string) => {
+  const onKeyboardTextChange = (next: string, inputType?: string) => {
     if (liveKeyboard && didDeleteLiveKeyboardSentinel(keyboardText, next)) {
       emit({ type: "keyboard.special", key: "Backspace" });
       setKeyboardText("");
@@ -87,9 +87,24 @@ export function useKeyboardInput(
 
     const textarea = keyboardTextareaRef.current;
     const caretAtEnd = !textarea || textarea.selectionEnd === textarea.value.length;
-    getKeyboardDeltaMessages(committedKeyboardTextRef.current, normalizedNext, caretAtEnd).forEach(
-      emit,
-    );
+    let sent = false;
+    for (const message of getKeyboardDeltaMessages(
+      committedKeyboardTextRef.current,
+      normalizedNext,
+      caretAtEnd,
+      inputType,
+    )) {
+      if (emit(message) === false) {
+        // After partial delivery the previous tail is no longer a safe edit baseline.
+        if (sent) {
+          resetKeyboardInput();
+        } else {
+          setKeyboardText(committedKeyboardTextRef.current);
+        }
+        return;
+      }
+      sent = true;
+    }
     committedKeyboardTextRef.current = normalizedNext;
   };
 
@@ -104,11 +119,17 @@ export function useKeyboardInput(
     }
 
     const previous = lastEmptyDeleteRef.current;
-    if (previous?.key === message.key && Math.abs(timeStamp - previous.timeStamp) < 40) {
+    if (
+      inputTypeOrKey !== message.key &&
+      previous?.key === message.key &&
+      Math.abs(timeStamp - previous.timeStamp) < 40
+    ) {
+      lastEmptyDeleteRef.current = null;
       return true;
     }
 
-    lastEmptyDeleteRef.current = { key: message.key, timeStamp };
+    lastEmptyDeleteRef.current =
+      inputTypeOrKey === message.key ? { key: message.key, timeStamp } : null;
     emit(message);
     return true;
   };

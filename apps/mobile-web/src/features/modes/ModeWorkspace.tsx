@@ -76,6 +76,7 @@ interface ModeWorkspaceProps {
   connectionEpoch: number;
   gyroActivationRequest: GyroActivationRequest | null;
   onGyroActivationConsumed: (requestId: number) => void;
+  onOpenGyro: () => void;
   keyboardSettings: KeyboardSettings;
   onClearAfterSendingChange: (value: boolean) => void;
   onGyroSelectedChange: (selected: boolean) => void;
@@ -100,6 +101,7 @@ export function ModeWorkspace({
   connectionEpoch,
   gyroActivationRequest,
   onGyroActivationConsumed,
+  onOpenGyro,
   keyboardSettings,
   onClearAfterSendingChange,
   onGyroSelectedChange,
@@ -135,7 +137,7 @@ export function ModeWorkspace({
   const inputContext =
     tab === "remote"
       ? null
-      : tab === "keyboard"
+      : tab === "keyboard" && !shouldShowSplitMode
         ? "keyboard"
         : tab === "presentation" || tab === "dictation"
           ? tab
@@ -182,7 +184,7 @@ export function ModeWorkspace({
     sendEmptyDelete,
     setKeyboardText,
     setLiveTyping,
-  } = useKeyboardInput(emit);
+  } = useKeyboardInput((message) => emit({ ...message, inputContext: "keyboard" }));
   const {
     canUseSpeech,
     dictationText,
@@ -210,7 +212,8 @@ export function ModeWorkspace({
   );
 
   useEffect(() => {
-    const trackpadVolumeVisible = tab === "trackpad" && showVolumeControl && !isTrackpadExpanded;
+    const trackpadVolumeVisible =
+      tab === "trackpad" && !shouldShowSplitMode && showVolumeControl && !isTrackpadExpanded;
     if (
       connectionState === "paired" &&
       supportsVolumeControl &&
@@ -222,6 +225,7 @@ export function ModeWorkspace({
     connectionState,
     isTrackpadExpanded,
     requestAudioState,
+    shouldShowSplitMode,
     showVolumeControl,
     supportsVolumeControl,
     tab,
@@ -239,23 +243,29 @@ export function ModeWorkspace({
     }
 
     const nextVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    if (!emit({ type: "audio.volume.set", inputContext: "media-controls", volume: nextVolume })) {
+      return;
+    }
     setOptimisticAudioState({
       source: connection.audioState,
       value: { type: "audio.state", volume: nextVolume, muted: false },
     });
-    emit({ type: "audio.volume.set", inputContext: "media-controls", volume: nextVolume });
   };
 
   return (
     <AppModeContent
+      connectionEpoch={connectionEpoch}
       tab={tab}
       onBackToTrackpad={onBackToTrackpad}
       shouldShowSplitMode={shouldShowSplitMode}
       supportsGestureDebug={connection.supportsGestureDebug}
       trackpadMode={{
-        audioState: displayedAudioState,
+        audioState: shouldShowSplitMode ? null : displayedAudioState,
         isExpanded: isTrackpadExpanded,
-        gyro,
+        gyro:
+          tab === "keyboard" && shouldShowSplitMode
+            ? { ...gyro, enableFromUserGesture: onOpenGyro }
+            : gyro,
         onMouseButtonClick: (button) => {
           triggerHapticFeedback(trackpadSettings);
           emit({ type: "pointer.button", button, action: "click" });
@@ -296,8 +306,8 @@ export function ModeWorkspace({
         onSleep: sleepPc,
         placeLiveKeyboardCaret,
         sendEmptyDelete,
-        sendSpecial,
-        sendText,
+        sendSpecial: (key, modifiers) => sendSpecial(key, modifiers, "keyboard"),
+        sendText: (text) => sendText(text, "keyboard"),
         sessionKey: connectionEpoch,
         setKeyboardText,
         setLiveTyping,

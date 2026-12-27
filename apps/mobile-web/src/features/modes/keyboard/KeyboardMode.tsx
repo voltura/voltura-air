@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Send } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type React from "react";
 import { maxKeyboardTextLength } from "../../../foundation/protocol/messages";
 import "./keyboard.css";
@@ -38,13 +38,13 @@ interface KeyboardModeProps {
   keyboardTextareaRef: React.RefObject<HTMLTextAreaElement | null>;
   liveKeyboard: boolean;
   liveTypingInfoOpen?: boolean | undefined;
-  onKeyboardTextChange: (next: string) => void;
+  onKeyboardTextChange: (next: string, inputType?: string) => void;
   onLiveTypingInfoOpenChange?: ((isOpen: boolean) => void) | undefined;
   onSleep: () => void;
   placeLiveKeyboardCaret: () => void;
   sendEmptyDelete: (inputTypeOrKey: string, timeStamp: number) => boolean;
-  sendSpecial: (key: string, modifiers?: string[]) => void;
-  sendText: (text: string) => void;
+  sendSpecial: (key: string, modifiers?: string[]) => boolean | void;
+  sendText: (text: string) => boolean | void;
   sessionKey?: number | undefined;
   setKeyboardText: React.Dispatch<React.SetStateAction<string>>;
   setLiveTyping: (enabled: boolean) => void;
@@ -80,7 +80,30 @@ export function KeyboardMode({
   toLiveKeyboardValue,
   isComposingRef,
 }: KeyboardModeProps) {
-  const [isSleepConfirmationOpen, setIsSleepConfirmationOpen] = useState(false);
+  const [sleepSession, setSleepSession] = useState<number | undefined | null>(null);
+  const isSleepConfirmationOpen =
+    connected && showSleepButton && sleepSession === sessionKey && sleepSession !== null;
+  if (sleepSession !== null && !isSleepConfirmationOpen) {
+    setSleepSession(null);
+  }
+  useLayoutEffect(
+    () => () => {
+      if (isComposingRef.current) {
+        isComposingRef.current = false;
+        if (liveKeyboard) {
+          setKeyboardText(committedKeyboardTextRef.current);
+        }
+      }
+    },
+    [
+      committedKeyboardTextRef,
+      connected,
+      isComposingRef,
+      liveKeyboard,
+      sessionKey,
+      setKeyboardText,
+    ],
+  );
   const draftExceedsLimit = keyboardText.length > maxKeyboardTextLength;
   const canSendDraft = connected && keyboardText.length > 0 && !draftExceedsLimit;
   const {
@@ -137,7 +160,10 @@ export function KeyboardMode({
           disabled={liveKeyboard && !connected}
           value={liveKeyboard ? toLiveKeyboardValue(keyboardText) : keyboardText}
           onChange={(event) => {
-            onKeyboardTextChange(event.target.value);
+            onKeyboardTextChange(
+              event.target.value,
+              event.nativeEvent instanceof InputEvent ? event.nativeEvent.inputType : undefined,
+            );
           }}
           onFocus={placeLiveKeyboardCaret}
           onClick={placeLiveKeyboardCaret}
@@ -182,10 +208,9 @@ export function KeyboardMode({
             className="key-send"
             disabled={!canSendDraft}
             onClick={() => {
-              if (!canSendDraft) {
+              if (!canSendDraft || sendText(keyboardText) === false) {
                 return;
               }
-              sendText(keyboardText);
               setKeyboardText("");
               committedKeyboardTextRef.current = "";
             }}
@@ -242,11 +267,12 @@ export function KeyboardMode({
         {showSleepButton && (
           <button
             className="key-sleep"
+            disabled={!connected}
             type="button"
             aria-haspopup="dialog"
             aria-expanded={isSleepConfirmationOpen}
             onClick={() => {
-              setIsSleepConfirmationOpen(true);
+              setSleepSession(sessionKey);
             }}
           >
             <span>Sleep</span>
@@ -258,10 +284,10 @@ export function KeyboardMode({
         description="Voltura Air will disconnect until the PC wakes again."
         isOpen={isSleepConfirmationOpen}
         onCancel={() => {
-          setIsSleepConfirmationOpen(false);
+          setSleepSession(null);
         }}
         onConfirm={() => {
-          setIsSleepConfirmationOpen(false);
+          setSleepSession(null);
           onSleep();
         }}
         title="Put PC to sleep?"

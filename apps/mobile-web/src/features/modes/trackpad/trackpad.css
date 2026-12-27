@@ -176,6 +176,7 @@
 }
 
 .trackpad-surface > svg {
+  pointer-events: none;
   width: var(--trackpad-center-icon-size);
   height: var(--trackpad-center-icon-size);
   color: var(--trackpad-icon);

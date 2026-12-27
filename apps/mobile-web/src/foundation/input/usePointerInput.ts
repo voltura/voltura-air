@@ -15,7 +15,7 @@ import {
 import { triggerHapticFeedback } from "./hapticFeedback";
 
 interface PointerInputOptions {
-  send: (payload: ClientMessage) => void;
+  send: (payload: ClientMessage) => boolean | void;
   state: ConnectionState;
   sessionKey?: number;
   trackpadSettings: TrackpadSettings;
@@ -80,6 +80,8 @@ export function usePointerInput({
     sessionKeyRef.current = sessionKey;
   }, [cancel, send, sessionKey, state]);
 
+  useLayoutEffect(() => cancel, [cancel]);
+
   useEffect(() => {
     const cancelWhenHidden = () => {
       if (document.visibilityState === "hidden") {
@@ -93,7 +95,6 @@ export function usePointerInput({
       document.removeEventListener("visibilitychange", cancelWhenHidden);
       window.removeEventListener("blur", cancel);
       window.removeEventListener("pagehide", cancel);
-      cancel();
     };
   }, [cancel]);
 
@@ -149,7 +150,7 @@ export function usePointerInput({
 
   const emit = (payload: PointerEmission) => {
     if (!isCurrentSession()) {
-      return;
+      return false;
     }
 
     if (payload.type === "pointer.move" || payload.type === "pointer.wheel") {
@@ -169,17 +170,18 @@ export function usePointerInput({
           }
         : { dx: payload.dx, dy: payload.dy, inputContext: contextualInput };
       schedulePointerDeltaFlush();
-      return;
+      return true;
     }
 
     flushPendingPointerDeltas();
     if (payload.type === "system.sleep") {
-      sendRef.current(payload);
-      return;
+      return sendRef.current(payload) !== false;
     }
     const contextualInput = payload.inputContext ?? inputContext;
-    sendRef.current(
-      contextualInput === null ? payload : { ...payload, inputContext: contextualInput },
+    return (
+      sendRef.current(
+        contextualInput === null ? payload : { ...payload, inputContext: contextualInput },
+      ) !== false
     );
   };
 
@@ -234,7 +236,7 @@ export function usePointerInput({
   };
 
   const sendSpecial = (key: string, modifiers?: string[], context?: InputContext) => {
-    emit({
+    return emit({
       type: "keyboard.special",
       key,
       modifiers,
@@ -242,11 +244,9 @@ export function usePointerInput({
     } satisfies KeyboardSpecialMessage);
   };
 
-  const sendText = (text: string) => {
-    if (text.length > 0) {
-      emit({ type: "keyboard.text", text });
-    }
-  };
+  const sendText = (text: string, context?: InputContext) =>
+    text.length > 0 &&
+    emit({ type: "keyboard.text", text, ...(context ? { inputContext: context } : {}) });
 
   const sleepPc = () => {
     emit({ type: "system.sleep" });

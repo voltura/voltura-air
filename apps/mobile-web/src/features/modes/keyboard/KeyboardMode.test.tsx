@@ -828,3 +828,51 @@ describe("KeyboardMode sleep button", () => {
     expect(screen.queryByRole("dialog", { name: "Put PC to sleep?" })).toBeNull();
   });
 });
+
+describe("Keyboard input lifetime", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("preserves the buffered draft if the connected socket declines Send", () => {
+    const sendText = vi.fn(() => false);
+    render(<KeyboardModeHarness liveKeyboard={false} initialText="draft" sendText={sendText} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sendText).toHaveBeenCalledOnce();
+    expect(screen.getByRole("textbox")).toHaveProperty("value", "draft");
+  });
+
+  it.each([{ sessionKey: 2 }, { connected: false }, { showSleepButton: false }])(
+    "retires the sleep prompt on %j",
+    (change) => {
+      const props = { sessionKey: 1, showSleepButton: true };
+      const view = render(<KeyboardModeHarness {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Sleep" }));
+      view.rerender(<KeyboardModeHarness {...props} {...change} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      view.rerender(<KeyboardModeHarness {...props} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("stops key repeat when the held navigation row disappears", () => {
+    vi.useFakeTimers();
+    const sendSpecial = vi.fn();
+    const view = render(<KeyboardModeHarness sendSpecial={sendSpecial} />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Arrow down" }), {
+      button: 0,
+      pointerId: 1,
+    });
+    view.rerender(<KeyboardModeHarness showArrowKeys={false} sendSpecial={sendSpecial} />);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(sendSpecial).toHaveBeenCalledOnce();
+  });
+
+  it("does not edit the live mirror when a special key is refused", () => {
+    const sendSpecial = vi.fn(() => false);
+    render(<KeyboardModeHarness initialText="ab" sendSpecial={sendSpecial} />);
+    fireEvent.click(screen.getByRole("button", { name: "Backspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Space" }));
+    expect(screen.getByRole("textbox")).toHaveProperty("value", toLiveKeyboardValue("ab"));
+  });
+});

@@ -80,3 +80,11 @@ describe("DictationMode", () => {
     expect(screen.queryByRole("button", { name: "Listen" })).toBeNull();
   });
 });
+
+it("preserves the dictation draft when a connected socket declines Send", () => {
+  const sendText = vi.fn(() => false);
+  render(<DictationModeHarness sendText={sendText} />);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(sendText).toHaveBeenCalledOnce();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "Hello Windows");
+});

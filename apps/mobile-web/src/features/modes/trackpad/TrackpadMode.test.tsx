@@ -994,3 +994,47 @@ describe("TrackpadMode click buttons", () => {
     expect(removeDocumentListener).toHaveBeenCalledWith("visibilitychange", visibilityListener);
   });
 });
+
+it.each(["touchEnd", "touchCancel"] as const)(
+  "returns Gyro movement to the held mouse button after a two-finger %s",
+  (end) => {
+    const setEngaged = vi.fn();
+    const gyro = {
+      availability: "ready" as const,
+      enableFromUserGesture: vi.fn(),
+      engaged: false,
+      selected: true,
+      setEngaged,
+      setSelected: vi.fn(),
+    };
+    const view = render(<TrackpadMode {...baseProps} gyro={gyro} />);
+    const surface = view.container.querySelector(".trackpad-surface")!;
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Left" }), {
+      pointerId: 1,
+      button: 0,
+    });
+    expect(setEngaged).toHaveBeenLastCalledWith(true);
+    const two = [{ identifier: 2 }, { identifier: 3 }];
+    fireEvent.touchStart(surface, { touches: two, targetTouches: two });
+    expect(setEngaged).toHaveBeenLastCalledWith(false);
+    fireEvent[end](surface, { touches: [], targetTouches: [], changedTouches: two });
+    expect(setEngaged).toHaveBeenLastCalledWith(true);
+  },
+);
+
+it.each(["Expand trackpad", "Touch", "Gyro", "Left"])(
+  "isolates a canceled %s contact from another trackpad gesture",
+  (name) => {
+    const cancel = vi.fn();
+    render(<TrackpadMode {...baseProps} isExpanded={name === "Left"} onTouchCancel={cancel} />);
+    fireEvent.touchCancel(screen.getByRole("button", { name }));
+    expect(cancel).not.toHaveBeenCalled();
+  },
+);
+
+it("does not click through the padding of the movement selector", () => {
+  const start = vi.fn();
+  render(<TrackpadMode {...baseProps} onTouchStart={start} />);
+  fireEvent.touchStart(screen.getByRole("group", { name: "Trackpad movement" }));
+  expect(start).not.toHaveBeenCalled();
+});

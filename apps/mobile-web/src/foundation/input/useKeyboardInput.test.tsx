@@ -49,3 +49,34 @@ it("keeps native insertion at a navigated caret instead of moving it to the end"
   unmount();
   textarea.remove();
 });
+
+it("accepts rapid repeated empty keydowns while filtering the matching beforeinput", () => {
+  const send = vi.fn();
+  const { result } = renderHook(() => useKeyboardInput(send, true));
+  result.current.sendEmptyDelete("Backspace", 100);
+  result.current.sendEmptyDelete("deleteContentBackward", 102);
+  result.current.sendEmptyDelete("Backspace", 128);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("does not commit refused live text as the remote baseline", () => {
+  const send = vi.fn(() => false);
+  const { result } = renderHook(() => useKeyboardInput(send, true));
+  act(() => result.current.onKeyboardTextChange(liveKeyboardSentinel + "abc"));
+  expect(result.current.committedKeyboardTextRef.current).toBe("");
+  expect(result.current.keyboardText).toBe("");
+});
+
+it("deletes forward at a navigated caret without backspacing the previous character", () => {
+  const send = vi.fn();
+  const { result } = renderHook(() => useKeyboardInput(send, true));
+  const field = document.createElement("textarea");
+  result.current.keyboardTextareaRef.current = field;
+  field.value = liveKeyboardSentinel + "abc";
+  act(() => result.current.onKeyboardTextChange(field.value));
+  send.mockClear();
+  field.value = liveKeyboardSentinel + "ac";
+  field.setSelectionRange(2, 2);
+  act(() => result.current.onKeyboardTextChange(field.value, "deleteContentForward"));
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: "keyboard.special", key: "Delete" });
+});

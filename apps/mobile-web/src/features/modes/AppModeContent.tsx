@@ -34,6 +34,7 @@ const GestureDebugMode = lazy(() =>
 );
 
 interface AppModeContentProps {
+  connectionEpoch: number;
   tab: Tab;
   onBackToTrackpad: () => void;
   shouldShowSplitMode: boolean;
@@ -49,6 +50,7 @@ interface AppModeContentProps {
 }
 
 export function AppModeContent({
+  connectionEpoch,
   tab,
   onBackToTrackpad,
   shouldShowSplitMode,
@@ -63,7 +65,7 @@ export function AppModeContent({
   gestureDebugMode,
 }: AppModeContentProps) {
   const [isLiveTypingInfoOpen, setIsLiveTypingInfoOpen] = useState(false);
-  const trackpad = <TrackpadMode {...trackpadMode} />;
+  const trackpad = <TrackpadMode key={connectionEpoch} {...trackpadMode} />;
   const keyboard = (
     <KeyboardMode
       {...keyboardMode}
@@ -117,6 +119,7 @@ export function AppModeContent({
           {...presentationMode}
           renderTrackpad={({ isFullscreen, onToggleFullscreen }) => (
             <TrackpadMode
+              key={connectionEpoch}
               {...trackpadMode}
               audioState={null}
               compactModeSelector={undefined}

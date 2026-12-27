@@ -197,8 +197,15 @@ export function TrackpadMode({
     }
   }, [gyro, onTouchInputCancel]);
 
-  const stopTouchPropagation = (event: React.TouchEvent<HTMLButtonElement>) => {
+  const stopTouchPropagation = (event: React.TouchEvent<HTMLElement>) => {
     event.stopPropagation();
+  };
+  const isolateControls = {
+    onTouchStart: stopTouchPropagation,
+    onTouchMove: stopTouchPropagation,
+    onTouchEnd: stopTouchPropagation,
+    onTouchCancel: stopTouchPropagation,
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => event.stopPropagation(),
   };
   const stopContextMenu = (event: React.MouseEvent) => {
     event.preventDefault();
@@ -292,9 +299,7 @@ export function TrackpadMode({
             aria-label={audioState.muted ? "Unmute PC" : "Mute PC"}
             title={audioState.muted ? "Unmute PC" : "Mute PC"}
             onClick={onToggleMute}
-            onTouchStart={stopTouchPropagation}
-            onTouchMove={stopTouchPropagation}
-            onTouchEnd={stopTouchPropagation}
+            {...isolateControls}
           >
             {audioState.muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
           </button>
@@ -391,6 +396,7 @@ export function TrackpadMode({
                 if (gyroScrollActiveRef.current) {
                   gyroScrollActiveRef.current = false;
                   onTouchCancel(event);
+                  updateGyroEngagement();
                 }
                 const touch = Array.from(event.changedTouches).find(
                   (candidate) => candidate.identifier === clutchPointerRef.current,
@@ -453,6 +459,7 @@ export function TrackpadMode({
                 if (gyroScrollActiveRef.current) {
                   onTouchEnd(event, false);
                   gyroScrollActiveRef.current = false;
+                  updateGyroEngagement();
                   return;
                 }
                 const touch = Array.from(event.changedTouches).find(
@@ -466,7 +473,9 @@ export function TrackpadMode({
         }
       >
         {compactModeSelector && (
-          <div className="trackpad-compact-mode-selector">{compactModeSelector}</div>
+          <div className="trackpad-compact-mode-selector" {...isolateControls}>
+            {compactModeSelector}
+          </div>
         )}
         <button
           className="trackpad-expand-button"
@@ -477,19 +486,16 @@ export function TrackpadMode({
             event.stopPropagation();
             onToggleExpanded();
           }}
-          onTouchStart={(event) => {
-            event.stopPropagation();
-          }}
-          onTouchMove={(event) => {
-            event.stopPropagation();
-          }}
-          onTouchEnd={(event) => {
-            event.stopPropagation();
-          }}
+          {...isolateControls}
         >
           {isExpanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
         </button>
-        <div className="trackpad-movement-selector" role="group" aria-label="Trackpad movement">
+        <div
+          className="trackpad-movement-selector"
+          role="group"
+          aria-label="Trackpad movement"
+          {...isolateControls}
+        >
           <button
             type="button"
             className={!gyro.selected ? "active" : ""}
@@ -498,9 +504,6 @@ export function TrackpadMode({
               event.stopPropagation();
               gyro.setSelected(false);
             }}
-            onTouchStart={stopTouchPropagation}
-            onTouchMove={stopTouchPropagation}
-            onTouchEnd={stopTouchPropagation}
           >
             Touch
           </button>
@@ -512,9 +515,6 @@ export function TrackpadMode({
               event.stopPropagation();
               gyro.enableFromUserGesture();
             }}
-            onTouchStart={stopTouchPropagation}
-            onTouchMove={stopTouchPropagation}
-            onTouchEnd={stopTouchPropagation}
           >
             Gyro
           </button>
@@ -528,10 +528,7 @@ export function TrackpadMode({
               event.stopPropagation();
               onTwoFingerModeChange(twoFingerMode === "scroll" ? "zoom" : "scroll");
             }}
-            onTouchStart={stopTouchPropagation}
-            onTouchMove={stopTouchPropagation}
-            onTouchEnd={stopTouchPropagation}
-            onTouchCancel={stopTouchPropagation}
+            {...isolateControls}
           >
             {twoFingerMode === "scroll" ? "Scroll" : "Zoom"}
           </button>
@@ -615,7 +612,7 @@ export function TrackpadMode({
           <MousePointer2 aria-hidden="true" />
         )}
         {isExpanded && (
-          <div className="trackpad-click-zones" aria-label="Mouse buttons">
+          <div className="trackpad-click-zones" aria-label="Mouse buttons" {...isolateControls}>
             {clickButtons.map((button) => (
               <button
                 key={button.label}
@@ -632,9 +629,6 @@ export function TrackpadMode({
                     onMouseButtonClick(button.button);
                   }
                 }}
-                onTouchEnd={stopTouchPropagation}
-                onTouchMove={stopTouchPropagation}
-                onTouchStart={stopTouchPropagation}
               >
                 {button.label}
               </button>

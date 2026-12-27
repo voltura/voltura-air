@@ -25,7 +25,7 @@ interface KeyboardModeControllerOptions {
   committedKeyboardTextRef: React.RefObject<string>;
   keyboardTextareaRef: React.RefObject<HTMLTextAreaElement | null>;
   liveKeyboard: boolean;
-  sendSpecial: (key: string, modifiers?: string[]) => void;
+  sendSpecial: (key: string, modifiers?: string[]) => boolean | void;
   sessionKey?: number | undefined;
   setKeyboardText: React.Dispatch<React.SetStateAction<string>>;
   setLiveTyping: (enabled: boolean) => void;
@@ -392,8 +392,9 @@ export function useKeyboardModeController({
       if (!connected) {
         return;
       }
-      sendSpecialRef.current(key);
-      applyLiveSpecialKey(key);
+      if (sendSpecialRef.current(key) !== false) {
+        applyLiveSpecialKey(key);
+      }
       return;
     }
 
@@ -405,8 +406,9 @@ export function useKeyboardModeController({
       if (!connected) {
         return;
       }
-      sendSpecial("Space");
-      insertLiveKeyboardText(" ");
+      if (sendSpecial("Space") !== false) {
+        insertLiveKeyboardText(" ");
+      }
       return;
     }
 
@@ -437,11 +439,17 @@ export function useKeyboardModeController({
       stopRepeatingKey();
       repeatPointerRef.current = event.pointerId;
       pressRepeatableKey(key);
-      repeatTimeoutRef.current = window.setTimeout(() => {
+      const button = event.currentTarget;
+      const repeat = () => {
+        if (!button.isConnected) {
+          stopRepeatingKey();
+          return;
+        }
         pressRepeatableKey(key);
-        repeatIntervalRef.current = window.setInterval(() => {
-          pressRepeatableKey(key);
-        }, repeatIntervalMs);
+      };
+      repeatTimeoutRef.current = window.setTimeout(() => {
+        repeatIntervalRef.current = window.setInterval(repeat, repeatIntervalMs);
+        repeat();
       }, repeatStartDelayMs);
     },
     onPointerUp: finishRepeatingPointer,

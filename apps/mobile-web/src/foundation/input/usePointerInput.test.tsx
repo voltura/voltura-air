@@ -43,7 +43,9 @@ describe("usePointerInput", () => {
         }),
       { initialProps: { sessionKey: 1 } },
     );
-    act(() => view.result.current.emit({ type: "pointer.move", dx: 4, dy: 2 }));
+    act(() => {
+      view.result.current.emit({ type: "pointer.move", dx: 4, dy: 2 });
+    });
     view.rerender({ sessionKey: 2 });
     act(() => frame?.(0));
     expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
@@ -371,4 +373,20 @@ describe("usePointerInput", () => {
       }),
     );
   });
+});
+
+it("returns the actual discrete send result to the keyboard and dictation", () => {
+  const send = vi.fn(() => false);
+  const { result } = renderHook(() =>
+    usePointerInput({
+      send,
+      state: "paired",
+      inputContext: "keyboard",
+      trackpadSettings: defaultTrackpadSettings,
+    }),
+  );
+  expect(result.current.sendText("x")).toBe(false);
+  expect(result.current.sendSpecial("Enter")).toBe(false);
+  send.mockReturnValue(true);
+  expect(result.current.sendText("x")).toBe(true);
 });

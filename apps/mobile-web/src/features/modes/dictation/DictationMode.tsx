@@ -7,7 +7,7 @@ interface DictationModeProps {
   dictationText: string;
   isListening: boolean;
   isStarting?: boolean;
-  sendText: (text: string) => void;
+  sendText: (text: string) => boolean | void;
   setDictationText: React.Dispatch<React.SetStateAction<string>>;
   speechError: string | null;
   speechNotice?: string | null;
@@ -32,10 +32,9 @@ export function DictationMode({
   const draftExceedsLimit = dictationText.length > maxKeyboardTextLength;
   const canSendDraft = connected && dictationText.length > 0 && !draftExceedsLimit;
   const sendDictationText = () => {
-    if (!canSendDraft) {
+    if (!canSendDraft || sendText(dictationText) === false) {
       return;
     }
-    sendText(dictationText);
     setDictationText("");
   };
 

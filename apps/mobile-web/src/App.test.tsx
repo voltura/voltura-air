@@ -2125,6 +2125,115 @@ describe("App header and mode navigation", () => {
     expect(screen.queryByText("Connected to Very Long Living Room Editing Workstation")).toBeNull();
   });
 
+  it("sends keyboard input with its own context in the Trackpad split pane", () => {
+    localStorage.setItem(
+      "voltura-air.trackpadSettings.client-a.pc-a",
+      JSON.stringify({ enableSplitMode: true }),
+    );
+    const send = vi.fn(() => true);
+    mockConnection({ send });
+    render(<App />);
+    const editor = screen.getByLabelText<HTMLTextAreaElement>("Keyboard text");
+    fireEvent.change(editor, { target: { value: editor.value + "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enter" }));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "keyboard.text", inputContext: "keyboard" }),
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "keyboard.special", inputContext: "keyboard" }),
+    );
+  });
+
+  it("does not leave live typing in composition when the keyboard pane is removed", () => {
+    const send = vi.fn(() => true);
+    mockConnection({ send });
+    render(<App />);
+    const open = (name: string) => fireEvent.click(screen.getAllByRole("button", { name })[0]!);
+    open("Keyboard");
+    fireEvent.compositionStart(screen.getByLabelText("Keyboard text"));
+    open("Trackpad");
+    open("Keyboard");
+    const editor = screen.getByLabelText<HTMLTextAreaElement>("Keyboard text");
+    fireEvent.change(editor, { target: { value: editor.value + "x" } });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "keyboard.text" }));
+  });
+
+  it("opens Gyro when the visible split trackpad belongs to the Keyboard tab", async () => {
+    localStorage.setItem(
+      "voltura-air.trackpadSettings.client-a.pc-a",
+      JSON.stringify({ enableSplitMode: true }),
+    );
+    render(<App />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Keyboard" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Gyro" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Gyro" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      ),
+    );
+    expect(document.querySelector(".split-mode-shell")).toBeNull();
+  });
+
+  it("does not deliver a held trackpad release to a replacement connection", () => {
+    const first = vi.fn();
+    const next = vi.fn();
+    mockConnection({ send: first });
+    const view = render(<App />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Left" }), {
+      button: 0,
+      pointerId: 8,
+    });
+    expect(first).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "pointer.button", action: "down" }),
+    );
+    mockConnection({ send: next, connectionEpoch: 2 });
+    view.rerender(<App />);
+    const left = screen.getByRole("button", { name: "Left" });
+    fireEvent.pointerUp(left, { pointerId: 8 });
+    expect(next).not.toHaveBeenCalledWith(expect.objectContaining({ type: "pointer.button" }));
+    fireEvent.pointerDown(left, { button: 0, pointerId: 9 });
+    view.unmount();
+    expect(next).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "pointer.button", action: "up" }),
+    );
+  });
+
+  it("rolls back a volume adjustment that the socket refused", () => {
+    const send = vi.fn(() => false);
+    mockConnection({ send, audioState: { type: "audio.state", volume: 30, muted: true } });
+    render(<App />);
+    const slider = screen.getByLabelText<HTMLInputElement>("PC volume");
+    fireEvent.change(slider, { target: { value: "62" } });
+    expect(send).toHaveBeenCalledOnce();
+    expect(slider.value).toBe("30");
+    expect(screen.getByRole("button", { name: "Unmute PC" })).toBeTruthy();
+  });
+
+  it("avoids audio refreshes for split mode and fetches volume on return", () => {
+    localStorage.setItem(
+      "voltura-air.trackpadSettings.client-a.pc-a",
+      JSON.stringify({ enableSplitMode: true }),
+    );
+    const requestAudioState = vi.fn();
+    mockConnection({
+      requestAudioState,
+      audioState: { type: "audio.state", volume: 20, muted: false },
+    });
+    render(<App />);
+    expect(document.querySelector(".split-mode-shell")).toBeTruthy();
+    expect(requestAudioState).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("PC volume")).toBeNull();
+    const width = window.innerWidth;
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 360 });
+      fireEvent.resize(window);
+      expect(requestAudioState).toHaveBeenCalledOnce();
+      expect(screen.getByLabelText("PC volume")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    }
+  });
+
   it("applies stored split mode placement and chrome preferences on a landscape tablet", () => {
     localStorage.setItem(
       "voltura-air.trackpadSettings.client-a.pc-a",

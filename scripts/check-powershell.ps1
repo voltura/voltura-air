@@ -9,8 +9,11 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $windowsScripts = @($manifest.windowsPowerShell51 | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $coreScripts = @($manifest.powerShell76 | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $listed = @($windowsScripts + $coreScripts | ForEach-Object { [IO.Path]::GetFullPath($_) } | Sort-Object -Unique)
-$actual = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse | ForEach-Object FullName | Sort-Object -Unique)
-if (Compare-Object $listed $actual) {
+# Workspace installs create third-party command shims under scripts/lint/node_modules.
+$actual = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse |
+    Where-Object { [IO.Path]::GetRelativePath($PSScriptRoot, $_.FullName).Split([IO.Path]::DirectorySeparatorChar) -notcontains 'node_modules' } |
+    ForEach-Object FullName | Sort-Object -Unique)
+if ($listed.Count -ne ($windowsScripts.Count + $coreScripts.Count) -or (Compare-Object $listed $actual)) {
     throw 'powershell-compatibility.json must classify every PowerShell script exactly once.'
 }
 
@@ -40,7 +43,7 @@ Assert-Parses (Get-Command pwsh -ErrorAction Stop).Source $coreScripts 'PowerShe
 $analyzer = Get-Module -ListAvailable PSScriptAnalyzer | Where-Object { $_.Version.Major -eq 1 -and $_.Version.Minor -eq 25 } | Sort-Object Version -Descending | Select-Object -First 1
 if (-not $analyzer) { throw 'PSScriptAnalyzer 1.25.x is required. Install-PSResource PSScriptAnalyzer -Version 1.25.0 -Scope CurrentUser' }
 Import-Module $analyzer.Path -Force
-$findings = @(Invoke-ScriptAnalyzer -Path $PSScriptRoot -Recurse -Severity Error)
+$findings = @($actual | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Severity Error })
 if ($findings.Count -gt 0) {
     $findings | Format-Table RuleName, ScriptName, Line, Message -AutoSize | Out-String | Write-Error
     throw 'PSScriptAnalyzer reported errors.'

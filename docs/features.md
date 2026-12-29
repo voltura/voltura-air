@@ -436,8 +436,8 @@ precedence over the WPF palette.
   capture-device loss stop the stream and release native/network resources.
   A superseded Relay control socket releases only Screen View work that it still
   owns, so its delayed disconnect cannot stop a replacement owned by the same PWA.
-  Protected content and secure desktop are never replaced with another capture
-  method.
+  Live mirror continues with protected content hidden by Windows. The host
+  never switches capture methods to reveal hidden content or the secure desktop.
 
 ### Phone webcam
 

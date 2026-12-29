@@ -7,6 +7,16 @@ using Vortice.DXGI;
 public sealed class DxgiScreenViewCaptureSourceTests
 {
     [Theory]
+    [InlineData(1, true, true)]
+    [InlineData(0, false, true)]
+    [InlineData(0, true, false)]
+    public void MaskedFramesKeepStreamingWithNormalPointerReuse(long presentTime, bool cached, bool expected)
+    {
+        var frame = new OutduplFrameInfo { LastPresentTime = presentTime, ProtectedContentMaskedOut = true };
+        Assert.Equal(expected, DxgiScreenViewCaptureSource.ShouldUseDesktopFrame(frame, cached));
+    }
+
+    [Theory]
     [InlineData(0x887A0026u, true)] // Access lost on desktop/display mode transition
     [InlineData(0x887A0005u, true)] // Device removed
     [InlineData(0x887A0007u, true)] // Device reset

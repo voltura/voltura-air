@@ -243,7 +243,8 @@ Choose the PC default under **Preferences → Screen viewing** and optional devi
 overrides under Windows **Devices → Screen viewing** or the paired device's
 **Menu → Settings → Screen viewing**. Each new peer starts device playback muted. Pinch/spread
 magnifies the local mirror up to 10×, and two-finger drag pans while magnified.
-UAC/secure desktop, protected content,
+Live mirror keeps running when Windows hides protected content from capture.
+UAC/secure desktop,
 lock/session loss, display removal, or duplication loss stops/pauses the
 mirror; development and tests never substitute a real capture source in
 isolated mode.

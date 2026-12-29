@@ -580,8 +580,9 @@ geometry before the next capture. Unchanged dimensions and DPI retain the adapti
 quality profile, and unchanged pointer bounds retain held buttons. Recovery
 finishes when the peer accepts a keyframe. A source switch retires the previous
 selection's capture and recovery results. Stop, revocation and shutdown cancel
-recovery. Access denial, session disconnection and protected content stop
-immediately. An exhausted recovery reports the capture error and releases the
+recovery. Access denial and session disconnection stop capture immediately.
+DXGI frames with `ProtectedContentMaskedOut` continue through the normal pipeline
+with Windows masking intact. An exhausted recovery reports the capture error and releases the
 viewing session.
 
 Custom screens cross the trust boundary as visual definitions and opaque IDs

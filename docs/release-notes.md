@@ -6,6 +6,11 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.8.3
+
+- Live mirror keeps showing your desktop when Windows hides a window or
+  overlay from screen capture. Protected content stays hidden.
+
 ## v1.8.2
 
 - Switch tools without losing unsent text in Keyboard, Dictation or Send

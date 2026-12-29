@@ -22,8 +22,13 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
     private readonly Lock _gate = new();
     private CaptureSession? _session;
 
-    // Only display/device transitions are retried. Access denial, session loss,
-    // protected content and invalid API usage still terminate capture.
+    // DXGI already masked protected pixels. Use its desktop image normally,
+    // reusing the previous image only for pointer-only updates.
+    internal static bool ShouldUseDesktopFrame(in OutduplFrameInfo frame, bool hasDesktopFrame) =>
+        frame.LastPresentTime != 0 || !hasDesktopFrame;
+
+    // Only display/device transitions are retried. Access denial, session loss
+    // and invalid API usage still terminate capture.
     internal static bool IsRecoverableCaptureResult(int result) => result is
         unchecked((int)0x887A0026) or // DXGI_ERROR_ACCESS_LOST
         unchecked((int)0x887A0005) or // DXGI_ERROR_DEVICE_REMOVED
@@ -389,12 +394,9 @@ internal sealed partial class DxgiScreenViewCaptureSource : IScreenViewCaptureSo
             EnsureSuccess(acquire, "capture-failed");
             try
             {
-                bool desktopChanged = frameInfo.LastPresentTime != 0;
-                ScreenViewDevelopmentTrace.Present(desktopChanged);
-                if (frameInfo.ProtectedContentMaskedOut)
-                    throw new ScreenViewCaptureException("protected-content", "Windows protected this display content, so screen viewing was stopped.");
+                ScreenViewDevelopmentTrace.Present(frameInfo.LastPresentTime != 0);
                 ScreenViewCursorUpdate? cursor = ReadCursor(frameInfo);
-                IDXGIResource? newDesktop = desktopChanged || !hasDesktopFrame ? desktopResource : null;
+                IDXGIResource? newDesktop = ShouldUseDesktopFrame(frameInfo, hasDesktopFrame) ? desktopResource : null;
                 return PrepareVideoFrame(newDesktop, cursor, width, height, profile.FramesPerSecond);
             }
             finally

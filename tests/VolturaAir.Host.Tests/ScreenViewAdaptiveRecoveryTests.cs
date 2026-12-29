@@ -1049,7 +1049,7 @@ public sealed class ScreenViewAdaptiveRecoveryTests : WebHostServiceTestBase
             {
                 _recovering = true;
                 Failed.TrySetResult();
-                throw new ScreenViewCaptureException(RecoverableFailure ? "capture-device-lost" : "protected-content", "Injected capture transition.")
+                throw new ScreenViewCaptureException(RecoverableFailure ? "capture-device-lost" : "capture-failed", "Injected capture transition.")
                 {
                     CanRetryCapture = RecoverableFailure
                 };

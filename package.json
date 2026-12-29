@@ -90,8 +90,8 @@
     "setup:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows.ps1"
   },
   "devDependencies": {
-    "oxfmt": "0.83.0",
-    "oxlint": "1.98.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "qrcode": "1.5.4",
     "sharp": "0.35.6",

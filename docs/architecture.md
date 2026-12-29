@@ -226,6 +226,16 @@ Mobile drops queued pointer movement and scrolling when the authenticated contro
 session changes. `screenDelivery.ts` observes the first presented picture
 once per active stream, with a decoded-frame fallback. It records subsequent
 progress separately. An unchanged desktop may remain visible indefinitely.
+The foreground player can retry a browser pause once per confirmed playback.
+During replacement, the first loaded picture advances the next statistics
+check, with one early retry for a cached report. Only a decoded report for
+the active track can start confirmation on the replacement channel.
+
+Both video features bound browser statistics reads in `mediaStats.ts`.
+Each monitor waits for one report at a time and discards late results.
+If a native request hangs, one replacement can proceed. Two unresolved
+requests suspend further reads until a slot is freed. Stopping the owner
+cancels its waiting timers.
 
 Screen media uses H.264 and Opus RTP tracks on one sending peer. For Relay
 credential renewal, the existing coordinator and mobile workspace prepare one
@@ -291,11 +301,17 @@ Phone webcam follows the same lazy mobile feature boundary and authenticated
 connection owner, with media direction reversed. The phone selects and sends one
 H.264 camera track; `PhoneWebcamCoordinator` owns the single pending or active
 producer, signed offer/answer expiry, permission and pairing revocation, Relay
-credential renewal, and terminal cleanup. The phone polls one source of outbound
-statistics at a time. If the browser rejects track selection it tries the video
-sender on the next tick, returning to the peer if the sender also fails.
+credential renewal, and terminal cleanup. The phone normally checks outbound
+statistics once a second. After four seconds of Windows reports at 20 fps or
+better, checks follow the two-second report cadence. Missing or slow feedback
+restores one-second checks. If a browser rejects or hangs on a peer query,
+Air tries the video sender on the next tick after the failure or timeout.
+It returns to the peer if the sender also fails.
 `cameraFrames.ts` stages a muted replacement and checks dimensions, available
-identity and advancing frames before the sender changes. The workspace owns
+identity and advancing frames before the sender changes. A detached player can
+count decoded frames even when rendering is skipped. A visible preview checks
+presentation progress. The playback clock alone cannot prove either.
+The workspace owns
 the capture deadline, cancellation, optional private preview and phone-only
 grid. `webcamQuality.ts` uses sustained encoder and receiver evidence to step
 down, cool down and probe recovery within the 1080p Auto ceiling. A 720p cap
@@ -307,6 +323,12 @@ Compatible paired sessions can negotiate Windows decode feedback.
 dimensions. The existing session watchdog samples cadence and stalls. It
 coalesces sends outside the decoder and discards stale work on retirement.
 `useWebcamFeedback.ts` keeps capture, encoding and Windows reception separate.
+Expanded view keeps measuring without redrawing hidden numbers. Stall notices
+remain live, and restoring the controls shows the latest measurements.
+Recent Windows cadence takes precedence over frozen sender counters. Automatic
+retries reset after 15 seconds of sustained Windows video, or 20 seconds of
+advancing encoded frames with a host that lacks decode feedback. The latter
+interval exceeds the Windows 18-second idle deadline.
 The fixed virtual-camera canvas and any meeting application's camera choice
 are independent of those observations.
 

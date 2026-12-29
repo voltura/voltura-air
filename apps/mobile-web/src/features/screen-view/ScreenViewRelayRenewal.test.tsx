@@ -310,6 +310,7 @@ async function openView(
   await accept();
   const original = Peer.instances[0]!;
   const video = screen.getByLabelText("Mirrored PC display video") as HTMLVideoElement;
+  Object.defineProperty(video, "paused", { configurable: true, value: false });
   if (connectOriginal) {
     act(() => {
       original.connect();
@@ -582,6 +583,128 @@ describe("Relay screen renewal", () => {
       renewal?.operationId,
     ]);
     expect(answers.map(({ answerSdp }) => answerSdp)).toEqual([browserAnswerSdp, browserAnswerSdp]);
+  });
+
+  it.each(["resumed", "blocked", "still paused", "hung", "stopped"])(
+    "recovers a suspended player once on foreground return (%s)",
+    async (outcome) => {
+      const { video, starts, original } = await openView();
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockClear();
+      if (outcome === "blocked") {
+        play.mockRejectedValueOnce(new DOMException("Gesture required", "NotAllowedError"));
+      } else if (outcome === "hung") {
+        play.mockReturnValueOnce(new Promise<void>(() => undefined));
+      } else if (outcome === "still paused") {
+        play.mockResolvedValueOnce(undefined);
+      } else {
+        play.mockImplementationOnce(() => {
+          Object.defineProperty(video, "paused", { configurable: true, value: false });
+          fireEvent.playing(video);
+          return Promise.resolve();
+        });
+      }
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      Object.defineProperty(video, "paused", { configurable: true, value: true });
+      fireEvent.pause(video);
+      await advance(1000);
+      expect(play).not.toHaveBeenCalled();
+      if (outcome === "stopped") {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      }
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      fireEvent(window, new Event("pageshow"));
+      await advance(8_000);
+      expect(play).toHaveBeenCalledTimes(outcome === "stopped" ? 0 : 1);
+      expect(starts()).toHaveLength(1);
+      if (outcome === "blocked" || outcome === "hung" || outcome === "still paused") {
+        fireEvent.loadedData(video);
+        fireEvent(window, new Event("pageshow"));
+        expect(play).toHaveBeenCalledOnce();
+        expect(screen.getByRole("button", { name: "Show video" })).toBeTruthy();
+        expect(screen.getByText("WAITING")).toBeTruthy();
+        expect(screen.queryByText("LIVE")).toBeNull();
+        expect(screen.getByRole("status").textContent).not.toContain("Live");
+      } else if (outcome === "resumed") {
+        expect(screen.getByText("LIVE")).toBeTruthy();
+        expect(screen.getByRole("status").textContent).toContain("Live");
+        expect(original.close).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(["blocked", "hung", "allowed"])(
+    "keeps a paused viewer recoverable when Sound interrupts the automatic retry (%s)",
+    async (outcome) => {
+      const { video, original, starts } = await openView();
+      openScreenEvents(original)(true, "PC audio is ready.");
+      const resume = Promise.withResolvers<void>();
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockClear().mockReturnValueOnce(resume.promise);
+      if (outcome === "blocked") {
+        play.mockRejectedValueOnce(new DOMException("Sound blocked", "NotAllowedError"));
+      } else if (outcome === "hung") {
+        play.mockImplementationOnce(() => new Promise(() => undefined));
+      } else {
+        play.mockImplementationOnce(() => {
+          Object.defineProperty(video, "paused", { configurable: true, value: false });
+          fireEvent.playing(video);
+          return Promise.resolve();
+        });
+      }
+      Object.defineProperty(video, "paused", { configurable: true, value: true });
+      fireEvent.pause(video);
+      fireEvent.click(screen.getByRole("button", { name: "Play PC sound" }));
+      expect(play).toHaveBeenCalledTimes(2);
+      await advance(5_100);
+      resume.reject(new DOMException("Old request", "NotAllowedError"));
+      await advance(1);
+      if (outcome === "allowed") {
+        expect(screen.getByText("LIVE")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
+      } else {
+        expect(screen.getByRole("button", { name: "Show video" })).toBeTruthy();
+        expect(screen.queryByText("LIVE")).toBeNull();
+      }
+      expect(starts()).toHaveLength(1);
+      expect(original.close).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retires an interrupted player retry before the same peer reconnects", async () => {
+    const { video, original, starts } = await openView();
+    const pending = Promise.withResolvers<void>();
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play
+      .mockClear()
+      .mockReturnValueOnce(pending.promise)
+      .mockImplementationOnce(() => {
+        Object.defineProperty(video, "paused", { configurable: true, value: false });
+        fireEvent.playing(video);
+        return Promise.resolve();
+      });
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    fireEvent.pause(video);
+    expect(play).toHaveBeenCalledOnce();
+    act(() => {
+      original.connectionState = "disconnected";
+      original.dispatchEvent(new Event("connectionstatechange"));
+    });
+    await advance(5_500);
+    expect(screen.getByRole("status").textContent).toContain("Reconnecting");
+    act(() => {
+      original.connectionState = "connected";
+      original.dispatchEvent(new Event("connectionstatechange"));
+    });
+    pending.reject(new DOMException("Retired request", "NotAllowedError"));
+    await advance(1);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("LIVE")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show video" })).toBeNull();
+    expect(original.close).not.toHaveBeenCalled();
+    expect(starts()).toHaveLength(1);
   });
 
   it("ignores delayed media events while reconnecting and after the stream is detached", async () => {

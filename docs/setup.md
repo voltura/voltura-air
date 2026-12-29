@@ -80,7 +80,9 @@ and the default launch. Browse all commands with `npm run help`. Use
 The repository pins its .NET SDK, Node/npm range, NuGet graph, and npm graph.
 Run `npm run tools:check` after installing or updating prerequisites, and
 `npm run deps:check` for the non-mutating npm, NuGet, container, and native
-dependency audit. The build uses TypeScript 7. The `scripts/lint` workspace
+dependency audit. The build uses TypeScript 7. Mobile and Relay use ES2024
+library types. Vite sets the mobile browser output target separately. Feature-detect
+new runtime APIs on phones that may lack them. The `scripts/lint` workspace
 keeps the TypeScript 6 compiler API needed by the React Web API lint plugin
 separate from the build. After changing npm dependencies, run
 `npm ci --strict-peer-deps` and `npm ls --all` to verify the locked graph.

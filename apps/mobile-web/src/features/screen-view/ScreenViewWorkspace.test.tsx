@@ -1157,6 +1157,7 @@ describe("ScreenViewWorkspace", () => {
     expect(duplicateChannel.close).toHaveBeenCalledOnce();
     expect(duplicateChannel.addEventListener).not.toHaveBeenCalled();
     const video = screen.getByLabelText("Mirrored PC display video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
     Object.defineProperty(video, "srcObject", {
       configurable: true,
       writable: true,
@@ -1376,6 +1377,11 @@ describe("ScreenViewWorkspace", () => {
       "Video is ready. Tap Show video to allow playback.",
     );
     expect(screen.queryByText("Your PC display appears here")).toBeNull();
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    fireEvent.loadedData(video);
+    expect(screen.getByRole("button", { name: "Show video" })).toBe(showVideo);
+    expect(screen.getByRole("status").textContent).toContain("allow playback");
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
     fireEvent.click(showVideo);
     await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Show video" })).toBeNull());

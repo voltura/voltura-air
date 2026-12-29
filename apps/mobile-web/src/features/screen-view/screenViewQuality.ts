@@ -1,3 +1,5 @@
+import { createMediaStatsReader } from "../../foundation/webrtc/mediaStats";
+
 export interface ScreenViewQualitySample {
   streamId: string;
   sampledAt: number;
@@ -41,16 +43,23 @@ export function startScreenViewQualityMonitor(
   >,
   onReport: (report: RTCStatsReport) => void,
   waitingForVideo?: () => boolean,
+  onTimeout?: () => void,
 ): () => void {
   // A large first picture can still be in flight when the next few arrive.
   // Limit startup polling to two seconds, even if the browser lacks counters.
   let startupSamples = 8;
-  let canceled = false;
+  const lifetime = new AbortController();
+  const readStats = createMediaStatsReader(lifetime.signal);
   let sampling = false;
   let generation = 0;
   let timeout: number | undefined;
   const schedule = () => {
-    if (canceled || sampling || timeout !== undefined || peer.connectionState !== "connected") {
+    if (
+      lifetime.signal.aborted ||
+      sampling ||
+      timeout !== undefined ||
+      peer.connectionState !== "connected"
+    ) {
       return;
     }
     const starting = startupSamples > 0 && waitingForVideo?.();
@@ -61,9 +70,17 @@ export function startScreenViewQualityMonitor(
         sampling = true;
         const epoch = generation;
         try {
-          const report = await peer.getStats();
-          if (!canceled && generation === epoch && peer.connectionState === "connected") {
-            onReport(report);
+          const report = await readStats(() => peer.getStats());
+          if (
+            !lifetime.signal.aborted &&
+            generation === epoch &&
+            peer.connectionState === "connected"
+          ) {
+            if (report) {
+              onReport(report);
+            } else {
+              onTimeout?.();
+            }
           }
         } catch {
           // Browser statistics are optional display information.
@@ -84,10 +101,42 @@ export function startScreenViewQualityMonitor(
   peer.addEventListener("connectionstatechange", onConnectionStateChange);
   schedule();
   return () => {
-    canceled = true;
+    lifetime.abort();
     peer.removeEventListener("connectionstatechange", onConnectionStateChange);
     window.clearTimeout(timeout);
   };
+}
+
+// Old RTP rows may outlive a source switch. Prefer the receiver's current
+// track and then the newest packet, independent of report iteration order.
+export function currentScreenVideo(report: RTCStatsReport, trackId?: string) {
+  type Inbound = RTCInboundRtpStreamStats & { mediaType?: string; active?: boolean };
+  let inbound: Inbound | undefined;
+  for (const candidate of report.values()) {
+    const row = candidate as Inbound;
+    if (
+      row?.type !== "inbound-rtp" ||
+      (row.kind ?? row.mediaType) !== "video" ||
+      row.active === false ||
+      (trackId && row.trackIdentifier && row.trackIdentifier !== trackId)
+    ) {
+      continue;
+    }
+    if (inbound) {
+      const matched = Boolean(trackId) && row.trackIdentifier === trackId;
+      const previousMatched = Boolean(trackId) && inbound.trackIdentifier === trackId;
+      if (
+        matched !== previousMatched
+          ? !matched
+          : (nonNegativeStat(row.lastPacketReceivedTimestamp) ?? 0) <=
+            (nonNegativeStat(inbound.lastPacketReceivedTimestamp) ?? 0)
+      ) {
+        continue;
+      }
+    }
+    inbound = row;
+  }
+  return inbound;
 }
 
 export function screenViewQualityFromStats(
@@ -95,27 +144,9 @@ export function screenViewQualityFromStats(
   video: HTMLVideoElement | null,
   previous: ScreenViewQualitySample | null,
   sampledAt: number,
+  trackId?: string,
 ): ScreenViewQualityResult | null {
-  let inbound:
-    | (RTCStats & {
-        kind?: string;
-        mediaType?: string;
-        frameWidth?: number;
-        frameHeight?: number;
-        framesPerSecond?: number;
-        bytesReceived?: number;
-        framesDecoded?: number;
-        framesDropped?: number;
-        freezeCount?: number;
-        packetsLost?: number;
-      })
-    | undefined;
-  report.forEach((candidate) => {
-    const stat = candidate as typeof inbound;
-    if (stat?.type === "inbound-rtp" && (stat.kind === "video" || stat.mediaType === "video")) {
-      inbound = stat;
-    }
-  });
+  const inbound = currentScreenVideo(report, trackId);
   if (!inbound) {
     return null;
   }

@@ -6,6 +6,17 @@ concise, observable user-facing changes. `npm run release:full` and
 create one. Keep the shared notices in
 `## General notices` unchanged; the release command includes them automatically.
 
+## v1.8.4
+
+- Phone Webcam keeps a working camera connected when the browser reports
+  frozen video counters. It checks for moving frames before switching cameras
+  and stops retrying if Windows never receives video.
+- Phone Webcam shows when the browser pauses your microphone and does less
+  work while video is flowing smoothly, especially in expanded view.
+- View PC screen resumes paused video when you return to Air. If the browser
+  blocks playback, tap **Show video** to continue on the same connection.
+  Switching connections is faster once the new picture arrives.
+
 ## v1.8.3
 
 - Live mirror keeps showing your desktop when Windows hides a window or

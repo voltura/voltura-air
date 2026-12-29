@@ -259,8 +259,10 @@ precedence over the WPF palette.
   automatic recovery behavior unless the user presses **Stop**.
 - Screen View shows startup progress until video arrives. The player attaches
   once a video track is present. Audio joins that stream without reloading it.
-  If the browser blocks or cannot start playback, **Show video** retries playback
-  on the existing connection.
+  If the browser pauses a live player, Air tries to resume it once when the
+  page is visible and connected. If playback is blocked or cannot resume,
+  **Show video** retries on the existing connection. An unchanged desktop
+  can stay on screen indefinitely.
 - The same authorized session captures the current default Windows multimedia
   output at 48 kHz stereo and sends Opus beside the video. **High** uses a
   configured nominal 96 kbps in stereo, **Standard** 64 kbps in stereo, and
@@ -462,7 +464,8 @@ precedence over the WPF palette.
   permission probe, lists the cameras returned by the browser, and lets the user
   select one before **Start**. **Preview** opens that camera privately. The framing
   grid stays on the phone. Preview sends nothing to Windows, runs without
-  microphone capture, and stops when the PWA is hidden. **Start** can use the
+  microphone capture, and stops when the PWA is hidden. If its picture stops
+  advancing, Air releases the camera so you can retry **Preview**. **Start** can use the
   previewed camera or open the selected camera directly. Losing a previously
   granted camera permission releases capture, including when the browser
   resets the permission to ask again.
@@ -497,10 +500,10 @@ precedence over the WPF palette.
   remains active if the browser can open both. When exclusive access is required,
   the phone clears its preview and detaches the old video sender before retrying.
   A newer selection, Stop, permission revocation or page hiding cancels the switch.
-  After a
-  device rotation, or when outbound encoded frames stop advancing while local
-  capture remains live, the selected camera track is refreshed on that same peer
-  so the Windows consumer does not remain frozen. A browser can re-encode
+  After rotation the phone refreshes the selected camera on the same connection.
+  If encoder counters stop advancing, recent reports of continuing video from
+  Windows keep the current track active. Otherwise a sustained encoder stall
+  triggers a camera refresh on the same connection. A browser can re-encode
   one keyframe from a frozen camera. After a stall, Air checks the next
   sample for continued progress. A brief connection interruption can recover
   on the existing peer. If the camera stops, video stays stalled, or
@@ -511,16 +514,20 @@ precedence over the WPF palette.
   session after 18 seconds without video progress so the phone can recover.
   Isolated copies of the same requested picture cannot keep a frozen call
   alive. A continuous stream of a still scene stays connected.
-  The expanded workspace stays open, shows recovery progress, and provides **Stop**. Recovery uses up to four attempts with
-  increasing delays, including when the browser times out finding a route or
-  finishes setup without a Relay route. Camera permission denial, pairing or permission revocation,
+  The expanded workspace stays open, shows recovery progress, and provides **Stop**.
+  Recovery uses up to four attempts with increasing delays, including when the
+  browser times out finding a route or finishes setup without a Relay route.
+  Sustained video progress restores the retry budget. Connecting without
+  delivering pictures still counts as a failed attempt.
+  Camera permission denial, pairing or permission revocation,
   or a deliberate stop ends recovery. If the browser reports the selected camera is
   unavailable, choose an available camera and start again. A recovered session preserves
-  microphone mute. If the phone microphone or Windows audio output fails, the PWA recovers
+  microphone mute. A temporary microphone pause by the browser appears in the
+  status and leaves your mute choice intact. If the phone microphone or Windows audio output fails, the PWA recovers
   with video only. If the browser pauses the camera, the PWA waits for it to
   resume the existing track. If the PC session expires during the pause, the PWA
   releases the microphone and waits for video to resume before reconnecting.
-  A stalled preview can reattach to a live track
+  While streaming, a stalled local preview can reattach to a live track
   without restarting the webcam connection. Page hiding releases capture immediately.
   Returning to the visible paired PWA resumes the requested session using a fresh peer.
 - Enhanced Direct sends DTLS-SRTP media on the selected private LAN and is free and

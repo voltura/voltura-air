@@ -22,6 +22,32 @@ describe("preferLowDelayVideo", () => {
 });
 
 describe("screenViewQualityFromStats", () => {
+  it("uses the current track's newest active row regardless of report order", () => {
+    const active = {
+      type: "inbound-rtp",
+      kind: "video",
+      frameWidth: 1920,
+      frameHeight: 1080,
+      trackIdentifier: "screen",
+      id: "current",
+      lastPacketReceivedTimestamp: 12,
+    };
+    const stale = { ...active, id: "stale", frameWidth: 320, frameHeight: 180 };
+    const rows = [
+      { ...stale, lastPacketReceivedTimestamp: 30, active: false },
+      { ...stale, lastPacketReceivedTimestamp: 25, trackIdentifier: "retired" },
+      { ...stale, lastPacketReceivedTimestamp: 20, trackIdentifier: "" },
+      { ...stale, lastPacketReceivedTimestamp: 5 },
+      active,
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const report = new Map(order.entries()) as unknown as RTCStatsReport;
+      const result = screenViewQualityFromStats(report, null, null, 2_000, "screen");
+      expect(result?.text).toBe("1920×1080");
+      expect(result?.sample.streamId).toBe("current");
+    }
+  });
+
   it("reports exact inbound dimensions, frame rate, and interval bitrate", () => {
     const report = new Map([
       [
@@ -297,6 +323,29 @@ function qualityPeer(
 }
 
 describe("startScreenViewQualityMonitor", () => {
+  it("replaces a hung read, retires late results and bounds native calls on repeated hangs", async () => {
+    vi.useFakeTimers();
+    const first = Promise.withResolvers<RTCStatsReport>();
+    const live = new Map() as unknown as RTCStatsReport;
+    const never = new Promise<RTCStatsReport>(() => undefined);
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(live)
+      .mockReturnValue(never);
+    const onReport = vi.fn();
+    const stop = startScreenViewQualityMonitor(qualityPeer(read), onReport);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onReport).toHaveBeenCalledExactlyOnceWith(live);
+    expect(read).toHaveBeenCalledTimes(3);
+    first.resolve(new Map() as unknown as RTCStatsReport);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(onReport).toHaveBeenCalledOnce();
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("ends rapid startup sampling once video starts, or after eight attempts", async () => {
     vi.useFakeTimers();
     for (const limit of [2, 8]) {

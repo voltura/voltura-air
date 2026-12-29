@@ -26,6 +26,63 @@ function above720({ width, height }: VideoQuality) {
   );
 }
 
+// Windows normally reports every two seconds. Transport uptime, an isolated
+// keyframe or a burst of delayed reports cannot replenish the retry budget.
+export class WebcamProgress {
+  private last = -Infinity;
+  private since = 0;
+  private healthySince = Infinity;
+
+  reset() {
+    this.last = -Infinity;
+    this.healthySince = Infinity;
+  }
+
+  recent(now: number) {
+    return now >= this.last && now - this.last <= 3_500;
+  }
+
+  // Match the PC's two-second reporting cadence while its video is healthy.
+  // Stay within the 2.5 s encoder freshness limit for Auto. One slow receipt
+  // or a gap immediately brings back the normal one-second checks.
+  shouldPoll(now: number, lastSample: number | undefined) {
+    return (
+      lastSample === undefined ||
+      now - lastSample >= 1_500 ||
+      now - this.last > 2_250 ||
+      this.last - this.healthySince < 4_000
+    );
+  }
+
+  received(now: number, fps: number) {
+    if (fps < 20 || !this.recent(now)) {
+      this.healthySince = Infinity;
+    }
+    if (fps >= 20) {
+      this.healthySince = Math.min(now, this.healthySince);
+    }
+    return this.observe(now, fps >= 2, 15_000);
+  }
+
+  encoded(now: number, moving: boolean) {
+    // Older hosts have no receipts. Insist on progress beyond the native
+    // 18-second no-picture deadline before trusting sender evidence alone.
+    return this.observe(now, moving, 20_000);
+  }
+
+  private observe(now: number, moving: boolean, required: number) {
+    if (!moving) {
+      this.reset();
+      return false;
+    }
+    if (!this.recent(now)) {
+      this.since = now;
+    }
+    this.last = now;
+    return now - this.since >= required;
+  }
+}
+
 // Keep the signed-in session and the host's bitrate controller intact. Only
 // compare independently measured encoder and Windows cadence. A slow sensor
 // alone, missing reports and a single burst of loss are insufficient evidence.

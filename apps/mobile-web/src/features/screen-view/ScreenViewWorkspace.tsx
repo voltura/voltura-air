@@ -195,7 +195,9 @@ export default function ScreenViewWorkspace({
   const [viewing, setViewing] = useState(browserPreviewState !== undefined);
   const [streaming, setStreaming] = useState(browserPreviewState !== undefined);
   const explicitlyStoppedRef = useRef(false);
-  const [playbackBlocked, setPlaybackBlocked] = useState(false);
+  const [playerState, setPlayerState] = useState<"normal" | "resuming" | "blocked">("normal");
+  const playbackBlocked = playerState === "blocked";
+  const livePicture = viewing && playerState === "normal";
   const [qualityText, setQualityText] = useState("");
   const [soundOn, setSoundOn] = useState(false);
   const soundOnRef = useRef(false);
@@ -944,7 +946,7 @@ export default function ScreenViewWorkspace({
     const source = video?.srcObject;
     const peer = peerRef.current;
     if (!video || !source) {
-      setPlaybackBlocked(false);
+      setPlayerState("normal");
       setStatus("Screen viewing is disconnected. Tap Start to try again.");
       return;
     }
@@ -977,18 +979,27 @@ export default function ScreenViewWorkspace({
       if (!isCurrent()) {
         return;
       }
+      if (video.paused || video.ended) {
+        hasVisualFrameRef.current = false;
+        setPlayerState("blocked");
+        setStatus("Video could not start. Tap Show video to try again.");
+        return;
+      }
       traceScreenView("playback_started");
-      setPlaybackBlocked(false);
+      setPlayerState("normal");
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        markVideoReady(video);
+      }
     } catch (error) {
       if (!isCurrent()) {
         return;
       }
       traceScreenView("playback_failed", error instanceof Error ? error.name : "unknown");
+      hasVisualFrameRef.current = false;
+      setPlayerState("blocked");
       if (error instanceof DOMException && error.name === "NotAllowedError") {
-        setPlaybackBlocked(true);
         setStatus("Video is ready. Tap Show video to allow playback.");
       } else {
-        setPlaybackBlocked(true);
         setStatus("Video could not start. Tap Show video to try again.");
       }
     }
@@ -1028,7 +1039,12 @@ export default function ScreenViewWorkspace({
       return;
     }
     const source = video.srcObject;
-    playbackRequestRef.current += 1;
+    // Keep the automatic retry's deadline until Sound actually starts the
+    // player. A denied or hanging audio request must leave Show video usable.
+    if (playerState !== "resuming") {
+      playbackRequestRef.current += 1;
+    }
+    const playback = playbackRequestRef.current;
     soundOnRef.current = true;
     setSoundOn(true);
     try {
@@ -1041,7 +1057,10 @@ export default function ScreenViewWorkspace({
       ) {
         return;
       }
-      setPlaybackBlocked(false);
+      if (playback === playbackRequestRef.current && !video.paused && !video.ended) {
+        playbackRequestRef.current += 1;
+        markVideoReady(video);
+      }
       setAudioNotice("");
     } catch {
       if (
@@ -1207,6 +1226,66 @@ export default function ScreenViewWorkspace({
     let lastIceErrorCode: number | null = null;
     const setup = new AbortController();
     const watchDelivery = (video: HTMLVideoElement) => {
+      hasVisualFrameRef.current = false;
+      // Returning from suspension can leave a perfectly healthy peer attached
+      // to a paused player. Retry once per confirmed playback, never on a
+      // timer based on frame rate (an unchanged desktop may be completely idle).
+      const resume = () => {
+        if (
+          !hasVisualFrameRef.current ||
+          !video.paused ||
+          video.ended ||
+          document.visibilityState !== "visible" ||
+          video.srcObject !== stream ||
+          peerRef.current !== peer ||
+          peer.connectionState !== "connected" ||
+          !isCurrentNegotiation() ||
+          !hasLiveTrack(stream, "video")
+        ) {
+          return;
+        }
+        hasVisualFrameRef.current = false;
+        setPlayerState("resuming");
+        setStatus("Resuming screen video...");
+        const playback = playVideo(true);
+        const request = playbackRequestRef.current;
+        const pending = () =>
+          request === playbackRequestRef.current &&
+          !hasVisualFrameRef.current &&
+          video.srcObject === stream &&
+          isCurrentNegotiation();
+        const interrupt = () => {
+          if (peer.connectionState === "disconnected" && pending()) {
+            clear();
+            playbackRequestRef.current++;
+            // The recovered peer may retry its previously visible player.
+            hasVisualFrameRef.current = true;
+            setPlayerState("normal");
+          }
+        };
+        const timeout = window.setTimeout(() => {
+          clear();
+          if (!pending() || !canReportScreenPlayback(peer)) {
+            return;
+          }
+          playbackRequestRef.current++;
+          setPlayerState("blocked");
+          setStatus("Video could not resume. Tap Show video to try again.");
+        }, 5_000);
+        const clear = () => {
+          window.clearTimeout(timeout);
+          setup.signal.removeEventListener("abort", clear);
+          peer.removeEventListener("connectionstatechange", interrupt);
+        };
+        setup.signal.addEventListener("abort", clear, { once: true });
+        peer.addEventListener("connectionstatechange", interrupt);
+        void playback.finally(clear);
+      };
+      const options = { signal: setup.signal };
+      video.addEventListener("pause", resume, options);
+      document.addEventListener("visibilitychange", resume, options);
+      window.addEventListener("pageshow", resume, options);
+      peer.addEventListener("connectionstatechange", resume, options);
       decodedRef.current = observeScreenPictures(
         video,
         stream,
@@ -1645,6 +1724,8 @@ export default function ScreenViewWorkspace({
   function markVideoReady(video: HTMLVideoElement) {
     const stream = remoteStreamRef.current;
     if (
+      video.paused ||
+      video.ended ||
       !canReportScreenPlayback(peerRef.current) ||
       !stream ||
       video.srcObject !== stream ||
@@ -1654,7 +1735,7 @@ export default function ScreenViewWorkspace({
     }
     hasVisualFrameRef.current = true;
     setViewing(true);
-    setPlaybackBlocked(false);
+    setPlayerState("normal");
     setStatus("Live - Encrypted WebRTC");
     scheduleCursorPosition();
   }
@@ -1809,7 +1890,7 @@ export default function ScreenViewWorkspace({
     }
     setStreaming(preserveRelaySession);
     setViewing(false);
-    setPlaybackBlocked(false);
+    setPlayerState("normal");
     if (!preserveRelaySession) {
       setSoundOn(false);
     }
@@ -1860,7 +1941,8 @@ export default function ScreenViewWorkspace({
           report,
           videoRef.current,
           qualitySampleRef.current,
-          performance.now(),
+          now,
+          remoteStreamRef.current?.getVideoTracks()[0]?.id,
         );
         if (!result || peerRef.current !== peer) {
           return;
@@ -1891,6 +1973,18 @@ export default function ScreenViewWorkspace({
         }
       },
       () => capability.receiverQualityFeedback === true && !qualitySampleRef.current?.framesDecoded,
+      () => {
+        if (peerRef.current !== peer) {
+          return;
+        }
+        poorSamples = 0;
+        qualitySampleRef.current = null;
+        setQualityText("");
+        if (pathRef.current) {
+          pathRef.current.path = "unknown";
+          setMediaPath("unknown");
+        }
+      },
     );
   }
 
@@ -2336,8 +2430,8 @@ export default function ScreenViewWorkspace({
           <span className="screen-view-eyebrow">SCREEN</span>
           <strong>Live mirror</strong>
         </div>
-        <span className={`screen-view-live-pill${viewing ? " active" : ""}`}>
-          {viewing ? "LIVE" : streaming ? "WAITING" : "READY"}
+        <span className={`screen-view-live-pill${livePicture ? " active" : ""}`}>
+          {livePicture ? "LIVE" : streaming ? "WAITING" : "READY"}
         </span>
       </header>
       <div

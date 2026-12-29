@@ -53,8 +53,14 @@ beforeEach(() => {
         readyState: { value: HTMLMediaElement.HAVE_CURRENT_DATA },
         videoWidth: { value: 1280 },
         videoHeight: { value: 720 },
+        paused: { value: false },
+      });
+      let totalVideoFrames = 1;
+      Object.assign(this, {
+        getVideoPlaybackQuality: () => ({ totalVideoFrames, droppedVideoFrames: 0 }),
       });
       this.dispatchEvent(new Event("timeupdate"));
+      totalVideoFrames++;
       this.currentTime = 0.04;
       this.dispatchEvent(new Event("timeupdate"));
     }
@@ -102,6 +108,31 @@ describe("PhoneWebcamWorkspace", () => {
       );
     return { capture, send, camera, enableMic, preview, changeAccess };
   }
+
+  it("retires a frozen private preview without publishing or restarting it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { camera, preview, send } = await readyForPreview();
+    const video = screen.getByLabelText<HTMLVideoElement>("Selected phone camera view");
+    Object.defineProperties(video, {
+      paused: { value: false },
+      readyState: { value: 4 },
+      videoWidth: { value: 1280 },
+      videoHeight: { value: 720 },
+    });
+    let dropped = 0;
+    Object.assign(video, {
+      getVideoPlaybackQuality: () => ({
+        totalVideoFrames: 60 + dropped,
+        droppedVideoFrames: dropped++,
+      }),
+    });
+    await preview();
+    await act(() => vi.advanceTimersByTimeAsync(12_000));
+    expect(camera.stop).toHaveBeenCalledOnce();
+    expect(video.srcObject).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toMatch(/preview stopped/i);
+  });
 
   it("keeps a blocked camera getter from taking down the webcam workspace", () => {
     vi.stubGlobal("navigator", {
@@ -3343,6 +3374,133 @@ describe("PhoneWebcamWorkspace", () => {
     },
   );
 
+  it.each([false, true])(
+    "caps no-picture recovery even when Windows times out after 18 seconds (microphone %s)",
+    async (audio) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const capture = vi.fn().mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)));
+      if (audio) {
+        capture.mockResolvedValueOnce(createAudioStream(createAudioTrack()));
+      }
+      capture.mockImplementation(() => {
+        const video = createTrack("front", 1920, 1080);
+        return Promise.resolve(
+          audio ? createAvStream(video, createAudioTrack()) : createStream(video),
+        );
+      });
+      const { send, hostPrivateKey, setPeerState } = await establishStreamingSession(
+        capture,
+        new FakeSender(),
+        undefined,
+        audio,
+        "secure-direct",
+        {},
+        true,
+      );
+      if (audio) {
+        fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+      }
+      const starts = () =>
+        send.mock.calls.map(([m]) => m).filter((m) => m.type === "phone.webcam.start");
+      for (let index = 0; index <= 4; index++) {
+        const current = starts()[index]!;
+        expect(current.decodeReceipts).toBe(true);
+        expect(current.useMicrophone).toBe(audio);
+        if (audio) {
+          expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
+        }
+        await act(() => vi.advanceTimersByTimeAsync(18_000));
+        act(() =>
+          publishPhoneWebcamResult({
+            type: "phone.webcam.ended",
+            operationId: current.operationId,
+            reason: "decoder-failed",
+            message: "No video.",
+          }),
+        );
+        await act(() => vi.advanceTimersByTimeAsync(5_100));
+        if (index === 4) {
+          break;
+        }
+        const next = starts()[index + 1]!;
+        await act(async () => {
+          publishSignedOffer(next.operationId, hostPrivateKey, audio);
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => setPeerState("connected", index + 1));
+      }
+      expect(starts()).toHaveLength(5);
+      expect(screen.getByRole("status").textContent).toContain("Tap Start");
+    },
+  );
+
+  it.each(["windows", "legacy", "isolated pictures"] as const)(
+    "only restores the first retry delay after sustained delivery (%s)",
+    async (source) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const capture = vi
+        .fn()
+        .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+        .mockImplementation(() => Promise.resolve(createStream(createTrack("front", 1920, 1080))));
+      let sample = 0;
+      const stats = () => {
+        sample++;
+        return Promise.resolve(
+          new Map([
+            [
+              "video",
+              {
+                type: "outbound-rtp",
+                kind: "video",
+                framesEncoded: sample * 30,
+                bytesSent: sample * 10_000,
+              },
+            ],
+          ]),
+        );
+      };
+      const { send, setPeerState, hostPrivateKey } = await establishStreamingSession(
+        capture,
+        new FakeSender(),
+        stats,
+        false,
+        "secure-direct",
+        {},
+        source !== "legacy",
+      );
+      const starts = () =>
+        send.mock.calls.map(([m]) => m).filter((m) => m.type === "phone.webcam.start");
+      act(() => setPeerState("failed", 0));
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      const operationId = starts()[1]!.operationId;
+      await act(async () => {
+        publishSignedOffer(operationId, hostPrivateKey);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      act(() => setPeerState("connected", 1));
+      for (let i = 0; i < 12; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        if (source !== "legacy") {
+          act(() =>
+            publishPhoneWebcamResult({
+              type: "phone.webcam.received",
+              operationId,
+              width: 1920,
+              height: 1080,
+              stalled: false,
+              fps: source === "windows" ? 29.8 : 0.5,
+            }),
+          );
+        }
+      }
+      act(() => setPeerState("failed", 1));
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(starts()).toHaveLength(source === "isolated pictures" ? 2 : 3);
+      await act(() => vi.advanceTimersByTimeAsync(750));
+      expect(starts()).toHaveLength(3);
+    },
+  );
+
   it("stops retrying after four failed automatic capture attempts", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const active = createTrack("front", 1080, 1920);
@@ -3626,6 +3784,165 @@ describe("PhoneWebcamWorkspace", () => {
       }
     },
   );
+
+  it("halves steady encoder polling and restores full checks on a poor delivery report", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const camera = createTrack("front", 1920, 1080);
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createStream(camera));
+    const stats = vi.fn(() => {
+      const timestamp = performance.now();
+      return Promise.resolve(
+        new Map([
+          [
+            "video",
+            {
+              type: "outbound-rtp",
+              kind: "video",
+              frameWidth: 1920,
+              frameHeight: 1080,
+              framesPerSecond: 30,
+              framesEncoded: Math.floor(timestamp * 0.03),
+              bytesSent: Math.round(timestamp * 1000),
+              timestamp,
+            },
+          ],
+        ]),
+      );
+    });
+    const { send } = await establishStreamingSession(
+      capture,
+      new FakeSender(),
+      stats,
+      false,
+      "secure-direct",
+      {},
+      true,
+    );
+    const { operationId } = await findStart(send, 1);
+    const report = (fps: number | null) =>
+      act(() =>
+        publishPhoneWebcamResult({
+          type: "phone.webcam.received",
+          operationId,
+          width: 1920,
+          height: 1080,
+          ...(fps === null ? { stalled: true } : { fps, stalled: false }),
+        }),
+      );
+    fireEvent.click(screen.getByRole("button", { name: "Expand camera view" }));
+    for (let i = 0; i < 4; i++) {
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      report(30);
+    }
+    stats.mockClear();
+    for (let i = 0; i < 30; i++) {
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      report(30);
+    }
+    expect(stats).toHaveBeenCalledTimes(30);
+    fireEvent.click(screen.getByRole("button", { name: "Restore camera view" }));
+    expect(screen.getByRole("status").textContent).toContain("8.00 Mbps");
+    expect(screen.getByRole("status").textContent).toContain("Received 1920×1080 at 30.0 fps");
+    fireEvent.click(screen.getByRole("button", { name: "Expand camera view" }));
+    report(null);
+    expect(screen.getByRole("status").textContent).toContain("Windows video stalled.");
+    report(9);
+    expect(screen.queryByRole("status")).toBeNull();
+    report(10);
+    fireEvent.click(screen.getByRole("button", { name: "Restore camera view" }));
+    expect(screen.getByRole("status").textContent).toContain("Received 1920×1080 at 10.0 fps");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(stats).toHaveBeenCalledTimes(33);
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(camera.stop).not.toHaveBeenCalled();
+  });
+
+  it("fresh Windows pictures override frozen encoder counters only while delivery continues", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = createTrack("front", 1920, 1080);
+    const replacement = createTrack("front", 1920, 1080);
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createStream(first))
+      .mockResolvedValueOnce(createStream(replacement));
+    let timestamp = 0;
+    const stats = vi.fn(() =>
+      Promise.resolve(
+        new Map([
+          [
+            "video",
+            {
+              type: "outbound-rtp",
+              kind: "video",
+              frameWidth: 1920,
+              frameHeight: 1080,
+              framesEncoded: 30,
+              bytesSent: 10_000,
+              timestamp: (timestamp += 1000),
+            },
+          ],
+        ]),
+      ),
+    );
+    const sender = new FakeSender();
+    const { send } = await establishStreamingSession(
+      capture,
+      sender,
+      stats,
+      false,
+      "secure-direct",
+      {},
+      true,
+    );
+    const { operationId } = await findStart(send, 1);
+    const receipt = {
+      type: "phone.webcam.received" as const,
+      operationId,
+      width: 1920,
+      height: 1080,
+    };
+    for (let i = 0; i < 10; i++) {
+      await act(() => vi.advanceTimersByTimeAsync(i ? 2000 : 1000));
+      act(() =>
+        publishPhoneWebcamResult({ ...receipt, stalled: false, ...(i ? { fps: 30 } : {}) }),
+      );
+    }
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(first.stop).not.toHaveBeenCalled();
+    act(() => publishPhoneWebcamResult({ ...receipt, stalled: true }));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(sender.replaceTrack).toHaveBeenCalledWith(replacement);
+    expect(first.stop).toHaveBeenCalledOnce();
+  });
+
+  it("distinguishes browser mic interruption from the user's mute across track events", async () => {
+    const audio = createAudioTrack();
+    const camera = createTrack("front", 1920, 1080);
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createAudioStream(createAudioTrack()))
+      .mockResolvedValueOnce(createAvStream(camera, audio));
+    await establishStreamingSession(capture, new FakeSender(), undefined, true);
+    act(() => audio.setMuted(true));
+    expect(screen.getByRole("status").textContent).toMatch(/microphone paused/i);
+    expect(audio.enabled).toBe(true);
+    act(() => audio.setMuted(false));
+    expect(screen.getByRole("status").textContent).not.toMatch(/microphone paused/i);
+    act(() => audio.setMuted(true));
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    act(() => audio.setMuted(false));
+    expect(audio.enabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
+    expect(camera.stop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    act(() => audio.setMuted(true));
+    expect(screen.getByRole("status").textContent).not.toMatch(/microphone paused/i);
+  });
 
   it("starts a new stall-detection interval when the encoder resets its counters", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -4165,6 +4482,77 @@ describe("PhoneWebcamWorkspace", () => {
     await waitFor(() => expect(sender.replaceTrack).toHaveBeenCalledWith(restoredTrack));
     expect(getStats).toHaveBeenCalledTimes(4);
     vi.useRealTimers();
+  });
+
+  it("recovers from a hung stats query and ignores its eventual result", async () => {
+    const pending = createDeferred<Map<string, unknown>>();
+    let framesEncoded = 0;
+    const sample = (frameWidth: number) =>
+      new Map([
+        [
+          "video",
+          {
+            type: "outbound-rtp",
+            kind: "video",
+            frameWidth,
+            frameHeight: 720,
+            framesEncoded: ++framesEncoded,
+            bytesSent: 1000 * framesEncoded,
+          },
+        ],
+      ]);
+    const stats = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockImplementation(() => Promise.resolve(sample(1280)));
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createStream(createTrack("front", 1280, 720)));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await establishStreamingSession(capture, new FakeSender(), stats);
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    expect(stats.mock.calls.length).toBeGreaterThan(1);
+    expect(screen.getByRole("status").textContent).toContain("Encoded 1280×720");
+    await act(async () => {
+      pending.resolve(sample(320));
+      await pending.promise;
+    });
+    expect(screen.getByRole("status").textContent).not.toContain("320×720");
+    expect(capture).toHaveBeenCalledTimes(2);
+  });
+
+  it("can sample the sender if the peer's stats API never responds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(createStream(createTrack("probe", 640, 480)))
+      .mockResolvedValueOnce(createStream(createTrack("front", 1920, 1080)));
+    const stats = vi.fn(() => new Promise<Map<string, unknown>>(() => undefined));
+    let frames = 0;
+    const getStats = vi.fn(() =>
+      Promise.resolve(
+        new Map([
+          [
+            "video",
+            {
+              type: "outbound-rtp",
+              kind: "video",
+              bytesSent: ++frames * 1000,
+              framesEncoded: frames,
+              frameWidth: 1280,
+              frameHeight: 720,
+            },
+          ],
+        ]),
+      ),
+    );
+    await establishStreamingSession(capture, Object.assign(new FakeSender(), { getStats }), stats);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(stats).toHaveBeenCalledOnce();
+    expect(getStats.mock.calls.length).toBeGreaterThan(1);
+    expect(screen.getByRole("status").textContent).toContain("Encoded 1280×720");
+    expect(capture).toHaveBeenCalledTimes(2);
   });
 
   it("expires stalled quality readings without overlapping native polls or stopping video", async () => {
@@ -4744,13 +5132,7 @@ function publishSignedOffer(
 }
 
 function createDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, reject, resolve };
+  return Promise.withResolvers<T>();
 }
 
 function storeReconnectKey() {
@@ -4848,7 +5230,7 @@ function createStream(track: ReturnType<typeof createTrack>): MediaStream {
 }
 
 function createAudioTrack() {
-  return { ...createTrack("microphone", 0, 0), enabled: true };
+  return Object.assign(createTrack("microphone", 0, 0), { enabled: true });
 }
 
 function createAudioStream(track: ReturnType<typeof createAudioTrack>): MediaStream {
